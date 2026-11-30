@@ -17,6 +17,11 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y nasm qemu-system-x86
+          sudo apt-get install --no-install-recommends -y nasm qemu-system-x86 libgmp10 libmpc3 libmpfr6
       - name: Test both configurations
-        run: make -j2 test PYTHON=python3
+        run: |
+          toolchain="$RUNNER_TEMP/cupid16-ia16"
+          sh Tools/install-ia16.sh "$toolchain"
+          export PATH="$toolchain/usr/bin:$PATH"
+          export LD_LIBRARY_PATH="$toolchain/usr/x86_64-linux-gnu/ia16-elf/lib"
+          make -j2 test PYTHON=python3

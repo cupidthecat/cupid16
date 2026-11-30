@@ -1,5 +1,11 @@
 %define LINE_CAPACITY 31
 
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               monitor
+; SYNOPSIS:     Read an edited command line and dispatch it by name.
+; PASS:         DS = kernel data segment
+; RETURN:       Never.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 monitor:
     mov si, prompt
     call console_print
@@ -81,25 +87,76 @@ show_ticks:
     call console_hex_word
     jmp console_newline
 
+show_arena:
+    mov si, arena_text
+    call console_print
+    push word kernel_arena
+    call arena_available
+    add sp, 2
+    call console_decimal
+    mov si, arena_gap_text
+    call console_print
+    push word kernel_arena
+    call arena_largest
+    add sp, 2
+    call console_decimal
+    jmp console_newline
+
+%if DEBUG_BUILD
+show_arena_test:
+    call arena_test
+    test ax, ax
+    jz .passed
+    mov si, arena_test_error
+    call console_print
+    call console_decimal
+    jmp console_newline
+.passed:
+    mov si, arena_test_pass
+    jmp console_print
+%endif
+
+section .rodata
 commands:
     dw help_command, show_help
     dw memory_command, show_memory
     dw ticks_command, show_ticks
+    dw arena_command, show_arena
     dw clear_command, screen_clear
+%if DEBUG_BUILD
+    dw arena_test_command, show_arena_test
+%endif
     dw 0
 
 help_command: db "help", 0
 memory_command: db "memory", 0
 ticks_command: db "ticks", 0
+arena_command: db "arena", 0
 clear_command: db "clear", 0
 prompt: db "cupid16> ", 0
 help_text: db "help    List commands", 13, 10
            db "memory  Show BIOS conventional memory", 13, 10
            db "ticks   Show timer interrupts since startup", 13, 10
-           db "clear   Clear the PC display", 13, 10, 0
+           db "arena   Show free and contiguous paragraphs", 13, 10
+           db "clear   Clear the PC display", 13, 10
+%if DEBUG_BUILD
+           db "memtest Run the paragraph allocator tests", 13, 10
+%endif
+           db 0
 unknown_command: db "Unknown command. Type help for commands.", 13, 10, 0
 memory_text: db "Conventional memory: ", 0
 kib_text: db " KiB", 13, 10, 0
 ticks_text: db "Timer interrupts: 0x", 0
+arena_text: db "Free paragraphs: ", 0
+arena_gap_text: db ", largest gap: ", 0
+%if DEBUG_BUILD
+arena_test_command: db "memtest", 0
+arena_test_error: db "Arena test failed at check ", 0
+arena_test_pass: db "Arena tests passed.", 13, 10, 0
+%endif
 erase_character: db 8, ' ', 8, 0
-line: times LINE_CAPACITY + 1 db 0
+
+section .bss
+line: resb LINE_CAPACITY + 1
+
+section .text

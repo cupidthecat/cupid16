@@ -6,6 +6,8 @@ The BIOS loads one sector at physical address `0x7C00`. The loader normalizes th
 
 The loader transfers control to `1000:0000` with the BIOS drive in `DL`. The current layout reserves a 64 KiB segment at physical `0x10000`. The kernel takes the first 32 KiB at most, and its initial stack starts at offset `0xFFFE` and grows down. The boot disk uses 18 sectors per track and two heads. The layout can load at most 64 payload sectors, with one BIOS read per sector.
 
+The entry code clears the linker's BSS range before calling C. The small memory model uses near cdecl calls with `CS`, `DS`, and `SS` in the same segment. The linker enforces entry at offset zero and keeps the loaded code and BSS within the kernel's 32 KiB reservation.
+
 The kernel installs an IRQ0 handler through the real-mode interrupt vector table. The handler increments a 32-bit counter and chains to the BIOS interrupt handler, which still owns the hardware acknowledgment and clock maintenance. The diagnostic console uses BIOS keyboard and text video services and a polled COM1 UART if the BIOS reports a serial base address.
 
 ## Kernel and drivers
@@ -16,7 +18,9 @@ As native drivers come online, give each one explicit ownership of ports, IRQs, 
 
 ## Memory and processes
 
-Build the conventional-memory allocator around paragraph ranges and segment boundaries. Associate each allocation with its owner. A fixed block may have a stable segment, while callers lock a movable block before resolving its handle to an address. Compaction and eviction operate only on unlocked blocks. Reloadable read-only resources can be shared and reclaimed under pressure.
+The conventional-memory arena starts at physical `0x20000` and ends at the lower of the BIOS conventional-memory limit and `0xA0000`. A paragraph is 16 bytes. The arena stores up to 32 live fixed allocations in segment order and uses the first gap large enough for a request. Each allocation fits within one 64 KiB segment. Release requires the block's base segment and its owner. The `arena` command reports total free paragraphs and the largest gap. Callers must serialize allocation and release.
+
+The planned movable block interface uses handles. Callers lock a block before resolving its handle to an address. Compaction and eviction operate only on unlocked blocks. Reloadable read-only resources can be shared and reclaimed under pressure.
 
 Save a complete interrupt context for each runnable process. Use the timer to preempt work, make blocking and wakeup explicit, and reclaim process-owned memory and descriptors on exit. Give the console process model PIDs, parent-child relationships, wait statuses, signals, inherited descriptors, credentials, process groups, sessions, and terminal ownership. Add pipes and queued messages beyond the kernel scheduler.
 
@@ -44,6 +48,8 @@ Keep the approved game port and content separate from first-party OS components.
 
 ## Source layout
 
-`Boot/` holds BIOS entry and disk loading. `Kernel/` owns the current timer and diagnostic console. `Include/` contains shared assembly constants, `Tools/` contains host build tools, and `Tests/` contains the emulator regression runner. Generated images and listings go under `out/`.
+`Boot/` holds BIOS entry and disk loading. `Kernel/` owns the timer, diagnostic console, and paragraph allocator. `Include/` contains shared assembly constants, `Build/` contains the kernel linker script, `Tools/` contains host build tools, and `Tests/` contains emulator regressions. Generated images, maps, and listings go under `out/`.
 
-Introduce `Drivers/`, `FileSystems/`, `Libraries/`, `Graphics/`, `UI/`, `Desktop/`, `Applications/`, `Utilities/`, `Network/`, `Games/`, `SDK/`, `Resources/`, `Build/`, and `Installed/` as the corresponding components acquire their first maintained code or build inputs.
+Introduce `Drivers/`, `FileSystems/`, `Libraries/`, `Graphics/`, `UI/`, `Desktop/`, `Applications/`, `Utilities/`, `Network/`, `Games/`, `SDK/`, `Resources/`, and `Installed/` as the corresponding components acquire their first maintained code or build inputs.
+
+Low-level routine comments use short `SYNOPSIS`, `PASS`, `RETURN`, and `DESTROYED` fields where they describe a calling contract. Use `STRATEGY` for the part that would be hard to infer from the instructions alone.

@@ -1,4 +1,10 @@
-; Keep the BIOS clock and keyboard services working while counting IRQ0.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               timer_install
+; SYNOPSIS:     Install the kernel tick counter on the BIOS IRQ0 vector.
+; PASS:         DS = kernel data segment, interrupts disabled
+; RETURN:       ES = kernel data segment
+; DESTROYED:    AX, flags
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 timer_install:
     xor ax, ax
     mov es, ax
@@ -12,6 +18,14 @@ timer_install:
     pop es
     ret
 
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               timer_irq
+; SYNOPSIS:     Advance the kernel tick counter and chain to firmware.
+; CALLED BY:    IRQ0.
+; RETURN:       Through the BIOS interrupt handler.
+; DESTROYED:    Nothing.
+; STRATEGY:     Leave the PIC acknowledgment and BIOS clock to firmware.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 timer_irq:
     pushf
     inc word [cs:tick_count]
@@ -21,7 +35,13 @@ timer_irq:
     popf
     jmp far [cs:bios_irq0]
 
-; Return a consistent snapshot in DX:AX.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               timer_read
+; SYNOPSIS:     Snapshot the counter without a torn read.
+; PASS:         DS = kernel data segment
+; RETURN:       DX:AX = tick count
+; DESTROYED:    Nothing else.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 timer_read:
     pushf
     cli
@@ -30,5 +50,8 @@ timer_read:
     popf
     ret
 
-bios_irq0: dw 0, 0
-tick_count: dw 0, 0
+section .bss
+bios_irq0: resw 2
+tick_count: resw 2
+
+section .text
