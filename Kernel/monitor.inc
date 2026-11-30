@@ -1,0 +1,105 @@
+%define LINE_CAPACITY 31
+
+monitor:
+    mov si, prompt
+    call console_print
+    xor bx, bx
+.read:
+    call console_getc
+    cmp al, 13
+    je .submit
+    cmp al, 8
+    je .erase
+    cmp al, 127
+    je .erase
+    cmp al, ' '
+    jb .read
+    cmp al, '~'
+    ja .read
+    cmp bx, LINE_CAPACITY
+    jae .read
+    mov [line + bx], al
+    inc bx
+    call console_putc
+    jmp .read
+.erase:
+    test bx, bx
+    jz .read
+    dec bx
+    mov si, erase_character
+    call console_print
+    jmp .read
+.submit:
+    mov byte [line + bx], 0
+    call console_newline
+    test bx, bx
+    jz monitor
+
+    mov bx, commands
+.dispatch:
+    mov si, [bx]
+    test si, si
+    jz .unknown
+    mov di, line
+.compare:
+    lodsb
+    cmp al, [di]
+    jne .next
+    inc di
+    test al, al
+    jnz .compare
+    call word [bx + 2]
+    jmp monitor
+.next:
+    add bx, 4
+    jmp .dispatch
+.unknown:
+    mov si, unknown_command
+    call console_print
+    jmp monitor
+
+show_help:
+    mov si, help_text
+    jmp console_print
+
+show_memory:
+    mov si, memory_text
+    call console_print
+    mov ax, [conventional_kib]
+    call console_decimal
+    mov si, kib_text
+    jmp console_print
+
+show_ticks:
+    mov si, ticks_text
+    call console_print
+    call timer_read
+    push ax
+    mov ax, dx
+    call console_hex_word
+    pop ax
+    call console_hex_word
+    jmp console_newline
+
+commands:
+    dw help_command, show_help
+    dw memory_command, show_memory
+    dw ticks_command, show_ticks
+    dw clear_command, screen_clear
+    dw 0
+
+help_command: db "help", 0
+memory_command: db "memory", 0
+ticks_command: db "ticks", 0
+clear_command: db "clear", 0
+prompt: db "cupid16> ", 0
+help_text: db "help    List commands", 13, 10
+           db "memory  Show BIOS conventional memory", 13, 10
+           db "ticks   Show timer interrupts since startup", 13, 10
+           db "clear   Clear the PC display", 13, 10, 0
+unknown_command: db "Unknown command. Type help for commands.", 13, 10, 0
+memory_text: db "Conventional memory: ", 0
+kib_text: db " KiB", 13, 10, 0
+ticks_text: db "Timer interrupts: 0x", 0
+erase_character: db 8, ' ', 8, 0
+line: times LINE_CAPACITY + 1 db 0
