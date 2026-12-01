@@ -13,13 +13,16 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | F4 | Minimize the focused window. |
 | F5 | Maximize the focused window or restore its normal bounds. |
 | F6 | Open the focused window's system menu. |
-| Up or Down | Select a file or scroll its preview. |
+| F7 | Open the Files Display menu when Files has focus. |
+| Arrow keys | Move among icons. Up and Down move through lists and scroll the preview. |
 | Page Up or Page Down | Move to the previous or next page in Files. |
 | Enter or Backspace | In Files, open the selection or go to the parent directory. |
 | R | Refresh the UTC reading in Clock. |
 | Escape | Dismiss an open menu or return to the shell. |
 
-Files pages through entries in directory order. Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
+Files opens in Icons view and pages through entries in directory order. Click Display or press F7 to switch to Names Only or Names and Details. The details view shows file sizes in bytes and UTC modification dates. The view follows you between folders, and changing it keeps the same page and selection.
+
+Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
 
 Click the left title-bar button to open a window's system menu. The two buttons on the right minimize the window and toggle its maximized size. Drag the title to move a normal window or drag a border or corner to resize it.
 

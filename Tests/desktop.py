@@ -43,7 +43,24 @@ def check(qemu, system, screenshot):
     with boot(qemu, system) as (serial, monitor):
         read_console(serial, PROMPT)
         serial.sendall(b"desktop /etc\r")
-        expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (500, 55): PAPER, (350, 126): BLUE})
+        expect_pixels(monitor, screenshot, {
+            (200, 86): ACTIVE, (500, 55): PAPER, (199, 132): WHITE,
+            (199, 150): BLUE, (265, 150): WHITE,
+        })
+        type_keys(monitor, "right")
+        expect_pixels(monitor, screenshot, {(199, 150): WHITE, (265, 150): BLUE})
+        type_keys(monitor, "f7")
+        expect_pixels(monitor, screenshot, {(430, 122): PAPER, (430, 158): BLUE})
+        type_keys(monitor, "up", "ret")
+        # The selected motd row shows 20 bytes and a 1970-01-01 modification date.
+        expect_pixels(monitor, screenshot, {
+            (176, 125): PAPER, (350, 150): BLUE, (359, 150): WHITE,
+            (374, 150): BLUE, (375, 150): WHITE,
+        })
+        type_keys(monitor, "f7", "up", "ret")
+        expect_pixels(monitor, screenshot, {(350, 126): WHITE, (350, 140): BLUE})
+        type_keys(monitor, "up")
+        expect_pixels(monitor, screenshot, {(350, 126): BLUE, (350, 140): WHITE})
         type_keys(monitor, "f10")
         expect_pixels(monitor, screenshot, {(135, 34): BLUE, (135, 52): PAPER, (159, 80): PAPER})
         type_keys(monitor, "down")
@@ -217,6 +234,18 @@ def check_pointer(qemu, system, screenshot):
             cursor.move(392, 224, buttons=1)
             cursor.send(0, 0, 0)
             expect_pixels(monitor, screenshot, {(400, 88): ACTIVE, (520, 220): PAPER})
+            cursor.move(265, 140)
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(199, 150): WHITE, (265, 150): BLUE})
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(280, 170): ACTIVE, (256, 198): BLACK})
+            type_keys(monitor, "f3")
+            cursor.move(420, 113)
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(430, 122): PAPER, (430, 158): BLUE})
+            cursor.move(315, 130)
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(350, 126): WHITE, (350, 140): BLUE})
             cursor.move(200, 140)
             cursor.click()
             expect_pixels(monitor, screenshot, {(350, 126): WHITE, (350, 140): BLUE})
@@ -303,7 +332,7 @@ def main():
             check_startup(args.qemu, args.nasm, image, screenshot.parent, HARD_DISK_GEOMETRY)
     if args.startup_floppy or args.startup_hard_disk:
         print("Desktop startup, console fallback and safe-mode restrictions passed.")
-    print("Desktop menus, window controls, serial mouse, keyboard and MINIX preview passed.")
+    print("Desktop menus, file views, window controls and MINIX preview passed by keyboard and mouse.")
 
 
 if __name__ == "__main__":

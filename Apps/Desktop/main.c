@@ -6,6 +6,7 @@
 
 #include <graphics.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 /** @brief Desktop and window geometry in the 640 by 480 mode. */
@@ -34,9 +35,15 @@ enum desk_bounds {
     FILES_UP_Y = 25,
     FILES_UP_WIDTH = 32,
     FILES_UP_HEIGHT = 15,
+    FILES_DISPLAY_WIDTH = 59,
     FILES_SCROLL_WIDTH = 16,
     FILES_SCROLL_BUTTON = 15,
     FILES_SCROLL_THUMB = 12,
+    FILES_ICON_COLUMNS = 4,
+    FILES_ICON_HEIGHT = 52,
+    FILES_CAPTION_LINE = 8,
+    FILES_SIZE_WIDTH = 72,
+    FILES_DATE_WIDTH = 70,
     LAUNCH_X = 13,
     LAUNCH_Y = 9,
     LAUNCH_WIDTH = 150,
@@ -58,7 +65,7 @@ enum launch_action { LAUNCH_RUNNING, LAUNCH_FILES, LAUNCH_CLOCK, LAUNCH_EXIT, LA
 enum window_action { WIN_RESTORE, WIN_MINIMIZE, WIN_MAXIMIZE, WIN_CLOSE, WIN_ACTION_COUNT };
 
 /** @brief Popups that can receive input above the window stack. */
-enum menu_kind { MENU_NONE, MENU_LAUNCHER, MENU_RUNNING, MENU_WINDOW };
+enum menu_kind { MENU_NONE, MENU_LAUNCHER, MENU_RUNNING, MENU_WINDOW, MENU_FILE_DISPLAY };
 
 /** @brief An open menu and the rows it can dispatch. */
 struct desktop_menu {
@@ -70,7 +77,7 @@ struct desktop_menu {
 };
 
 /** @brief Standard palette entries used in the desktop frame. */
-enum desk_color { INK = 0, SELECT = 1, BACKDROP = 6, PANEL = 7, SHADOW = 8, LIGHT = 15 };
+enum desk_color { INK = 0, SELECT = 1, BACKDROP = 6, PANEL = 7, SHADOW = 8, GOLD = 14, LIGHT = 15 };
 
 /** @brief Full bounds of the launcher when its menu is open. */
 static const struct video_rect launch_area = {
@@ -321,6 +328,7 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
         {"Maximize", "F5"},
         {"Close", "F3"},
     };
+    static const char *const views[FILES_VIEW_COUNT] = {"Names Only", "Names and Details", "Icons"};
     int16_t y = area.y;
     if (!intersect(canvas.clip, area, &canvas.clip))
         return;
@@ -333,7 +341,11 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
             item = launcher[row];
         else if (kind == MENU_WINDOW)
             item = commands[row];
-        else
+        else if (kind == MENU_FILE_DISPLAY) {
+            item.caption = views[row];
+            if (row == files.view)
+                item.hint = "*";
+        } else
             item.caption = window_title(popup.running[row]);
         if (row == selected) {
             fill(&canvas, area.x + 1, y + 1, area.width - 2, LAUNCH_ROW - 1, SELECT);
@@ -348,6 +360,36 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
 static struct video_rect file_scroll(const struct video_rect *window) {
     return (struct video_rect){window->width - FILES_SCROLL_WIDTH - 7, FILES_ROW_TOP - 1,
                                FILES_SCROLL_WIDTH, window->height - FILES_ROW_TOP - 32};
+}
+
+/**
+ * @brief Locate the Display button above the folder pane.
+ * @param[in] window Window bounds in screen coordinates.
+ * @return Button bounds relative to the window origin.
+ */
+static struct video_rect file_display_button(const struct video_rect *window) {
+    return (struct video_rect){window->width - FILES_DISPLAY_WIDTH - 8, FILES_UP_Y,
+                               FILES_DISPLAY_WIDTH, FILES_UP_HEIGHT};
+}
+
+/**
+ * @brief Return the same entry bounds for painting, hit testing and redraws.
+ * @param[in] window Window bounds in screen coordinates.
+ * @param[in] entry Zero-based index on the current page.
+ * @return Entry bounds relative to the window origin.
+ */
+static struct video_rect file_entry_bounds(const struct video_rect *window, uint16_t entry) {
+    int16_t width = file_scroll(window).x - 12;
+    int16_t y = FILES_ROW_TOP;
+    if (files.view == FILES_ICONS) {
+        int16_t cell = width / FILES_ICON_COLUMNS;
+        return (struct video_rect){10 + (entry % FILES_ICON_COLUMNS) * cell,
+                                   y + (entry / FILES_ICON_COLUMNS) * FILES_ICON_HEIGHT, cell,
+                                   FILES_ICON_HEIGHT};
+    }
+    if (files.view == FILES_DETAILS)
+        y += LINE_HEIGHT;
+    return (struct video_rect){10, y + entry * LINE_HEIGHT, width, LINE_HEIGHT};
 }
 
 /** @brief Place the page marker at the first, middle or last page. */
@@ -380,44 +422,158 @@ static void paint_file_scroll(const struct graphics_canvas *canvas, struct video
     paint_scroll_arrow(canvas, bar.x, bottom, 1, files.more || files.selected + 1u < files.count);
 }
 
+/** @brief Format a fixed-width field in a date or clock label. */
+static void digits(char *text, uint16_t number, uint16_t width) {
+    while (width) {
+        text[--width] = '0' + number % 10u;
+        number /= 10u;
+    }
+}
+
+/**
+ * @brief Draw a folder, document or symbolic link above its wrapped name.
+ * @param[in] canvas Window canvas.
+ * @param[in] cell Entry bounds relative to the canvas origin.
+ * @param[in] entry File name and type.
+ * @param[in] selected Whether to highlight the caption.
+ */
+static void paint_file_icon(const struct graphics_canvas *canvas, struct video_rect cell,
+                            const struct desktop_file_entry *entry, int selected) {
+    const char *name = entry->name;
+    uint16_t length = strlen(entry->name);
+    uint16_t limit = (cell.width - 4) / FONT_CELL;
+    int16_t x = cell.x + cell.width / 2;
+    int16_t y = cell.y + 4;
+
+    if (S_ISDIR(entry->mode)) {
+        fill(canvas, x - 12, y + 2, 10, 5, BACKDROP);
+        bevel(canvas, x - 12, y + 2, 10, 5, GOLD, INK);
+        fill(canvas, x - 12, y + 6, 24, 15, BACKDROP);
+        bevel(canvas, x - 12, y + 6, 24, 15, GOLD, INK);
+        fill(canvas, x - 9, y + 9, 18, 9, GOLD);
+    } else {
+        fill(canvas, x - 9, y, 15, 21, PANEL);
+        bevel(canvas, x - 9, y, 15, 21, SHADOW, INK);
+        fill(canvas, x - 6, y + 2, 9, 16, LIGHT);
+        fill(canvas, x - 5, y + 7, 7, 1, SHADOW);
+        fill(canvas, x - 5, y + 10, 7, 1, SHADOW);
+        fill(canvas, x - 5, y + 13, 5, 1, SHADOW);
+        if (S_ISLNK(entry->mode)) {
+            fill(canvas, x + 1, y + 13, 9, 8, SELECT);
+            label(canvas, x + 3, y + 14, ">", LIGHT);
+        }
+    }
+    for (y = cell.y + 27; length; y += FILES_CAPTION_LINE) {
+        uint16_t line = length < limit ? length : limit;
+        int16_t caption = x - line * FONT_CELL / 2;
+        if (selected)
+            fill(canvas, caption - 2, y - 1, line * FONT_CELL + 4, FILES_CAPTION_LINE, SELECT);
+        filename(canvas, caption, y, name, line, selected ? LIGHT : INK);
+        name += line;
+        length -= line;
+    }
+}
+
+/**
+ * @brief Draw the byte count and UTC modification date for a detail row.
+ * @param[in] canvas Window canvas.
+ * @param[in] right Right edge of the file pane in window coordinates.
+ * @param[in] y Text baseline origin in window coordinates.
+ * @param[in] entry File metadata.
+ * @param[in] ink Text color.
+ */
+static void paint_file_details(const struct graphics_canvas *canvas, int16_t right, int16_t y,
+                               const struct desktop_file_entry *entry, uint16_t ink) {
+    static const uint32_t places[] = {1000000000UL, 100000000UL, 10000000UL, 1000000UL, 100000UL,
+                                      10000UL,      1000UL,      100UL,      10UL,      1UL};
+    char bytes[11];
+    char date[] = "0000-00-00";
+    char *end = bytes;
+    uint32_t count = entry->size;
+    struct tm *stamp;
+
+    if (!entry->mode)
+        return;
+    if (S_ISDIR(entry->mode)) {
+        label(canvas, right - FILES_DATE_WIDTH - 24, y, "<DIR>", ink);
+    } else {
+        // The freestanding build has no 32-bit division routine.
+        for (unsigned i = 0; i < sizeof places / sizeof *places; ++i) {
+            char digit = '0';
+            while (count >= places[i]) {
+                count -= places[i];
+                ++digit;
+            }
+            if (digit != '0' || end != bytes || places[i] == 1)
+                *end++ = digit;
+        }
+        label_bytes(canvas, right - FILES_DATE_WIDTH + 6 - (end - bytes) * FONT_CELL, y, bytes,
+                    end - bytes, ink);
+    }
+    stamp = gmtime(&entry->modified);
+    digits(date, stamp->tm_year + 1900, 4);
+    digits(date + 5, stamp->tm_mon + 1, 2);
+    digits(date + 8, stamp->tm_mday, 2);
+    label(canvas, right - FILES_DATE_WIDTH + 10, y, date, ink);
+}
+
 /** @brief Draw the current path and the scrollable folder pane. */
 static void paint_files(const struct graphics_canvas *canvas, const struct video_rect *window) {
     uint16_t len = strlen(files.path);
-    uint16_t limit = (window->width - 57) / FONT_CELL;
+    struct video_rect display = file_display_button(window);
+    uint16_t limit = (display.x - 53) / FONT_CELL;
     const char *path = files.path + (len > limit ? len - limit : 0);
     struct video_rect bar = file_scroll(window);
+    struct video_rect clip = canvas->clip;
+
+    clip.x -= canvas->origin.x;
+    clip.y -= canvas->origin.y;
 
     fill(canvas, FILES_UP_X, FILES_UP_Y, FILES_UP_WIDTH, FILES_UP_HEIGHT, PANEL);
     bevel(canvas, FILES_UP_X, FILES_UP_Y, FILES_UP_WIDTH, FILES_UP_HEIGHT, LIGHT, INK);
     label(canvas, FILES_UP_X + 3, FILES_UP_Y + 4, "^ Up", INK);
-    fill(canvas, 44, FILES_UP_Y, window->width - 52, FILES_UP_HEIGHT, LIGHT);
-    bevel(canvas, 44, FILES_UP_Y, window->width - 52, FILES_UP_HEIGHT, SHADOW, LIGHT);
+    fill(canvas, 44, FILES_UP_Y, display.x - 48, FILES_UP_HEIGHT, LIGHT);
+    bevel(canvas, 44, FILES_UP_Y, display.x - 48, FILES_UP_HEIGHT, SHADOW, LIGHT);
     filename(canvas, 49, FILES_UP_Y + 4, path, limit, INK);
+    fill(canvas, display.x, display.y, display.width, display.height, PANEL);
+    bevel(canvas, display.x, display.y, display.width, display.height, LIGHT, INK);
+    label(canvas, display.x + 4, display.y + 4, "Display", INK);
+    for (int16_t line = 0; line < 3; ++line)
+        fill(canvas, display.x + 48 + line, display.y + 6 + line, 5 - line * 2, 1, INK);
 
     fill(canvas, 7, bar.y, bar.x - 7, bar.height, LIGHT);
     bevel(canvas, 6, bar.y - 1, window->width - 12, bar.height + 2, SHADOW, LIGHT);
     limit = (bar.x - 18) / FONT_CELL;
+    if (files.view == FILES_DETAILS) {
+        fill(canvas, 8, FILES_ROW_TOP, bar.x - 9, LINE_HEIGHT, PANEL);
+        bevel(canvas, 8, FILES_ROW_TOP, bar.x - 9, LINE_HEIGHT, LIGHT, SHADOW);
+        label(canvas, 14, FILES_ROW_TOP + 2, "Name", INK);
+        label(canvas, bar.x - FILES_DATE_WIDTH - 17, FILES_ROW_TOP + 2, "Size", INK);
+        label(canvas, bar.x - FILES_DATE_WIDTH + 10, FILES_ROW_TOP + 2, "Modified", INK);
+        limit = (bar.x - FILES_DATE_WIDTH - FILES_SIZE_WIDTH - 14) / FONT_CELL;
+    }
     for (uint16_t row = 0; row < files.count; ++row) {
-        int16_t y = FILES_ROW_TOP + row * LINE_HEIGHT;
+        struct video_rect cell = file_entry_bounds(window, row), visible;
+        const struct desktop_file_entry *entry = &files.entries[row];
         int selected = row == files.selected;
+        if (!intersect(clip, cell, &visible))
+            continue;
+        if (files.view == FILES_ICONS) {
+            paint_file_icon(canvas, cell, entry, selected);
+            continue;
+        }
         if (selected)
-            fill(canvas, 10, y, bar.x - 12, LINE_HEIGHT, SELECT);
-        filename(canvas, 14, y + 2, files.entries[row], limit, selected ? LIGHT : INK);
+            fill(canvas, cell.x, cell.y, cell.width, cell.height, SELECT);
+        filename(canvas, cell.x + 4, cell.y + 2, entry->name, limit, selected ? LIGHT : INK);
+        if (files.view == FILES_DETAILS)
+            paint_file_details(canvas, bar.x, cell.y + 2, entry, selected ? LIGHT : INK);
     }
     paint_file_scroll(canvas, bar);
     if (files.message)
         label(canvas, 8, window->height - 28, files.message, 4);
     else if (files.more)
         label(canvas, 8, window->height - 28, "More entries below", SELECT);
-    label(canvas, 8, window->height - 14, "Up/Down select   Enter open   Backspace parent", INK);
-}
-
-/** @brief Format a fixed-width field in the clock label. */
-static void digits(char *text, uint16_t number, uint16_t width) {
-    while (width) {
-        text[--width] = '0' + number % 10u;
-        number /= 10u;
-    }
+    label(canvas, 8, window->height - 14, "Arrows select   Enter open   Backspace parent", INK);
 }
 
 /** @brief Read the UTC clock and display a time or an availability message. */
@@ -751,14 +907,18 @@ static void open_selection(void) {
 /** @brief Repaint changed row highlights and the scroll controls. */
 static void redraw_selection(const struct video_rect *window, uint16_t previous, uint16_t row) {
     struct video_rect bar = file_scroll(window);
-    struct video_rect before = {window->x + 10, window->y + FILES_ROW_TOP + previous * LINE_HEIGHT,
-                                bar.x - 12, LINE_HEIGHT};
-    struct video_rect after = before;
-    after.y = window->y + FILES_ROW_TOP + row * LINE_HEIGHT;
+    struct video_rect before = file_entry_bounds(window, previous);
+    struct video_rect after = file_entry_bounds(window, row);
+    struct video_rect damage;
+    before.x += window->x;
+    before.y += window->y;
+    after.x += window->x;
+    after.y += window->y;
 
-    if (previous + 1u == row || row + 1u == previous) {
-        struct video_rect both = enclosing(before, after);
-        redraw(&both);
+    damage = enclosing(before, after);
+    if ((before.x == after.x && damage.height == before.height * 2) ||
+        (before.y == after.y && damage.width == before.width * 2)) {
+        redraw(&damage);
     } else {
         redraw(&before);
         redraw(&after);
@@ -769,19 +929,51 @@ static void redraw_selection(const struct video_rect *window, uint16_t previous,
 }
 
 /** @brief Move the file selection or load the adjacent page. */
-static void scroll_files(int16_t direction, int by_page) {
+static void scroll_files(int16_t distance, int by_page) {
     const struct video_rect *window = &windows[WINDOW_FILES].area;
     uint32_t previous_page = files.page;
     uint16_t previous_row = files.selected;
 
     int changed =
-        by_page ? desktop_files_page(&files, direction) : desktop_files_move(&files, direction);
+        by_page ? desktop_files_page(&files, distance) : desktop_files_move(&files, distance);
     if (!changed)
         return;
     if (files.page != previous_page)
         redraw(window);
     else
         redraw_selection(window, previous_row, files.selected);
+}
+
+/**
+ * @brief Interpret cursor and page keys in the current folder view.
+ * @param[in] scan BIOS scan code of the extended key.
+ */
+static void scroll_files_key(uint8_t scan) {
+    int icons = files.view == FILES_ICONS;
+    switch (scan) {
+        case 0x4b:
+        case 0x4d:
+            if (icons)
+                scroll_files(scan == 0x4b ? -1 : 1, 0);
+            break;
+        case 0x48:
+            scroll_files(icons ? -FILES_ICON_COLUMNS : -1, 0);
+            break;
+        case 0x50: {
+            int16_t step = icons ? FILES_ICON_COLUMNS : 1;
+            uint16_t next = files.selected + step;
+            if (icons && files.count && !files.more && next >= files.count &&
+                next / FILES_ICON_COLUMNS == (files.count - 1u) / FILES_ICON_COLUMNS)
+                step = files.count - 1u - files.selected;
+            if (step)
+                scroll_files(step, 0);
+            break;
+        }
+        case 0x49:
+        case 0x51:
+            scroll_files(scan == 0x49 ? -1 : 1, 1);
+            break;
+    }
 }
 
 /** @brief Open the parent folder and refresh the view. */
@@ -793,19 +985,13 @@ static void open_parent(void) {
 /** @brief Route navigation to the file browser or the preview with focus. */
 static void navigate(uint8_t id, const struct video_key *key) {
     if (id == WINDOW_FILES) {
-        if (key->character == '\b') {
+        if (key->character == '\b')
             open_parent();
-            return;
-        } else if (key->character == '\r') {
+        else if (key->character == '\r')
             open_selection();
-            return;
-        } else if (!key->character && (key->scan == 0x48 || key->scan == 0x49 ||
-                                       key->scan == 0x50 || key->scan == 0x51)) {
-            scroll_files(key->scan < 0x50 ? -1 : 1, key->scan & 1u);
-            return;
-        } else {
-            return;
-        }
+        else if (!key->character)
+            scroll_files_key(key->scan);
+        return;
     } else if (id == WINDOW_PREVIEW && !key->character &&
                (key->scan == 0x48 || key->scan == 0x50)) {
         uint16_t start = 0, row = 0;
@@ -858,6 +1044,14 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
                 popup.running[popup.count++] = id;
         popup.area = (struct video_rect){LAUNCH_X + LAUNCH_WIDTH - 1, LAUNCH_Y + LAUNCH_TITLE,
                                          LAUNCH_WIDTH, popup.count * LAUNCH_ROW + 2};
+    } else if (kind == MENU_FILE_DISPLAY) {
+        const struct video_rect *area = &windows[WINDOW_FILES].area;
+        struct video_rect button = file_display_button(area);
+        popup.count = FILES_VIEW_COUNT;
+        popup.selected = files.view;
+        popup.area = (struct video_rect){area->x + button.x + button.width - LAUNCH_WIDTH,
+                                         area->y + button.y + button.height, LAUNCH_WIDTH,
+                                         FILES_VIEW_COUNT * LAUNCH_ROW + 2};
     }
     if (popup.area.width && previous.width) {
         struct video_rect damage = enclosing(previous, menu_extent());
@@ -895,6 +1089,12 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
             toggle_maximize(window);
         else
             hide_window(row == WIN_MINIMIZE);
+    } else if (kind == MENU_FILE_DISPLAY) {
+        set_menu(MENU_NONE, 0);
+        if (row != files.view) {
+            desktop_files_set_view(&files, row);
+            redraw(&windows[WINDOW_FILES].area);
+        }
     }
 }
 
@@ -909,7 +1109,8 @@ static void menu_key(const struct video_key *key) {
     } else if (key->character == 27 ||
                (popup.kind == MENU_RUNNING && !key->character && key->scan == 0x4b)) {
         set_menu(popup.kind == MENU_RUNNING ? MENU_LAUNCHER : MENU_NONE, 0);
-    } else if (!key->character && (key->scan == 0x44 || key->scan == 0x40)) {
+    } else if (!key->character && (key->scan == 0x44 || key->scan == 0x40 ||
+                                   (popup.kind == MENU_FILE_DISPLAY && key->scan == 0x41))) {
         set_menu(MENU_NONE, 0);
     } else if (previous || next) {
         do {
@@ -947,6 +1148,8 @@ static void dispatch(const struct video_key *key) {
             toggle_maximize(top);
         } else if (!key->character && key->scan == 0x40) {
             set_menu(MENU_WINDOW, top);
+        } else if (!key->character && key->scan == 0x41 && top == WINDOW_FILES) {
+            set_menu(MENU_FILE_DISPLAY, top);
         } else if (key->character && strchr("wasdzx", key->character)) {
             adjust(top, key->character);
         } else {
@@ -1096,9 +1299,15 @@ static void click_menu(void) {
 /** @brief Handle clicks in the folder toolbar or scrollbar. */
 static int click_file_controls(const struct video_rect *area, int16_t x, int16_t y) {
     struct video_rect bar = file_scroll(area);
+    struct video_rect display = file_display_button(area);
     if (x >= FILES_UP_X && x < FILES_UP_X + FILES_UP_WIDTH && y >= FILES_UP_Y &&
         y < FILES_UP_Y + FILES_UP_HEIGHT) {
         open_parent();
+        return 1;
+    }
+    if (x >= display.x && x < display.x + display.width && y >= display.y &&
+        y < display.y + display.height) {
+        set_menu(MENU_FILE_DISPLAY, WINDOW_FILES);
         return 1;
     }
     if (x < bar.x || x >= bar.x + bar.width || y < bar.y || y >= bar.y + bar.height)
@@ -1159,12 +1368,15 @@ static void click_pointer(uint16_t tick) {
         click_frame(id, x, y, edges);
         return;
     }
-    if (id != WINDOW_FILES || click_file_controls(area, x, y) || x < 10 ||
-        x >= file_scroll(area).x - 2 || y < FILES_ROW_TOP) {
+    if (id != WINDOW_FILES || click_file_controls(area, x, y)) {
         pointer.click_ready = 0;
         return;
     }
-    row = (uint16_t)(y - FILES_ROW_TOP) / LINE_HEIGHT;
+    for (row = 0; row < files.count; ++row) {
+        struct video_rect cell = file_entry_bounds(area, row);
+        if (x >= cell.x && x < cell.x + cell.width && y >= cell.y && y < cell.y + cell.height)
+            break;
+    }
     if (row >= files.count) {
         pointer.click_ready = 0;
         return;
