@@ -288,7 +288,9 @@ def check_startup(qemu, nasm, image, work, disk_geometry):
         assert read_console(serial, MONITOR_PROMPT).endswith(b"Exit 0\r\n" + MONITOR_PROMPT)
         serial.sendall(b"run /bin/desktop\r")
         expect_pixels(monitor, screenshot, {(200, 86): ACTIVE})
-        type_keys(monitor, "insert", "n", "e", "w", "ret")
+        type_keys(monitor, "insert")
+        expect_pixels(monitor, screenshot, {(145, 150): ACTIVE, (440, 202): WHITE})
+        type_keys(monitor, "n", "e", "w", "ret")
         expect_folder_error(monitor, screenshot, "This disk is read-only.")
         type_keys(monitor, "esc", "esc")
         assert read_console(serial, MONITOR_PROMPT).endswith(b"Exit 0\r\n" + MONITOR_PROMPT)
@@ -623,7 +625,6 @@ def check_ps2(qemu, system, screenshot):
         read_console(serial, PROMPT)
         serial.sendall(b"desktop /etc\r")
         expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (333, 231): WHITE})
-        time.sleep(0.25)  # The first event read initializes the BIOS mouse after the first paint.
         qmp(monitor, "input-send-event", events=[
             {"type": "rel", "data": {"axis": "x", "value": 13}},
             {"type": "rel", "data": {"axis": "y", "value": -9}},
@@ -645,7 +646,6 @@ def check_ps2(qemu, system, screenshot):
         read_console(serial, PROMPT)
         serial.sendall(b"desktop /etc\r")
         expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (320, 240): WHITE})
-        time.sleep(0.25)
         qmp(monitor, "input-send-event", events=[
             {"type": "rel", "data": {"axis": "x", "value": -10}},
         ])
