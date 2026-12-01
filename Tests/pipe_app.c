@@ -1,0 +1,228 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define PRINT_MARKER(text) write(STDOUT_FILENO, text, sizeof(text) - 1u)
+
+static uint8_t sequence[257];
+
+/** Check the child's status and reap it before the next probe. */
+static int exited(pid_t child, int expected)
+{
+    int status;
+
+    return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == expected;
+}
+
+/** Wait for IRQ0 without entering a syscall. */
+static void ticks(unsigned count)
+{
+    while (count-- != 0) {
+        __asm__ volatile ("hlt");
+    }
+}
+
+/** Check shared offsets, endpoint errors, and lowest-number reuse. */
+static int check_descriptors(void)
+{
+    int ends[2];
+    char bytes[2];
+
+    if (open("/etc/welcome", O_RDONLY) != 3 || dup(3) != 4 || dup2(3, 10) != 10 ||
+        dup2(3, 3) != 3 || dup2(3, 4) != 4 || dup2(-1, 4) != -1 || errno != EBADF ||
+        read(3, bytes, 1) != 1 || bytes[0] != 'W' || close(3) != 0 ||
+        read(4, bytes, 1) != 1 || bytes[0] != 'e' || close(4) != 0 ||
+        read(10, bytes, 1) != 1 || bytes[0] != 'l' || close(10) != 0) {
+        return 10;
+    }
+    if (pipe((int *)(uintptr_t)0xffffu) != -1 || errno != EFAULT || pipe(0) != -1 || errno != EFAULT ||
+        pipe(ends) != 0 || ends[0] != 3 || ends[1] != 4 ||
+        read(ends[1], bytes, 1) != -1 || errno != EBADF ||
+        write(ends[0], "x", 1) != -1 || errno != EBADF ||
+        lseek(ends[0], 0, SEEK_SET) != -1 || errno != ESPIPE) {
+        return 11;
+    }
+    if (dup(ends[0]) != 5 || close(ends[0]) != 0 || write(ends[1], "x", 1) != 1 ||
+        read(5, bytes, 1) != 1 || bytes[0] != 'x' || close(5) != 0 ||
+        write(ends[1], "x", 1) != -1 || errno != EPIPE || close(ends[1]) != 0) {
+        return 12;
+    }
+    return 0;
+}
+
+/** A failed reservation must leave the last descriptor and result words alone. */
+static int check_capacity(void)
+{
+    int ends[4][2];
+    int unused[2] = {-7, -9};
+    unsigned index;
+    pid_t child;
+
+    for (index = 0; index < 4; ++index) {
+        if (pipe(ends[index]) != 0) {
+            return 13;
+        }
+    }
+    child = fork();
+    if (child == 0) {
+        _exit(close(ends[3][0]) == 0 && close(ends[3][1]) == 0 &&
+              pipe(unused) == -1 && errno == ENFILE && unused[0] == -7 && unused[1] == -9 ? 35 : 36);
+    }
+    if (child < 0 || !exited(child, 35)) {
+        return 37;
+    }
+    if (close(ends[3][1]) != 0 || pipe(unused) != -1 || errno != EMFILE ||
+        unused[0] != -7 || unused[1] != -9 || dup(ends[0][1]) != ends[3][1]) {
+        return 14;
+    }
+    for (index = 0; index < 4; ++index) {
+        if (close(ends[index][0]) != 0 || close(ends[index][1]) != 0) {
+            return 15;
+        }
+    }
+    return 0;
+}
+
+/** Stop on an empty pipe and receive EOF when the child exits with its writer. */
+static int check_blocked_read(void)
+{
+    int ends[2];
+    pid_t child;
+    int writer;
+    char bytes[3];
+
+    if (pipe(ends) != 0 || (child = fork()) < 0) {
+        return 16;
+    }
+    if (child == 0) {
+        if (close(ends[0]) != 0 || (writer = dup(ends[1])) < 0 || close(ends[1]) != 0) {
+            _exit(17);
+        }
+        ticks(2);
+        if (write(writer, "ok", 2) != 2) {
+            _exit(19);
+        }
+        ticks(2);
+        _exit(18);
+    }
+    if (dup2(STDOUT_FILENO, ends[1]) != ends[1] || close(ends[1]) != 0 ||
+        read(ends[0], bytes, sizeof bytes) != 2 || bytes[0] != 'o' || bytes[1] != 'k' ||
+        read(ends[0], bytes, sizeof bytes) != 0 || close(ends[0]) != 0 || !exited(child, 18)) {
+        return 20;
+    }
+    return 0;
+}
+
+/** Verify byte order on several trips around a pipe's circular buffer. */
+static int verify_stream(int fd)
+{
+    uint8_t bytes[31];
+    size_t offset = 0;
+    int index;
+    ssize_t count;
+
+    while ((count = read(fd, bytes, sizeof bytes)) > 0) {
+        for (index = 0; index < count; ++index) {
+            if (bytes[index] != (uint8_t)(offset + (size_t)index)) {
+                return 21;
+            }
+        }
+        offset += (size_t)count;
+    }
+    return count == 0 && offset == sizeof sequence ? 22 : 23;
+}
+
+/** Fill the pipe while the reader is stopped, then resume the writer as it drains. */
+static int check_large_write(int break_pipe)
+{
+    int ends[2];
+    pid_t child;
+    uint8_t byte;
+
+    if (pipe(ends) != 0 || (child = fork()) < 0) {
+        return 24;
+    }
+    if (child == 0) {
+        close(ends[1]);
+        if (!break_pipe) {
+            _exit(verify_stream(ends[0]));
+        }
+        _exit(read(ends[0], &byte, 1) == 1 && byte == 0 ? 25 : 26);
+    }
+    if (close(ends[0]) != 0 ||
+        write(ends[1], sequence, sizeof sequence) != (break_pipe ? 81 : (ssize_t)sizeof sequence) ||
+        close(ends[1]) != 0 || !exited(child, break_pipe ? 25 : 22)) {
+        return 27;
+    }
+    return 0;
+}
+
+/** A small write waits until its whole record fits. */
+static int check_atomic_write(void)
+{
+    int ends[2];
+    pid_t child;
+    uint8_t bytes[80];
+
+    if (pipe(ends) != 0 || write(ends[1], sequence, 70) != 70 || (child = fork()) < 0) {
+        return 28;
+    }
+    if (child == 0) {
+        close(ends[0]);
+        _exit(write(ends[1], "123456789abc", 12) == 12 ? 29 : 30);
+    }
+    ticks(3);
+    if (close(ends[1]) != 0 || read(ends[0], bytes, sizeof bytes) != 70 || bytes[69] != 69 ||
+        read(ends[0], bytes, sizeof bytes) != 12 || bytes[0] != '1' || bytes[11] != 'c' ||
+        close(ends[0]) != 0 || !exited(child, 29)) {
+        return 31;
+    }
+    return 0;
+}
+
+/** Replace the reader with native cat after wiring the pipe to standard input. */
+static int check_pipeline(void)
+{
+    static const char line[] = "Hello from a pipe\n";
+    char *args[] = {"cat", 0};
+    int ends[2];
+    pid_t child;
+
+    if (pipe(ends) != 0 || (child = fork()) < 0) {
+        return 32;
+    }
+    if (child == 0) {
+        if (dup2(ends[0], STDIN_FILENO) == STDIN_FILENO && close(ends[0]) == 0 && close(ends[1]) == 0) {
+            execve("/bin/cat", args, 0);
+        }
+        _exit(33);
+    }
+    if (close(ends[0]) != 0 || write(ends[1], line, sizeof line - 1u) != sizeof line - 1u ||
+        close(ends[1]) != 0 || !exited(child, 0)) {
+        return 34;
+    }
+    return 0;
+}
+
+/** Exercise both endpoints and then pipe data through a second executable. */
+int main(void)
+{
+    size_t index;
+    int status;
+
+    for (index = 0; index < sizeof sequence; ++index) {
+        sequence[index] = (uint8_t)index;
+    }
+    if ((status = check_descriptors()) != 0 || (status = check_capacity()) != 0 ||
+        (status = check_blocked_read()) != 0 || (status = check_large_write(0)) != 0 ||
+        (status = check_large_write(1)) != 0 || (status = check_atomic_write()) != 0) {
+        return status;
+    }
+    PRINT_MARKER("Pipe streams passed\n");
+    status = check_pipeline();
+    if (status == 0) {
+        PRINT_MARKER("Pipeline passed\n");
+    }
+    return status;
+}

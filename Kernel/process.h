@@ -2,6 +2,7 @@
 #define CUPID16_PROCESS_H
 
 #include "exec.h"
+#include "pipe.h"
 
 #define PROCESS_LIMIT 4u
 
@@ -19,6 +20,12 @@ int16_t process_id(uint16_t *parent);
 
 /** Wait for a matching child or report its exit status immediately. */
 int16_t process_wait(int16_t pid, uint16_t status, uint16_t options, uint16_t frame);
+
+/** Transfer pipe data or park the current process until its endpoint can progress. */
+int16_t process_pipe(struct pipe_io *io, uint16_t frame);
+
+/** Complete pending reads and writes after a pipe changes. */
+void process_service_pipes(void);
 
 /** Keep handles while installing a prepared executable image. */
 _Noreturn void process_replace(const struct exec_image *image);

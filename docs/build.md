@@ -61,6 +61,8 @@ Use `execve(path, argv, envp)` to replace the current program with another split
 
 Use `fork` to start a child, then use `waitpid` from `<sys/wait.h>` to collect its exit status. The child receives its own copy of writable memory and inherits open descriptors with shared file positions. The foreground group has four process slots, including the original program and any unreaped children. `getpid` and `getppid` return the current and parent IDs.
 
+Use `pipe` to create read and write descriptors, and `dup2` to connect an endpoint to standard input or output before `execve`. Close unused copies in the parent and child. EOF reaches the reader after the last writer closes and the buffer drains. The foreground group can hold four pipes at once. Writes of up to 80 bytes enter the pipe together. A write with no readers returns `EPIPE` when it has transferred no bytes.
+
 Build the native `cat` and put it under `/bin` on a data floppy. Enter `run /bin/cat /etc/welcome` in the guest. Give `cat` file paths, or omit them to read from the terminal. A `-` operand reads from the terminal at that point in the argument list.
 
 ```sh

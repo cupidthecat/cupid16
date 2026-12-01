@@ -26,6 +26,15 @@ off_t lseek(int fd, off_t offset, int origin);
 /** Release a descriptor. Return zero on success or -1 on error. */
 int close(int fd);
 
+/** Duplicate fd at the lowest unused descriptor number. */
+int dup(int fd);
+
+/** Duplicate fd at target, closing its previous description if needed. */
+int dup2(int fd, int target);
+
+/** Create a byte stream and return its read and write descriptors in that order. */
+int pipe(int descriptors[2]);
+
 /** Replace the current program with path, using the supplied arguments and environment. */
 int execve(const char *path, char *const argv[], char *const envp[]);
 
