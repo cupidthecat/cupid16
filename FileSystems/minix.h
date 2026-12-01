@@ -16,12 +16,18 @@ enum minix_status {
     MINIX_MISSING,
     MINIX_NOT_DIRECTORY,
     MINIX_NOT_FILE,
+    MINIX_READ_ONLY,
+    MINIX_UNCLEAN,
+    MINIX_NO_SPACE,
+    MINIX_LIMIT,
 };
 
 typedef uint16_t (*minix_sector_reader)(uint16_t sector, void *destination);
+typedef uint16_t (*minix_sector_writer)(uint16_t sector, const void *source);
 
 struct minix_volume {
     minix_sector_reader read_sector;
+    minix_sector_writer write_sector;
     uint16_t device_blocks;
     uint16_t cached;
     uint16_t inode_count;
@@ -29,11 +35,13 @@ struct minix_volume {
     uint16_t zone_map;
     uint16_t inode_table;
     uint16_t first_data;
+    uint16_t state;
     uint32_t max_size;
     uint8_t buffer[MINIX_BLOCK_SIZE];
 };
 
 struct minix_inode {
+    uint16_t number;
     uint16_t mode;
     uint32_t size;
     uint16_t zones[9];
@@ -48,10 +56,12 @@ struct minix_dirent {
  * Open a MINIX V1 volume with 30-byte directory names and 1 KiB zones.
  * @param sectors Device capacity in 512-byte sectors.
  * @param read_sector Returns one on success or zero on failure.
+ * @param write_sector Writes one sector and returns one on success. Use zero
+ *        to open the volume for reading.
  * @return The mount status. Use the volume after a successful mount.
  */
 enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
-                              minix_sector_reader read_sector);
+                              minix_sector_reader read_sector, minix_sector_writer write_sector);
 
 /**
  * Resolve an absolute path from the root inode. A trailing slash requires
@@ -78,5 +88,19 @@ enum minix_status minix_next(struct minix_volume *volume,
  */
 enum minix_status minix_read(struct minix_volume *volume, const struct minix_inode *inode,
                              uint32_t position, const uint8_t **data, uint16_t *count);
+
+/**
+ * Append up to 1 KiB to a regular file, creating it if necessary. Writes
+ * are limited to direct file blocks. Serialize access and look up the
+ * parent directory again before using it after an append.
+ * @param directory Parent directory from this volume.
+ * @param name One filename component.
+ * @param data Bytes to append. Keep them outside the volume buffer.
+ * @param count Number of bytes. Zero creates an empty file if absent.
+ * @return The append status. After an I/O failure, reopen the volume and
+ *         check its state before attempting another write.
+ */
+enum minix_status minix_append(struct minix_volume *volume, const struct minix_inode *directory,
+                                const char *name, const uint8_t *data, uint16_t count);
 
 #endif

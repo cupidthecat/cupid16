@@ -40,7 +40,7 @@ def image():
         inode(number, 0o40755, len(data), links, [block])
         zone(block, data)
 
-    directory(1, 5, 3, [(1, "."), (1, ".."), (2, "etc"), (4, LONG_NAME)])
+    directory(1, 5, 4, [(1, "."), (1, ".."), (2, "etc"), (4, LONG_NAME), (7, "full")])
     directory(2, 18, 2, [(2, "."), (1, ".."), (0, ""), (3, "welcome"),
                          (5, "empty"), (6, "sparse")])
     inode(3, 0o100644, len(WELCOME), 1, [1439])
@@ -58,6 +58,8 @@ def image():
     zone(32, struct.pack("<H", 33))
     zone(33, struct.pack("<H", 34))
     zone(34, b"double")
+    directory(7, 25, 2, [(7, "."), (1, "..")] + [(8, f"entry{i}") for i in range(30)])
+    inode(8, 0o100644, 0, 30, [])
     return disk
 
 

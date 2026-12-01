@@ -1,5 +1,5 @@
 global boot_drive, console_file_byte
-extern filesystem_command
+extern filesystem_command, filesystem_append
 
 ; Write the low byte of the stack argument to the console. DS is the kernel
 ; data segment. Clobbers AX and flags.
@@ -20,4 +20,10 @@ run_file_command:
     push di
     call filesystem_command
     add sp, 4
+    ret
+
+append_file:
+    push di
+    call filesystem_append
+    add sp, 2
     ret

@@ -1,12 +1,18 @@
-global floppy_read
+global floppy_read, floppy_write
 
-; Read one sector from a 1.44 MB floppy. The stack arguments are the drive
+; Read or write one sector on a 1.44 MB floppy. The stack arguments are the drive
 ; (0 or 1), zero-based sector, and offset of a 512-byte kernel buffer.
 ; Enter with interrupts enabled. Reset the drive before retrying.
 ; Returns one in AX on success or zero on failure. Clobbers CX, DX, and flags.
 floppy_read:
+    mov ax, 0x0201
+    jmp floppy_transfer
+floppy_write:
+    mov ax, 0x0301
+floppy_transfer:
     push bp
     mov bp, sp
+    push ax
     push bx
     push si
     push di
@@ -22,14 +28,14 @@ floppy_read:
     cmp bx, 0x10000 - SECTOR_SIZE
     ja .failed
     mov si, 3
-.read:
+.transfer:
     mov ax, [bp + 6]
     floppy_chs
     mov dl, [bp + 4]
     push cs
     pop es
     mov bx, [bp + 8]
-    mov ax, 0x0201
+    mov ax, [bp - 2]
     call .bios
     jnc .loaded
     dec si
@@ -37,7 +43,7 @@ floppy_read:
     mov dl, [bp + 4]
     xor ax, ax
     call .bios
-    jmp .read
+    jmp .transfer
 .failed:
     xor ax, ax
     jmp .done
@@ -50,6 +56,7 @@ floppy_read:
     pop di
     pop si
     pop bx
+    add sp, 2
     pop bp
     ret
 .bios:

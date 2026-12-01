@@ -42,7 +42,7 @@ def qmp(stream, execute, **arguments):
 
 
 @contextmanager
-def boot(qemu, image, data_image=None):
+def boot(qemu, image, data_image=None, data_writable=False):
     with listen() as serial, listen() as monitor, TemporaryFile() as errors:
         args = [
             qemu, "-machine", "pc", "-m", "4", "-display", "none", "-no-reboot",
@@ -51,7 +51,8 @@ def boot(qemu, image, data_image=None):
             "-serial", qemu_address(serial), "-qmp", qemu_address(monitor),
         ]
         if data_image is not None:
-            args.extend(["-drive", f"file={data_image},if=floppy,index=1,format=raw,readonly=on"])
+            read_only = "off" if data_writable else "on"
+            args.extend(["-drive", f"file={data_image},if=floppy,index=1,format=raw,readonly={read_only}"])
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stderr=errors) as process:
             try:
                 serial_conn, _ = serial.accept()
@@ -224,6 +225,8 @@ def check_files(qemu, boot_image, work, minix_check):
         assert b"Not a regular file.\r\n" in command(serial, "cat /etc")
         assert b"Usage: cat /file\r\n" in command(serial, "cat relative")
         assert b"Unknown command." in command(serial, "help unexpected")
+        assert b"Data floppy I/O failed.\r\n" in command(serial, "append /etc/welcome locked")
+    assert data_disk.read_bytes() == contents
 
     offset = minix_image.INODE_TABLE * minix_image.BLOCK + 2 * 32 + 14
     struct.pack_into("<H", contents, offset, 0xFFFF)
@@ -237,6 +240,17 @@ def check_files(qemu, boot_image, work, minix_check):
     with boot(qemu, boot_image, boot_image) as (serial, _):
         read_prompt(serial)
         assert b"Expected a MINIX V1 data floppy" in command(serial, "ls")
+
+    with boot(qemu, boot_image, data_disk, data_writable=True) as (serial, _):
+        read_prompt(serial)
+        assert command(serial, "append /etc/notes first line") == b"append /etc/notes first line\r\n" + PROMPT
+        assert command(serial, "append /etc/notes second line") == b"append /etc/notes second line\r\n" + PROMPT
+        assert command(serial, "append /empty") == b"append /empty\r\n" + PROMPT
+        assert b"first line\r\nsecond line\r\n" in command(serial, "cat /etc/notes")
+    with boot(qemu, boot_image, data_disk) as (serial, _):
+        read_prompt(serial)
+        assert b"first line\r\nsecond line\r\n" in command(serial, "cat /etc/notes")
+        assert command(serial, "cat /empty") == b"cat /empty\r\n" + PROMPT
 
 
 def main():
@@ -258,7 +272,7 @@ def main():
         check_corruption(args.qemu, args.release, work)
         print("Corrupt payload rejection passed")
         check_files(args.qemu, args.release, work, args.minix_check)
-        print("MINIX console reads and corrupt filesystem rejection passed")
+        print("MINIX console reads, write protection, and reboot persistence passed")
 
 
 if __name__ == "__main__":
