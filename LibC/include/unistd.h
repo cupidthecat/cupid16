@@ -128,6 +128,28 @@ int unlink(const char *path);
 int link(const char *source, const char *destination);
 
 /**
+ * @brief Create a symbolic link at an unused pathname.
+ *
+ * The target may name an absent file. A relative target is interpreted from
+ * the directory containing the link.
+ *
+ * @param[in] target Nonempty NUL-terminated target of at most 1023 bytes.
+ * @param[in] path NUL-terminated absolute or working-directory-relative path.
+ * @return Zero on success or -1 with errno set.
+ */
+int symlink(const char *target, const char *path);
+
+/**
+ * @brief Read a symbolic link's target text.
+ *
+ * @param[in] path NUL-terminated pathname of the link itself.
+ * @param[out] buffer Writable storage for size bytes.
+ * @param[in] size Nonzero capacity of buffer in bytes.
+ * @return Bytes copied, or -1 with errno set. The result has no added NUL.
+ */
+ssize_t readlink(const char *path, char *buffer, size_t size);
+
+/**
  * @brief Copy the absolute working directory into caller storage.
  *
  * @param[out] buffer Writable destination for the NUL-terminated path.

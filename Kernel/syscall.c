@@ -18,6 +18,8 @@
  * @brief Maximum syscall pathname size including its terminator.
  */
 #define PATH_BYTES SCRATCH_BYTES
+/** @brief MINIX V1 symbolic link target capacity, including the terminator. */
+#define LINK_TEXT_BYTES 1024u
 
 /** @brief The caller lacks permission for this operation. */
 #define EPERM 1
@@ -124,14 +126,6 @@
  * @brief Nonblocking flag accepted by the native open ABI.
  */
 #define OPEN_NONBLOCK 04000u
-/**
- * @brief Mask selecting file type bits in an inode mode.
- */
-#define MODE_TYPE 0170000u
-/**
- * @brief File type bits for a symbolic link.
- */
-#define MODE_SYMLINK 0120000u
 /**
  * @brief Character-device mode reported for a console descriptor.
  */
@@ -508,14 +502,15 @@ static int16_t vfs_error(enum vfs_status status)
 }
 
 /**
- * @brief Copy and validate a near pathname from application data.
+ * @brief Copy a nonempty NUL-terminated string from application data.
  *
  * @param[in] segment Caller's data segment.
  * @param[in] offset Near offset in caller data.
- * @param[out] path Destination with room for PATH_BYTES bytes.
+ * @param[out] path Destination with room for capacity bytes.
+ * @param[in] capacity Destination size in bytes, including the terminator.
  * @return Zero on success or a negative errno value.
  */
-static int16_t copy_path_into(uint16_t segment, uint16_t offset, char *path) {
+static int16_t copy_path_into(uint16_t segment, uint16_t offset, char *path, uint16_t capacity) {
     uint16_t limit;
     uint16_t length;
 
@@ -524,14 +519,14 @@ static int16_t copy_path_into(uint16_t segment, uint16_t offset, char *path) {
     }
 
     limit = syscall_active->data_extent - offset;
-    if (limit > PATH_BYTES) {
-        limit = PATH_BYTES;
+    if (limit > capacity) {
+        limit = capacity;
     }
     exec_copy_from(path, segment, offset, limit);
     for (length = 0; length < limit && path[length] != 0; ++length) {
     }
     if (length == limit) {
-        return limit < PATH_BYTES ? -EFAULT : -ENAMETOOLONG;
+        return limit < capacity ? -EFAULT : -ENAMETOOLONG;
     }
     if (length == 0) {
         return -ENOENT;
@@ -548,7 +543,7 @@ static int16_t copy_path_into(uint16_t segment, uint16_t offset, char *path) {
  * @return Zero on success or a negative errno value.
  */
 static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result) {
-    int16_t status = copy_path_into(segment, offset, (char *)transfer);
+    int16_t status = copy_path_into(segment, offset, (char *)transfer, PATH_BYTES);
 
     if (status == 0) {
         *result = (const char *)transfer;
@@ -735,7 +730,7 @@ static int16_t mutate_directory(uint16_t offset, uint16_t mode, uint16_t segment
 static int16_t link_file(uint16_t source, uint16_t destination, uint16_t segment) {
     char existing[PATH_BYTES];
     const char *name;
-    int16_t result = copy_path_into(segment, source, existing);
+    int16_t result = copy_path_into(segment, source, existing, sizeof existing);
     enum vfs_status status;
 
     if (result == 0) {
@@ -746,6 +741,67 @@ static int16_t link_file(uint16_t source, uint16_t destination, uint16_t segment
     }
     status = vfs_link(&files[0], syscall_active->cwd, existing, name);
     return status == VFS_OK ? 0 : vfs_error(status);
+}
+
+/**
+ * @brief Store target text in a new symbolic link.
+ *
+ * @param[in] target Near offset of the target text.
+ * @param[in] destination Near offset of the new pathname.
+ * @param[in] segment Caller's data segment.
+ * @return Zero on success or a negative errno value.
+ */
+static int16_t symlink_file(uint16_t target, uint16_t destination, uint16_t segment) {
+    char text[LINK_TEXT_BYTES];
+    const char *path;
+    int16_t result = copy_path_into(segment, target, text, sizeof text);
+    enum vfs_status status;
+
+    if (result == 0) {
+        result = copy_path(segment, destination, &path);
+    }
+    if (result < 0) {
+        return result;
+    }
+    status = vfs_symlink(&files[0], syscall_active->cwd, text, path);
+    return status == VFS_OK ? 0 : vfs_error(status);
+}
+
+/**
+ * @brief Copy a symbolic link's target text into application memory.
+ *
+ * @param[in] offset Near offset of the symbolic link pathname.
+ * @param[in] destination Near offset of caller storage.
+ * @param[in] count Destination byte capacity.
+ * @param[in] segment Caller's data segment.
+ * @return Bytes copied, or a negative errno value.
+ */
+static int16_t read_link(uint16_t offset, uint16_t destination, uint16_t count, uint16_t segment) {
+    const char *path;
+    const uint8_t *target;
+    uint16_t length;
+    int16_t result;
+    enum vfs_status status;
+
+    if (count == 0) {
+        return -EINVAL;
+    }
+    if (destination == 0 || !user_range(segment, destination, count)) {
+        return -EFAULT;
+    }
+    result = copy_path(segment, offset, &path);
+    if (result < 0) {
+        return result;
+    }
+    status = vfs_readlink(&files[0], syscall_active->cwd, path, &target, &length);
+    if (status != VFS_OK) {
+        return vfs_error(status);
+    }
+    if (length > count) {
+        length = count;
+    }
+    exec_copy_to(segment, destination, target, length);
+    return (int16_t)length;
 }
 
 /**
@@ -817,12 +873,10 @@ static int16_t stat_path(uint16_t offset, uint16_t pointer, uint16_t segment, in
     if (pointer == 0 || !user_range(segment, pointer, STAT_BYTES)) {
         return -EFAULT;
     }
-    status = vfs_stat(&files[0], syscall_active->cwd, path, &metadata);
+    status = follow ? vfs_stat(&files[0], syscall_active->cwd, path, &metadata)
+                    : vfs_lstat(&files[0], syscall_active->cwd, path, &metadata);
     if (status != VFS_OK) {
         return vfs_error(status);
-    }
-    if (follow && (metadata.mode & MODE_TYPE) == MODE_SYMLINK) {
-        return -ENOSYS;
     }
     return return_metadata(segment, pointer, DATA_VOLUME_ID, &metadata);
 }
@@ -1197,6 +1251,10 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return power_request(bx, cx, dx);
     case 57:
         return stat_path(bx, cx, ds, 0);
+    case 58:
+        return symlink_file(bx, cx, ds);
+    case 59:
+        return read_link(bx, cx, dx, ds);
     case 69:
         return change_break((int16_t)bx, cx, ds, frame);
     case 256:

@@ -901,6 +901,138 @@ static void check_interrupted_link(void) {
 }
 
 /**
+ * @brief Verify stored targets, link traversal, and creation through a dangling link.
+ */
+static void check_symbolic_links(void) {
+    const char *reader = "/etc/relative";
+    const char *dir = "/directory-alias";
+    struct vfs_table table = {0};
+    struct vfs_metadata metadata, original;
+    struct minix_inode inode;
+    const uint8_t *target;
+    char long_target[1025];
+    uint16_t count, fd, cwd = 0;
+    unsigned before;
+
+    copy_fixture();
+    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_symlink(&table, 0, "anything", reader) == VFS_READ_ONLY);
+    assert(vfs_readlink(&table, 0, "/etc/parent-link", &target, &count) == VFS_OK);
+    assert(count == 19 && memcmp(target, "../etc-link/welcome", count) == 0);
+    assert(vfs_unmount(&table) == VFS_OK);
+
+    open_writable();
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_stat(&table, 0, "/etc/welcome", &original) == VFS_OK);
+    assert(vfs_symlink(&table, 0, "welcome", reader) == VFS_OK);
+    assert(vfs_lstat(&table, 0, reader, &metadata) == VFS_OK);
+    assert(metadata.mode == 0120777 && metadata.size == 7 && metadata.links == 1);
+    assert(metadata.inode != original.inode);
+    assert(vfs_stat(&table, 0, reader, &metadata) == VFS_OK && metadata.inode == original.inode);
+    assert(vfs_stat(&table, 0, "/etc/relative/", &metadata) == VFS_NOT_DIRECTORY);
+    assert(vfs_readlink(&table, 0, reader, &target, &count) == VFS_OK && count == 7);
+    assert(memcmp(target, "welcome", 8) == 0);
+    assert(vfs_readlink(&table, 0, "/etc/welcome", &target, &count) == VFS_INVALID);
+    before = writes;
+    assert(vfs_symlink(&table, 0, "empty", reader) == VFS_EXISTS && writes == before);
+    assert(vfs_symlink(&table, 0, "", "/empty-target") == VFS_NOT_FOUND);
+    assert(vfs_symlink(&table, 0, "/etc", dir) == VFS_OK);
+    assert(vfs_chdir(&table, &cwd, dir) == VFS_OK);
+    assert(vfs_getcwd(&table, cwd, long_target, sizeof long_target) == VFS_OK);
+    assert(strcmp(long_target, "/etc") == 0);
+    assert(vfs_mkdir(&table, cwd, "../directory-alias/through", 0700) == VFS_OK);
+    assert(vfs_symlink(&table, 0, "../empty", "/directory-alias/through/new") == VFS_OK);
+    assert(vfs_lstat(&table, 0, "/etc/through/new", &metadata) == VFS_OK);
+    assert(vfs_unlink(&table, 0, "/directory-alias/through/new") == VFS_OK);
+    assert(vfs_rmdir(&table, 0, "/directory-alias/through", 0) == VFS_OK);
+    assert(vfs_rmdir(&table, 0, dir, 0) == VFS_NOT_DIRECTORY);
+    assert(vfs_unlink(&table, 0, dir) == VFS_OK);
+    assert(vfs_stat(&table, 0, "/etc/welcome", &metadata) == VFS_OK);
+
+    assert(vfs_symlink(&table, cwd, "made", "dangling") == VFS_OK);
+    assert(vfs_stat(&table, cwd, "dangling", &metadata) == VFS_NOT_FOUND);
+    assert(vfs_open_at(&table, cwd, "dangling", VFS_WRITE | VFS_CREATE | VFS_EXCLUSIVE, 0600,
+                       &fd) == VFS_EXISTS);
+    assert(vfs_open_at(&table, cwd, "dangling", VFS_WRITE | VFS_CREATE, 0600, &fd) == VFS_OK);
+    assert(vfs_write(&table, fd, (const uint8_t *)"target", 6) == VFS_OK);
+    assert(vfs_close(&table, fd) == VFS_OK);
+    assert(vfs_unlink(&table, cwd, "dangling") == VFS_OK);
+    assert(vfs_symlink(&table, cwd, "loop", "loop") == VFS_OK);
+    assert(vfs_stat(&table, cwd, "loop", &metadata) == VFS_LINK_LOOP);
+    assert(vfs_lstat(&table, cwd, "loop", &metadata) == VFS_OK);
+    assert(vfs_open_at(&table, cwd, "loop", VFS_READ, 0, &fd) == VFS_LINK_LOOP);
+    assert(vfs_unlink(&table, cwd, "loop") == VFS_OK);
+
+    memset(long_target, 'a', sizeof long_target);
+    long_target[1024] = 0;
+    assert(vfs_symlink(&table, cwd, long_target, "too-long") == VFS_BAD_PATH);
+    long_target[1023] = 0;
+    assert(vfs_symlink(&table, cwd, long_target, "long") == VFS_OK);
+    assert(vfs_readlink(&table, cwd, "long", &target, &count) == VFS_OK && count == 1023);
+    assert(memcmp(target, long_target, count + 1) == 0);
+    assert(vfs_stat(&table, cwd, "long", &metadata) == VFS_BAD_PATH);
+    assert(vfs_unmount(&table) == VFS_OK);
+
+    open_writable();
+    assert(volume.state == 1 && minix_lookup(&volume, "/etc/made", &inode) == MINIX_OK);
+    expect_bytes(&inode, 0, "target", 6, 6);
+    assert(minix_lookup(&volume, reader, &inode) == MINIX_OK && inode.number == original.inode);
+    assert(fclose(disk) == 0);
+}
+
+/**
+ * @brief Fail each write while creating the link payload and directory record.
+ */
+static void check_interrupted_symlink(void) {
+    const char *name = "/large/symbolic";
+    const char *text = "/etc/welcome";
+    struct vfs_table table = {0};
+    struct minix_inode inode;
+    struct vfs_metadata metadata;
+    const uint8_t *data;
+    uint16_t length;
+    enum vfs_status status;
+    unsigned stop, total = 0;
+
+    for (stop = 0; stop <= total; ++stop) {
+        copy_fixture();
+        open_writable();
+        assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+        fail_write = stop;
+        status = vfs_symlink(&table, 0, text, name);
+        if (stop == 0) {
+            assert(status == VFS_OK);
+            total = writes;
+        } else {
+            assert(status == VFS_IO && writes == stop);
+            assert(vfs_symlink(&table, 0, text, "/etc/second") == VFS_IO);
+        }
+        assert(vfs_unmount(&table) == VFS_OK);
+
+        open_writable();
+        assert(volume.state == (stop <= 1 ? 1 : 0));
+        assert(minix_lookup(&volume, text, &inode) == MINIX_OK);
+        expect_bytes(&inode, 0, "Welcome", 7, 36);
+        assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+        status = vfs_lstat(&table, 0, name, &metadata);
+        if (stop == 0) {
+            assert(status == VFS_OK);
+        }
+        if (status == VFS_OK) {
+            assert(metadata.mode == 0120777 && metadata.size == strlen(text));
+            assert(vfs_readlink(&table, 0, name, &data, &length) == VFS_OK);
+            assert(length == strlen(text) && memcmp(data, text, length + 1) == 0);
+        } else {
+            assert(status == VFS_NOT_FOUND && stop != 0);
+        }
+        assert(vfs_unmount(&table) == VFS_OK);
+        assert(fclose(disk) == 0);
+    }
+    assert(total > 4);
+}
+
+/**
  * @brief Run the host filesystem checks against a MINIX fixture image.
  *
  * @param[in] argc Two arguments including the program name.
@@ -961,6 +1093,9 @@ int main(int argc, char **argv)
     check_link_limits();
     check_interrupted_link();
     puts("MINIX hard links, symlink lookup, allocation limits, and write failures passed");
+    check_symbolic_links();
+    check_interrupted_symlink();
+    puts("MINIX symbolic link creation, lookup, and recovery passed");
     check_write_refusals();
     assert(fclose(fixture) == 0);
     puts("MINIX direct and indirect writes, directory growth, and recovery checks passed");

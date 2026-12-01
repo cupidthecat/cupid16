@@ -134,7 +134,7 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
         regular_file(31, 156, 0o100755, write_application)
         root.append((31, "write-check"))
     if dir_application is not None:
-        regular_file(33, 170, 0o100755, dir_application)
+        regular_file(33, 220, 0o100755, dir_application, indirect=240)
         target = b"/etc/welcome"
         inode(42, 0o120777, len(target), 1, [197])
         zone(197, target)

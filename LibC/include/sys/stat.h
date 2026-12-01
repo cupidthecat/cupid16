@@ -109,7 +109,7 @@ struct stat {
 #define S_ISSOCK(mode) (((mode) & S_IFMT) == S_IFSOCK)
 
 /**
- * @brief Reads the metadata of a file or directory.
+ * @brief Read metadata for a path, following its final symbolic link.
  *
  * @param[in] path Absolute path or a path relative to the working directory.
  * @param[out] result Metadata on success.

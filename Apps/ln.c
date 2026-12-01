@@ -1,6 +1,6 @@
 /**
  * @file ln.c
- * @brief Give existing files additional names on the mounted volume.
+ * @brief Create hard links or store symbolic link targets.
  */
 
 #include <errno.h>
@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 /** @brief Command forms accepted by ln. */
-#define USAGE "usage: ln [--] source [source ...] [destination]"
+#define USAGE "usage: ln [-s] [--] source [source ...] [destination]"
 
 /**
  * @brief Write a diagnostic and retry partial transfers.
@@ -136,12 +136,19 @@ int main(int argc, char **argv) {
     struct stat info;
     const char *destination;
     int first = 1, limit, directory, failed = 0;
+    int (*create)(const char *, const char *) = link;
 
-    if (first < argc && argv[first][0] == '-' && argv[first][1] == '-' && argv[first][2] == 0) {
-        ++first;
-    } else if (first < argc && argv[first][0] == '-' && argv[first][1] != 0) {
-        message(USAGE "\n");
-        return 2;
+    while (first < argc && argv[first][0] == '-' && argv[first][1] != 0) {
+        const char *option = argv[first++];
+
+        if (option[1] == '-' && option[2] == 0) {
+            break;
+        }
+        if (option[1] != 's' || option[2] != 0) {
+            message(USAGE "\n");
+            return 2;
+        }
+        create = symlink;
     }
     if (first == argc) {
         message(USAGE "\n");
@@ -173,7 +180,7 @@ int main(int argc, char **argv) {
             }
             name = path;
         }
-        if (link(argv[first], name) != 0) {
+        if (create(argv[first], name) != 0) {
             report_error(argv[first], name, errno);
             failed = 1;
         }
