@@ -1,0 +1,82 @@
+#ifndef CUPID16_MINIX_H
+#define CUPID16_MINIX_H
+
+#include <stdint.h>
+
+#define MINIX_NAME_MAX 30u
+#define MINIX_BLOCK_SIZE 1024u
+
+enum minix_status {
+    MINIX_OK,
+    MINIX_END,
+    MINIX_IO,
+    MINIX_FORMAT,
+    MINIX_CORRUPT,
+    MINIX_PATH,
+    MINIX_MISSING,
+    MINIX_NOT_DIRECTORY,
+    MINIX_NOT_FILE,
+};
+
+typedef uint16_t (*minix_sector_reader)(uint16_t sector, void *destination);
+
+struct minix_volume {
+    minix_sector_reader read_sector;
+    uint16_t device_blocks;
+    uint16_t cached;
+    uint16_t inode_count;
+    uint16_t zone_count;
+    uint16_t zone_map;
+    uint16_t inode_table;
+    uint16_t first_data;
+    uint32_t max_size;
+    uint8_t buffer[MINIX_BLOCK_SIZE];
+};
+
+struct minix_inode {
+    uint16_t mode;
+    uint32_t size;
+    uint16_t zones[9];
+};
+
+struct minix_dirent {
+    uint16_t inode;
+    char name[MINIX_NAME_MAX + 1];
+};
+
+/**
+ * Open a MINIX V1 volume with 30-byte directory names and 1 KiB zones.
+ * @param sectors Device capacity in 512-byte sectors.
+ * @param read_sector Returns one on success or zero on failure.
+ * @return The mount status. Use the volume after a successful mount.
+ */
+enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
+                              minix_sector_reader read_sector);
+
+/**
+ * Resolve an absolute path from the root inode. A trailing slash requires
+ * a directory.
+ * @param inode Receives the inode on success.
+ */
+enum minix_status minix_lookup(struct minix_volume *volume, const char *path,
+                               struct minix_inode *inode);
+
+/**
+ * Copy the next occupied directory entry.
+ * @param position Start at zero and retain the updated position between calls.
+ * @return MINIX_END when the directory is exhausted.
+ */
+enum minix_status minix_next(struct minix_volume *volume,
+                             const struct minix_inode *directory, uint32_t *position,
+                             struct minix_dirent *entry);
+
+/**
+ * Read from a regular file up to the next block boundary or end of file.
+ * @param data Receives bytes valid until the next operation on the volume.
+ * @param count Receives the number of bytes available at the given position.
+ * @return MINIX_END when the position is at or beyond the end of the file.
+ */
+enum minix_status minix_read(struct minix_volume *volume, const struct minix_inode *inode,
+                             uint32_t position, const uint8_t **data, uint16_t *count);
+
+#endif

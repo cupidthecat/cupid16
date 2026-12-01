@@ -1,13 +1,15 @@
 NASM ?= nasm
 PYTHON ?= python
 QEMU ?= qemu-system-i386
+DATA_FLOPPY ?=
 CC16 ?= ia16-elf-gcc
 LD16 ?= ia16-elf-ld
 OBJCOPY16 ?= ia16-elf-objcopy
+HOST_CC ?= cc
 
 TARGET_CFLAGS := -march=i286 -mtune=i286 -mcmodel=small -mcdecl \
 	-std=c11 -Os -ffreestanding -fno-pic -fno-stack-protector \
-	-Wall -Wextra -Werror -I Kernel
+	-Wall -Wextra -Werror -I Kernel -I FileSystems
 
 .PHONY: all image release debug test run
 
@@ -44,6 +46,17 @@ out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
 out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
 
+out/release/kernel.elf: out/release/files.o out/release/minix.o
+out/debug/kernel.elf: out/debug/files.o out/debug/minix.o
+
+out/%/files.o: Kernel/files.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/%/minix.o: FileSystems/minix.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+
 out/%/kernel.bin: out/%/kernel.elf
 	$(OBJCOPY16) -O binary $< $@
 
@@ -54,8 +67,13 @@ out/%/cupid16.img: out/%/kernel.bin Boot/floppy.asm Include/boot.inc Tools/build
 .DELETE_ON_ERROR:
 -include $(wildcard out/release/*.d out/debug/*.d)
 
-test: release debug
-	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" out/release/cupid16.img out/debug/cupid16.img
+out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix.h Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I FileSystems -o $@ Tests/minix.c FileSystems/minix.c
+
+test: release debug out/host/minix-test
+	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test out/release/cupid16.img out/debug/cupid16.img
 
 run: release
-	$(QEMU) -boot order=a -drive file=out/release/cupid16.img,if=floppy,format=raw,readonly=on -serial stdio
+	$(QEMU) -boot order=a -drive file=out/release/cupid16.img,if=floppy,format=raw,readonly=on \
+		$(if $(DATA_FLOPPY),-drive "file=$(DATA_FLOPPY),if=floppy,index=1,format=raw,readonly=on") -serial stdio

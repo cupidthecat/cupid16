@@ -12,11 +12,9 @@ org 0x7c00
 
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 ;                               start
-; SYNOPSIS:     Load and check the contiguous real-mode kernel.
-; CALLED BY:    BIOS boot entry.
-; PASS:         DL = boot drive
-; RETURN:       Far jump to the kernel with the boot drive in DL.
-; STRATEGY:     Read one sector at a time to stay within BIOS DMA boundaries.
+; Load and check the contiguous real-mode kernel. DL holds the BIOS boot drive.
+; Read one sector at a time to stay within BIOS DMA boundaries. Jump to the
+; kernel with the drive still in DL.
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 start:
     cli
@@ -32,18 +30,8 @@ start:
 .next_sector:
     mov byte [attempts], 3
 .read:
-    ; Convert the image sector to the geometry of a 1.44 MB floppy.
     mov ax, [lba]
-    xor dx, dx
-    mov bx, SECTORS_PER_TRACK
-    div bx
-    mov cx, dx
-    inc cx
-    xor dx, dx
-    mov bx, HEADS_PER_CYLINDER
-    div bx
-    mov ch, al
-    mov dh, dl
+    floppy_chs
     mov dl, [boot_drive]
 
     mov ax, KERNEL_SEGMENT
@@ -95,9 +83,7 @@ start:
 
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 ;                               failure
-; SYNOPSIS:     Display a fatal boot error and halt.
-; PASS:         DS:SI = zero-terminated error message
-; RETURN:       Never.
+; Display the zero-terminated message at DS:SI and halt.
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 failure:
     push ds
