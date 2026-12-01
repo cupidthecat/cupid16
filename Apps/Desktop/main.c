@@ -8,7 +8,7 @@
 #include <string.h>
 #include <time.h>
 
-/** @brief Desk, rail and footer geometry in the 640 by 480 mode. */
+/** @brief Desktop and window geometry in the 640 by 480 mode. */
 enum desk_bounds {
     SCREEN_WIDTH = 640,
     SCREEN_HEIGHT = 480,
@@ -17,7 +17,14 @@ enum desk_bounds {
     WINDOW_RIGHT = 636,
     WINDOW_BOTTOM = 472,
     TITLE_HEIGHT = 22,
-    CLOSE_SIDE = 16,
+    CAPTION_BUTTON_WIDTH = 16,
+    CAPTION_BUTTON_HEIGHT = 14,
+    CAPTION_BUTTON_Y = 5,
+    CAPTION_INSET = 4,
+    RESIZE_BORDER = 3,
+    MINIMIZED_Y = 432,
+    MINIMIZED_WIDTH = 80,
+    MINIMIZED_HEIGHT = 34,
     CURSOR_WIDTH = 7,
     CURSOR_HEIGHT = 10,
     FONT_CELL = 6,
@@ -38,7 +45,22 @@ enum desk_bounds {
 enum window_id { WINDOW_FILES, WINDOW_CLOCK, WINDOW_PREVIEW, WINDOW_COUNT };
 
 /** @brief Launch menu actions in display order. */
-enum launch_action { LAUNCH_FILES, LAUNCH_CLOCK, LAUNCH_EXIT, LAUNCH_COUNT };
+enum launch_action { LAUNCH_RUNNING, LAUNCH_FILES, LAUNCH_CLOCK, LAUNCH_EXIT, LAUNCH_COUNT };
+
+/** @brief Commands in a window's system menu. */
+enum window_action { WIN_RESTORE, WIN_MINIMIZE, WIN_MAXIMIZE, WIN_CLOSE, WIN_ACTION_COUNT };
+
+/** @brief Popups that can receive input above the window stack. */
+enum menu_kind { MENU_NONE, MENU_LAUNCHER, MENU_RUNNING, MENU_WINDOW };
+
+/** @brief An open menu and the rows it can dispatch. */
+struct desktop_menu {
+    struct video_rect area;        ///< Selection rows in screen coordinates.
+    enum menu_kind kind;           ///< Menu receiving input.
+    uint8_t selected, count;       ///< Selected row and number of rows.
+    uint8_t owner;                 ///< Window whose system menu is open.
+    uint8_t running[WINDOW_COUNT]; ///< Window IDs displayed in the running submenu.
+};
 
 /** @brief Standard palette entries used in the desktop frame. */
 enum desk_color { INK = 0, SELECT = 1, BACKDROP = 6, PANEL = 7, SHADOW = 8, LIGHT = 15 };
@@ -58,16 +80,24 @@ static const struct video_rect files_shortcut = {
     SHORTCUT_HEIGHT,
 };
 
-/** @brief The popup's visibility and keyboard selection. */
-static uint8_t launcher_open, launch_selection;
+/** @brief Current popup and any selected minimized icon. */
+static struct desktop_menu popup;
+static int16_t selected_icon = -1;
 /** @brief The exit action ends the current desktop session. */
 static uint8_t exit_requested;
 
-/** @brief Finite set of windows hosted by this desktop process. */
-static struct video_rect bounds[WINDOW_COUNT] = {
-    {156, 80, 300, 250},
-    {392, 51, 228, 118},
-    {244, 164, 342, 228},
+/** @brief Position and lifetime of a hosted window. */
+struct desktop_window {
+    struct video_rect area, normal; ///< Current bounds and bounds before maximizing.
+    uint8_t open, minimized;        ///< Open windows stay available when minimized.
+    uint8_t maximized;              ///< The window occupies the full work area.
+};
+
+/** @brief Windows hosted by this desktop process. */
+static struct desktop_window windows[WINDOW_COUNT] = {
+    {.area = {156, 80, 300, 250}},
+    {.area = {392, 51, 228, 118}},
+    {.area = {244, 164, 342, 228}},
 };
 /** @brief Open windows, bottom to top. The last window has keyboard focus. */
 static uint8_t stacking[WINDOW_COUNT];
@@ -76,14 +106,19 @@ static uint16_t preview_row;
 static uint16_t failed;
 static struct desktop_files files;
 
+/** @brief Resize edges held by pointer capture. Zero denotes a title-bar drag. */
+enum resize_edge { EDGE_LEFT = 1, EDGE_RIGHT = 2, EDGE_TOP = 4, EDGE_BOTTOM = 8 };
+
 /** @brief Position, capture and double-click state for the desktop pointer. */
 struct desktop_pointer {
-    int16_t x, y;                     ///< Position of the cursor's hot spot.
-    int16_t drag, offset_x, offset_y; ///< Captured window and hot spot within it.
-    uint16_t buttons;                 ///< Previous report's button levels.
-    uint16_t click_tick;              ///< Tick of the previous file click.
-    uint16_t click_row;               ///< Row of the previous file click.
-    uint8_t visible, click_ready;     ///< Cursor visibility and double-click eligibility.
+    int16_t x, y;                 ///< Position of the cursor's hot spot.
+    int16_t drag, grab_x, grab_y; ///< Captured window and initial pointer position.
+    struct video_rect drag_start; ///< Bounds at the start of a drag.
+    uint8_t edges;                ///< Edges being resized.
+    uint16_t buttons;             ///< Previous report's button levels.
+    uint16_t click_tick;          ///< Tick of the previous press on a selectable item.
+    uint16_t click_row;           ///< File row or minimized icon of the previous press.
+    uint8_t visible, click_ready; ///< Cursor visibility and double-click eligibility.
 };
 
 static struct desktop_pointer pointer = {.x = SCREEN_WIDTH / 2, .y = SCREEN_HEIGHT / 2, .drag = -1};
@@ -143,6 +178,16 @@ static void filename(const struct graphics_canvas *canvas, int16_t x, int16_t y,
     label_bytes(canvas, x, y, visible, size, color);
 }
 
+/** @brief Return the caption for a window or a minimized icon. */
+static const char *window_title(uint8_t id) {
+    return id == WINDOW_FILES ? "Files" : (id == WINDOW_CLOCK ? "Clock" : files.title);
+}
+
+/** @brief Return the desktop icon bounds for a minimized window. */
+static struct video_rect minimized_icon(uint8_t id) {
+    return (struct video_rect){18 + id * 88, MINIMIZED_Y, MINIMIZED_WIDTH, MINIMIZED_HEIGHT};
+}
+
 /** @brief Return the screen rectangle affected by changing between two bounds. */
 static struct video_rect enclosing(struct video_rect a, struct video_rect b) {
     int16_t left = a.x < b.x ? a.x : b.x;
@@ -185,9 +230,29 @@ static void paint_launch_title(const struct graphics_canvas *canvas) {
     label(canvas, LAUNCH_X + 29, LAUNCH_Y + 5, "Cupid16", INK);
 }
 
+/** @brief Draw a restore icon for an open window that has been minimized. */
+static void paint_minimized(const struct graphics_canvas *canvas, uint8_t id) {
+    struct video_rect icon = minimized_icon(id);
+    const char *title = window_title(id);
+    uint16_t length = strlen(title);
+    int16_t x = icon.x + 28;
+
+    if (length > 12)
+        length = 12;
+    fill(canvas, x, icon.y, 24, 19, PANEL);
+    bevel(canvas, x, icon.y, 24, 19, LIGHT, INK);
+    fill(canvas, x + 2, icon.y + 2, 20, 4, SHADOW);
+    fill(canvas, x + 3, icon.y + 8, 18, 8, LIGHT);
+    x = icon.x + (icon.width - length * FONT_CELL) / 2;
+    fill(canvas, x - 1, icon.y + 22, length * FONT_CELL + 2, 10,
+         selected_icon == id ? SELECT : LIGHT);
+    filename(canvas, x, icon.y + 23, title, length, selected_icon == id ? LIGHT : INK);
+}
+
 /** @brief Draw the backdrop, launcher title and original Files shortcut. */
 static void paint_desk(const struct graphics_canvas *canvas) {
     int16_t x = SHORTCUT_X + 24, y = SHORTCUT_Y + 1;
+    uint8_t id;
     fill(canvas, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, BACKDROP);
     paint_launch_title(canvas);
     fill(canvas, x + 8, y, 24, 16, SELECT);
@@ -199,25 +264,77 @@ static void paint_desk(const struct graphics_canvas *canvas) {
     fill(canvas, x + 3, y + 14, 16, 1, SHADOW);
     fill(canvas, SHORTCUT_X + 21, SHORTCUT_Y + 25, 34, 10, LIGHT);
     label(canvas, SHORTCUT_X + 23, SHORTCUT_Y + 26, "Files", INK);
+    for (id = 0; id < WINDOW_COUNT; ++id) {
+        if (windows[id].minimized)
+            paint_minimized(canvas, id);
+    }
 }
 
-/** @brief Draw the launcher over the window stack. */
-static void paint_launcher(const struct graphics_canvas *canvas) {
-    static const char *const items[LAUNCH_COUNT] = {"Files", "Clock", "Exit to shell"};
-    static const char *const keys[LAUNCH_COUNT] = {"F1", "F2", ""};
-    int16_t y = LAUNCH_Y + LAUNCH_TITLE;
-    unsigned item;
+/** @brief Menu text and an optional shortcut or submenu hint. */
+struct menu_label {
+    const char *caption;
+    const char *hint;
+};
 
-    fill(canvas, LAUNCH_X, y, LAUNCH_WIDTH, launch_area.height - LAUNCH_TITLE, PANEL);
-    bevel(canvas, LAUNCH_X, y, LAUNCH_WIDTH, launch_area.height - LAUNCH_TITLE, LIGHT, SHADOW);
-    for (item = 0; item < LAUNCH_COUNT; ++item, y += LAUNCH_ROW) {
-        uint16_t ink = item == launch_selection ? LIGHT : INK;
-        if (item == launch_selection)
-            fill(canvas, LAUNCH_X + 1, y + 1, LAUNCH_WIDTH - 2, LAUNCH_ROW - 1, SELECT);
-        label(canvas, LAUNCH_X + 9, y + 6, items[item], ink);
-        label(canvas, LAUNCH_X + LAUNCH_WIDTH - 19, y + 6, keys[item], ink);
+/** @brief Return the launcher rows below the title. */
+static struct video_rect launcher_rows(void) {
+    return (struct video_rect){LAUNCH_X, LAUNCH_Y + LAUNCH_TITLE, LAUNCH_WIDTH,
+                               launch_area.height - LAUNCH_TITLE};
+}
+
+/** @brief Report whether a menu command applies to the current window state. */
+static int menu_enabled(enum menu_kind kind, unsigned row) {
+    if (kind == MENU_LAUNCHER && row == LAUNCH_RUNNING) {
+        for (unsigned id = 0; id < WINDOW_COUNT; ++id)
+            if (windows[id].open)
+                return 1;
+        return 0;
     }
-    paint_launch_title(canvas);
+    if (kind == MENU_WINDOW) {
+        if (row == WIN_RESTORE)
+            return windows[popup.owner].maximized;
+        if (row == WIN_MAXIMIZE)
+            return !windows[popup.owner].maximized;
+    }
+    return 1;
+}
+
+/** @brief Draw a clipped popup panel and its selection. */
+static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struct video_rect area,
+                       uint8_t count, uint8_t selected) {
+    static const struct menu_label launcher[LAUNCH_COUNT] = {
+        {"Running Applications", ">"},
+        {"Files", "F1"},
+        {"Clock", "F2"},
+        {"Exit to shell", ""},
+    };
+    static const struct menu_label commands[WIN_ACTION_COUNT] = {
+        {"Restore", "F5"},
+        {"Minimize", "F4"},
+        {"Maximize", "F5"},
+        {"Close", "F3"},
+    };
+    int16_t y = area.y;
+    if (!intersect(canvas.clip, area, &canvas.clip))
+        return;
+    fill(&canvas, area.x, area.y, area.width, area.height, PANEL);
+    bevel(&canvas, area.x, area.y, area.width, area.height, LIGHT, SHADOW);
+    for (uint8_t row = 0; row < count; ++row, y += LAUNCH_ROW) {
+        struct menu_label item = {.caption = 0, .hint = ""};
+        uint16_t ink = menu_enabled(kind, row) ? INK : SHADOW;
+        if (kind == MENU_LAUNCHER)
+            item = launcher[row];
+        else if (kind == MENU_WINDOW)
+            item = commands[row];
+        else
+            item.caption = window_title(popup.running[row]);
+        if (row == selected) {
+            fill(&canvas, area.x + 1, y + 1, area.width - 2, LAUNCH_ROW - 1, SELECT);
+            ink = LIGHT;
+        }
+        filename(&canvas, area.x + 9, y + 6, item.caption, (area.width - 30) / FONT_CELL, ink);
+        label(&canvas, area.x + area.width - 19, y + 6, item.hint, ink);
+    }
 }
 
 /** @brief Draw a directory location, selection and its available actions. */
@@ -297,28 +414,61 @@ static void paint_preview(const struct graphics_canvas *canvas, const struct vid
           files.truncated ? "First 1024 bytes   Up/Down scroll" : "Read-only   Up/Down scroll", 0);
 }
 
+/** @brief Interactive controls on a window title bar. */
+enum caption_button { CAPTION_MENU, CAPTION_MINIMIZE, CAPTION_MAXIMIZE, CAPTION_COUNT };
+
+/** @brief Return the local x coordinate shared by painting and hit testing. */
+static int16_t caption_x(int16_t width, enum caption_button button) {
+    if (button == CAPTION_MENU)
+        return CAPTION_INSET;
+    return width - CAPTION_INSET - CAPTION_BUTTON_WIDTH -
+           (button == CAPTION_MINIMIZE ? CAPTION_BUTTON_WIDTH + 3 : 0);
+}
+
+/** @brief Paint a title-bar control with a glyph for its action. */
+static void paint_caption_button(const struct graphics_canvas *canvas, int16_t width,
+                                 enum caption_button button, uint8_t maximized) {
+    int16_t x = caption_x(width, button), y = CAPTION_BUTTON_Y;
+    fill(canvas, x, y, CAPTION_BUTTON_WIDTH, CAPTION_BUTTON_HEIGHT, PANEL);
+    bevel(canvas, x, y, CAPTION_BUTTON_WIDTH, CAPTION_BUTTON_HEIGHT, LIGHT, INK);
+    if (button == CAPTION_MENU) {
+        fill(canvas, x + 4, y + 5, 8, 1, INK);
+        fill(canvas, x + 4, y + 8, 8, 1, INK);
+    } else if (button == CAPTION_MINIMIZE) {
+        fill(canvas, x + 6, y + 6, 4, 4, INK);
+    } else if (maximized) {
+        bevel(canvas, x + 6, y + 3, 7, 6, SHADOW, INK);
+        fill(canvas, x + 3, y + 5, 8, 6, PANEL);
+        bevel(canvas, x + 3, y + 5, 8, 6, INK, INK);
+    } else {
+        bevel(canvas, x + 4, y + 4, 8, 6, INK, INK);
+    }
+}
+
 /** @brief Paint one window through its already clipped visible area. */
 static void paint_window(struct graphics_canvas canvas, uint8_t id, int focused) {
-    const struct video_rect *window = &bounds[id];
+    const struct video_rect *window = &windows[id].area;
     uint16_t length, maximum;
-    int16_t close_x = window->width - CLOSE_SIDE - 4;
-    const char *title = id == WINDOW_FILES ? "Files" : (id == WINDOW_CLOCK ? "Clock" : files.title);
+    int16_t title_left = CAPTION_INSET + CAPTION_BUTTON_WIDTH + 4;
+    int16_t title_right = caption_x(window->width, CAPTION_MINIMIZE) - 4;
+    enum caption_button button;
+    const char *title = window_title(id);
 
     graphics_origin(&canvas, (struct graphics_point){window->x, window->y});
     fill(&canvas, 0, 0, window->width, window->height, PANEL);
     bevel(&canvas, 0, 0, window->width, window->height, LIGHT, INK);
     bevel(&canvas, 1, 1, window->width - 2, window->height - 2, LIGHT, SHADOW);
     fill(&canvas, 2, 2, window->width - 4, TITLE_HEIGHT - 2, focused ? SHADOW : PANEL);
-    fill(&canvas, close_x, 5, CLOSE_SIDE, 14, PANEL);
-    bevel(&canvas, close_x, 5, CLOSE_SIDE, 14, LIGHT, INK);
-    label(&canvas, close_x + 5, 9, "x", INK);
+    for (button = CAPTION_MENU; button < CAPTION_COUNT; ++button)
+        paint_caption_button(&canvas, window->width, button, windows[id].maximized);
     fill(&canvas, 2, TITLE_HEIGHT, window->width - 4, 1, SHADOW);
     fill(&canvas, 2, TITLE_HEIGHT + 1, window->width - 4, 1, LIGHT);
-    maximum = (close_x - 16) / FONT_CELL;
+    maximum = (title_right - title_left) / FONT_CELL;
     length = strlen(title);
     if (length > maximum)
         length = maximum;
-    filename(&canvas, (close_x - length * FONT_CELL) / 2, 8, title, maximum, focused ? LIGHT : INK);
+    filename(&canvas, title_left + (title_right - title_left - length * FONT_CELL) / 2, 8, title,
+             maximum, focused ? LIGHT : INK);
 
     switch (id) {
         case WINDOW_FILES:
@@ -342,7 +492,7 @@ static void paint_visible(struct graphics_canvas canvas, int16_t layer, uint8_t 
     uint8_t i;
 
     for (; above < shown; ++above) {
-        if (intersect(clip, bounds[stacking[above]], &covered))
+        if (intersect(clip, windows[stacking[above]].area, &covered))
             break;
     }
     if (above == shown) {
@@ -379,23 +529,52 @@ static void redraw(const struct video_rect *damage) {
     paint_visible(canvas, -1, 0);
     for (i = 0; i < shown; ++i) {
         struct graphics_canvas window = canvas;
-        if (intersect(canvas.clip, bounds[stacking[i]], &window.clip))
+        if (intersect(canvas.clip, windows[stacking[i]].area, &window.clip))
             paint_visible(window, i, i + 1u);
     }
-    if (launcher_open) {
-        struct graphics_canvas menu = canvas;
-        if (intersect(canvas.clip, launch_area, &menu.clip))
-            paint_launcher(&menu);
-    }
+    if (popup.kind == MENU_RUNNING)
+        paint_menu(canvas, MENU_LAUNCHER, launcher_rows(), LAUNCH_COUNT, LAUNCH_RUNNING);
+    if (popup.kind != MENU_NONE)
+        paint_menu(canvas, popup.kind, popup.area, popup.count, popup.selected);
     paint_cursor(&canvas);
+}
+
+/** @brief Move the highlight between minimized icons. */
+static void select_icon(int16_t id) {
+    int16_t previous = selected_icon;
+    if (id == previous)
+        return;
+    selected_icon = id;
+    if (previous >= 0) {
+        struct video_rect icon = minimized_icon(previous);
+        redraw(&icon);
+    }
+    if (id >= 0) {
+        struct video_rect icon = minimized_icon(id);
+        redraw(&icon);
+    }
 }
 
 /** @brief Open or raise a native window and invalidate its old and new focus. */
 static void show_window(uint8_t id) {
-    struct video_rect damage = bounds[id];
+    struct desktop_window *window = &windows[id];
+    struct video_rect damage = window->area;
     uint8_t i = 0;
-    if (shown)
-        damage = enclosing(damage, bounds[stacking[shown - 1u]]);
+    if (shown && stacking[shown - 1u] == id)
+        return;
+    if (window->minimized) {
+        struct video_rect icon = minimized_icon(id);
+        window->minimized = 0;
+        if (selected_icon == id)
+            selected_icon = -1;
+        redraw(&icon);
+    }
+    window->open = 1;
+    if (shown) {
+        struct video_rect title = windows[stacking[shown - 1u]].area;
+        title.height = TITLE_HEIGHT;
+        damage = enclosing(damage, title);
+    }
     while (i < shown && stacking[i] != id)
         ++i;
     if (i == shown)
@@ -408,14 +587,29 @@ static void show_window(uint8_t id) {
     redraw(&damage);
 }
 
-/** @brief Close the top window and redraw its exposed region. */
-static void close_window(void) {
-    uint8_t closed = stacking[--shown];
-    struct video_rect damage = bounds[closed];
-    if (pointer.drag == closed)
+/** @brief Remove the focused window from the stack and repaint exposed regions. */
+static void hide_window(uint8_t minimize) {
+    uint8_t id = stacking[--shown];
+    struct desktop_window *window = &windows[id];
+    struct video_rect damage = window->area;
+    if (pointer.drag == id)
         pointer.drag = -1;
-    if (shown)
-        damage = enclosing(damage, bounds[stacking[shown - 1u]]);
+    if (minimize) {
+        struct video_rect icon = minimized_icon(id);
+        window->minimized = 1;
+        redraw(&icon);
+    } else {
+        window->open = 0;
+        if (window->maximized) {
+            window->area = window->normal;
+            window->maximized = 0;
+        }
+    }
+    if (shown) {
+        struct video_rect title = windows[stacking[shown - 1u]].area;
+        title.height = TITLE_HEIGHT;
+        redraw(&title);
+    }
     redraw(&damage);
 }
 
@@ -426,23 +620,44 @@ static int16_t clamp(int16_t value, int16_t low, int16_t high) {
     return value > high ? high : value;
 }
 
+/** @brief Smallest supported width and height for each window body. */
+static const struct video_rect minimum_size[WINDOW_COUNT] = {
+    {.width = 292, .height = 234},
+    {.width = 172, .height = 100},
+    {.width = 224, .height = 100},
+};
+
 /** @brief Bound a new window rectangle and redraw its former and new footprints. */
 static void place(uint8_t id, struct video_rect next) {
-    static const int16_t minimum_width[WINDOW_COUNT] = {292, 172, 224};
-    int16_t minimum_height = id == WINDOW_FILES ? 234 : 100;
     struct video_rect damage;
-    next.width = clamp(next.width, minimum_width[id], WINDOW_RIGHT - WINDOW_LEFT);
-    next.height = clamp(next.height, minimum_height, WINDOW_BOTTOM - WINDOW_TOP);
+    next.width = clamp(next.width, minimum_size[id].width, WINDOW_RIGHT - WINDOW_LEFT);
+    next.height = clamp(next.height, minimum_size[id].height, WINDOW_BOTTOM - WINDOW_TOP);
     next.x = clamp(next.x, WINDOW_LEFT, WINDOW_RIGHT - next.width);
     next.y = clamp(next.y, WINDOW_TOP, WINDOW_BOTTOM - next.height);
-    damage = enclosing(bounds[id], next);
-    bounds[id] = next;
+    damage = enclosing(windows[id].area, next);
+    windows[id].area = next;
     redraw(&damage);
+}
+
+/** @brief Toggle the work-area bounds while remembering the normal position. */
+static void toggle_maximize(uint8_t id) {
+    struct desktop_window *window = &windows[id];
+    struct video_rect next = window->normal;
+    if (!window->maximized) {
+        window->normal = window->area;
+        next = (struct video_rect){WINDOW_LEFT, WINDOW_TOP, WINDOW_RIGHT - WINDOW_LEFT,
+                                   WINDOW_BOTTOM - WINDOW_TOP};
+    }
+    window->maximized = !window->maximized;
+    pointer.drag = -1;
+    place(id, next);
 }
 
 /** @brief Move or resize a window using a keyboard shortcut. */
 static void adjust(uint8_t id, uint8_t key) {
-    struct video_rect next = bounds[id];
+    struct video_rect next = windows[id].area;
+    if (windows[id].maximized)
+        return;
     switch (key) {
         case 'a':
             next.x -= 12;
@@ -474,7 +689,7 @@ static void open_selection(void) {
         preview_row = 0;
         show_window(WINDOW_PREVIEW);
     } else {
-        redraw(&bounds[WINDOW_FILES]);
+        redraw(&windows[WINDOW_FILES].area);
     }
 }
 
@@ -495,7 +710,7 @@ static void navigate(uint8_t id, const struct video_key *key) {
     } else if (id == WINDOW_PREVIEW && !key->character &&
                (key->scan == 0x48 || key->scan == 0x50)) {
         uint16_t start = 0, row = 0;
-        uint16_t columns = (bounds[id].width - 24) / FONT_CELL;
+        uint16_t columns = (windows[id].area.width - 24) / FONT_CELL;
         if (key->scan == 0x48) {
             if (!preview_row)
                 return;
@@ -510,50 +725,115 @@ static void navigate(uint8_t id, const struct video_key *key) {
     } else if (id != WINDOW_CLOCK || key->character != 'r') {
         return;
     }
-    redraw(&bounds[id]);
+    redraw(&windows[id].area);
 }
 
-/** @brief Open or dismiss the launcher and repaint its footprint. */
-static void set_launcher(uint8_t open) {
-    launcher_open = open;
-    if (open)
-        launch_selection = LAUNCH_FILES;
-    redraw(&launch_area);
+/** @brief Return the visual extent of the active popup, including its parent menu. */
+static struct video_rect menu_extent(void) {
+    if (popup.kind == MENU_RUNNING)
+        return enclosing(launcher_rows(), popup.area);
+    return popup.area;
 }
 
-/** @brief Dismiss the launcher and perform the selected action. */
-static void launch(unsigned item) {
-    set_launcher(0);
-    if (item == LAUNCH_FILES)
-        show_window(WINDOW_FILES);
-    else if (item == LAUNCH_CLOCK)
-        show_window(WINDOW_CLOCK);
-    else if (item == LAUNCH_EXIT)
-        exit_requested = 1;
+/** @brief Switch popup focus and repaint the rows that changed. */
+static void set_menu(enum menu_kind kind, uint8_t owner) {
+    struct video_rect previous = menu_extent();
+    popup = (struct desktop_menu){.kind = kind, .owner = owner};
+    pointer.drag = -1;
+    if (kind == MENU_LAUNCHER) {
+        popup.count = LAUNCH_COUNT;
+        popup.area = launcher_rows();
+        if (!menu_enabled(kind, LAUNCH_RUNNING))
+            popup.selected = LAUNCH_FILES;
+    } else if (kind == MENU_WINDOW) {
+        struct video_rect area = windows[owner].area;
+        popup.count = WIN_ACTION_COUNT;
+        popup.area.width = LAUNCH_WIDTH;
+        popup.area.height = WIN_ACTION_COUNT * LAUNCH_ROW + 2;
+        popup.area.x = clamp(area.x + CAPTION_INSET, 0, SCREEN_WIDTH - popup.area.width);
+        popup.area.y = clamp(area.y + TITLE_HEIGHT, 0, SCREEN_HEIGHT - popup.area.height);
+        popup.selected = windows[owner].maximized ? WIN_RESTORE : WIN_MINIMIZE;
+    } else if (kind == MENU_RUNNING) {
+        for (uint8_t id = 0; id < WINDOW_COUNT; ++id)
+            if (windows[id].open)
+                popup.running[popup.count++] = id;
+        popup.area = (struct video_rect){LAUNCH_X + LAUNCH_WIDTH - 1, LAUNCH_Y + LAUNCH_TITLE,
+                                         LAUNCH_WIDTH, popup.count * LAUNCH_ROW + 2};
+    }
+    if (popup.area.width && previous.width) {
+        struct video_rect damage = enclosing(previous, menu_extent());
+        redraw(&damage);
+    } else if (popup.area.width) {
+        struct video_rect damage = menu_extent();
+        redraw(&damage);
+    } else if (previous.width) {
+        redraw(&previous);
+    }
 }
 
-/** @brief Consume keys while the launch menu has focus. */
-static void launch_key(const struct video_key *key) {
-    if (key->character == '\r') {
-        launch(launch_selection);
-    } else if (key->character == 27 || (!key->character && key->scan == 0x44)) {
-        set_launcher(0);
-    } else if (!key->character && (key->scan == 0x48 || key->scan == 0x50)) {
-        unsigned step = key->scan == 0x48 ? LAUNCH_COUNT - 1u : 1u;
-        launch_selection = (launch_selection + step) % LAUNCH_COUNT;
-        redraw(&launch_area);
+/** @brief Dispatch one menu row after confirming that the action applies. */
+static void choose_menu(enum menu_kind kind, unsigned row) {
+    if (!menu_enabled(kind, row))
+        return;
+    if (kind == MENU_RUNNING) {
+        uint8_t window = popup.running[row];
+        set_menu(MENU_NONE, 0);
+        show_window(window);
+    } else if (kind == MENU_LAUNCHER) {
+        if (row == LAUNCH_RUNNING) {
+            set_menu(MENU_RUNNING, 0);
+            return;
+        }
+        set_menu(MENU_NONE, 0);
+        if (row == LAUNCH_EXIT)
+            exit_requested = 1;
+        else
+            show_window(row == LAUNCH_FILES ? WINDOW_FILES : WINDOW_CLOCK);
+    } else if (kind == MENU_WINDOW) {
+        uint8_t window = popup.owner;
+        set_menu(MENU_NONE, 0);
+        if (row == WIN_RESTORE || row == WIN_MAXIMIZE)
+            toggle_maximize(window);
+        else
+            hide_window(row == WIN_MINIMIZE);
+    }
+}
+
+/** @brief Move menu selection, skipping commands that are unavailable. */
+static void menu_key(const struct video_key *key) {
+    int previous = !key->character && key->scan == 0x48;
+    int next = !key->character && key->scan == 0x50;
+    if (key->character == '\r' ||
+        (popup.kind == MENU_LAUNCHER && popup.selected == LAUNCH_RUNNING && !key->character &&
+         key->scan == 0x4d)) {
+        choose_menu(popup.kind, popup.selected);
+    } else if (key->character == 27 ||
+               (popup.kind == MENU_RUNNING && !key->character && key->scan == 0x4b)) {
+        set_menu(popup.kind == MENU_RUNNING ? MENU_LAUNCHER : MENU_NONE, 0);
+    } else if (!key->character && (key->scan == 0x44 || key->scan == 0x40)) {
+        set_menu(MENU_NONE, 0);
+    } else if (previous || next) {
+        do {
+            popup.selected = (popup.selected + (previous ? popup.count - 1u : 1u)) % popup.count;
+        } while (!menu_enabled(popup.kind, popup.selected));
+        redraw(&popup.area);
     }
 }
 
 /** @brief Dispatch one graphical keyboard event to the desktop or focused window. */
 static void dispatch(const struct video_key *key) {
     pointer.click_ready = 0;
-    if (launcher_open) {
-        launch_key(key);
+    if (selected_icon >= 0 && key->character == '\r') {
+        show_window(selected_icon);
+        return;
+    }
+    select_icon(-1);
+    if (popup.kind != MENU_NONE) {
+        menu_key(key);
     } else if (key->character == 27) {
         exit_requested = 1;
     } else if (!key->character && key->scan == 0x44) {
-        set_launcher(1);
+        set_menu(MENU_LAUNCHER, 0);
     } else if (!key->character && key->scan == 0x3b) {
         show_window(WINDOW_FILES);
     } else if (!key->character && key->scan == 0x3c) {
@@ -562,8 +842,12 @@ static void dispatch(const struct video_key *key) {
         uint8_t top = stacking[shown - 1u];
         if (key->character == '\t') {
             show_window(stacking[0]);
-        } else if (!key->character && key->scan == 0x3d) {
-            close_window();
+        } else if (!key->character && (key->scan == 0x3d || key->scan == 0x3e)) {
+            hide_window(key->scan == 0x3e);
+        } else if (!key->character && key->scan == 0x3f) {
+            toggle_maximize(top);
+        } else if (!key->character && key->scan == 0x40) {
+            set_menu(MENU_WINDOW, top);
         } else if (key->character && strchr("wasdzx", key->character)) {
             adjust(top, key->character);
         } else {
@@ -583,10 +867,110 @@ static int16_t window_at_pointer(void) {
     uint8_t i = shown;
     while (i) {
         uint8_t id = stacking[--i];
-        if (pointer_inside(&bounds[id]))
+        if (pointer_inside(&windows[id].area))
             return id;
     }
     return -1;
+}
+
+/** @brief Return the popup row under the pointer, or -1 outside its rows. */
+static int16_t menu_row(const struct video_rect *area, uint8_t count) {
+    int16_t row;
+    if (!pointer_inside(area))
+        return -1;
+    row = (pointer.y - area->y) / LAUNCH_ROW;
+    return row < count ? row : -1;
+}
+
+/** @brief Detect two presses on the same file row or minimized icon. */
+static int double_press(uint16_t tick, uint16_t item) {
+    if (pointer.click_ready && item == pointer.click_row &&
+        (uint16_t)(tick - pointer.click_tick) < 9) {
+        pointer.click_ready = 0;
+        return 1;
+    }
+    pointer.click_ready = 1;
+    pointer.click_row = item;
+    pointer.click_tick = tick;
+    return 0;
+}
+
+/** @brief Record the pointer position and bounds before moving or resizing a window. */
+static void capture_window(uint8_t id, uint8_t edges) {
+    pointer.drag = id;
+    pointer.edges = edges;
+    pointer.grab_x = pointer.x;
+    pointer.grab_y = pointer.y;
+    pointer.drag_start = windows[id].area;
+}
+
+/** @brief Return the border edges touched by a press in a normal window. */
+static uint8_t resize_edges(struct video_rect area, int16_t x, int16_t y) {
+    uint8_t edges = 0;
+    if (x < RESIZE_BORDER)
+        edges |= EDGE_LEFT;
+    else if (x >= area.width - RESIZE_BORDER)
+        edges |= EDGE_RIGHT;
+    if (y < RESIZE_BORDER)
+        edges |= EDGE_TOP;
+    else if (y >= area.height - RESIZE_BORDER)
+        edges |= EDGE_BOTTOM;
+    return edges;
+}
+
+/** @brief Begin a caption command, a title-bar drag, or a border resize. */
+static void click_frame(uint8_t id, int16_t x, int16_t y, uint8_t edges) {
+    struct desktop_window *window = &windows[id];
+    pointer.click_ready = 0;
+    if (edges) {
+        capture_window(id, edges);
+        return;
+    }
+    if (y >= CAPTION_BUTTON_Y && y < CAPTION_BUTTON_Y + CAPTION_BUTTON_HEIGHT) {
+        for (enum caption_button button = CAPTION_MENU; button < CAPTION_COUNT; ++button) {
+            int16_t left = caption_x(window->area.width, button);
+            if (x >= left && x < left + CAPTION_BUTTON_WIDTH) {
+                if (button == CAPTION_MENU)
+                    set_menu(MENU_WINDOW, id);
+                else if (button == CAPTION_MINIMIZE)
+                    hide_window(1);
+                else
+                    toggle_maximize(id);
+                return;
+            }
+        }
+    }
+    if (!window->maximized)
+        capture_window(id, 0);
+}
+
+/** @brief Move the captured window or resize its selected edges around the opposite edges. */
+static void drag_window(void) {
+    uint8_t id = pointer.drag;
+    struct video_rect next = pointer.drag_start;
+    int16_t dx = pointer.x - pointer.grab_x, dy = pointer.y - pointer.grab_y;
+    uint8_t edges = pointer.edges;
+
+    if (!edges) {
+        next.x += dx;
+        next.y += dy;
+    } else {
+        if (edges & EDGE_LEFT) {
+            int16_t right = next.x + next.width;
+            next.x = clamp(next.x + dx, WINDOW_LEFT, right - minimum_size[id].width);
+            next.width = right - next.x;
+        } else if (edges & EDGE_RIGHT) {
+            next.width = clamp(next.width + dx, minimum_size[id].width, WINDOW_RIGHT - next.x);
+        }
+        if (edges & EDGE_TOP) {
+            int16_t bottom = next.y + next.height;
+            next.y = clamp(next.y + dy, WINDOW_TOP, bottom - minimum_size[id].height);
+            next.height = bottom - next.y;
+        } else if (edges & EDGE_BOTTOM) {
+            next.height = clamp(next.height + dy, minimum_size[id].height, WINDOW_BOTTOM - next.y);
+        }
+    }
+    place(id, next);
 }
 
 /** @brief Repaint the two file rows whose highlight changed. */
@@ -608,49 +992,70 @@ static void redraw_selection(const struct video_rect *window, uint16_t previous,
         redraw(&after);
 }
 
-/** @brief Apply a primary-button press to the launcher or top hit window. */
-static void click_pointer(uint16_t tick) {
-    const struct video_rect *r;
-    int16_t id, x, y;
-    uint16_t row, previous;
-    if (launcher_open) {
-        pointer.click_ready = 0;
-        if (pointer_inside(&launch_area) && pointer.y >= LAUNCH_Y + LAUNCH_TITLE) {
-            row = (pointer.y - LAUNCH_Y - LAUNCH_TITLE) / LAUNCH_ROW;
-            if (row < LAUNCH_COUNT) {
-                launch(row);
-                return;
-            }
+/** @brief Apply a primary-button press to an open popup. */
+static void click_menu(void) {
+    int16_t row = menu_row(&popup.area, popup.count);
+    if (row >= 0) {
+        choose_menu(popup.kind, row);
+        return;
+    }
+    if (popup.kind == MENU_RUNNING) {
+        struct video_rect parent = launcher_rows();
+        row = menu_row(&parent, LAUNCH_COUNT);
+        if (row >= 0) {
+            if (row == LAUNCH_RUNNING)
+                set_menu(MENU_LAUNCHER, 0);
+            else
+                choose_menu(MENU_LAUNCHER, row);
+            return;
         }
-        set_launcher(0);
+    }
+    set_menu(MENU_NONE, 0);
+}
+
+/** @brief Apply a primary-button press to the desktop or a window. */
+static void click_pointer(uint16_t tick) {
+    const struct video_rect *area;
+    int16_t id, x, y;
+    uint8_t edges;
+    uint16_t row, previous;
+
+    if (popup.kind != MENU_NONE) {
+        pointer.click_ready = 0;
+        click_menu();
         return;
     }
     id = window_at_pointer();
     if (id < 0) {
+        for (uint8_t icon = 0; icon < WINDOW_COUNT; ++icon) {
+            struct video_rect hit = minimized_icon(icon);
+            if (windows[icon].minimized && pointer_inside(&hit)) {
+                select_icon(icon);
+                if (double_press(tick, DESKTOP_DIRECTORY_ROWS + icon))
+                    show_window(icon);
+                return;
+            }
+        }
+        select_icon(-1);
         if (pointer_inside(&launch_area) && pointer.y < LAUNCH_Y + LAUNCH_TITLE)
-            set_launcher(1);
+            set_menu(MENU_LAUNCHER, 0);
         else if (pointer_inside(&files_shortcut))
             show_window(WINDOW_FILES);
         pointer.click_ready = 0;
         return;
     }
+    select_icon(-1);
     if (stacking[shown - 1u] != id)
         show_window(id);
-    r = &bounds[id];
-    x = pointer.x - r->x;
-    y = pointer.y - r->y;
-    if (y < TITLE_HEIGHT) {
-        pointer.click_ready = 0;
-        if (x >= r->width - CLOSE_SIDE - 4 && x < r->width - 4 && y >= 5 && y < 19) {
-            close_window();
-        } else {
-            pointer.drag = id;
-            pointer.offset_x = x;
-            pointer.offset_y = y;
-        }
+    area = &windows[id].area;
+    x = pointer.x - area->x;
+    y = pointer.y - area->y;
+    edges = windows[id].maximized ? 0 : resize_edges(*area, x, y);
+    if (y < TITLE_HEIGHT || edges) {
+        click_frame(id, x, y, edges);
         return;
     }
-    if (id != WINDOW_FILES || x < 10 || x >= r->width - 10 || y < FILES_ROW_TOP) {
+    if (id != WINDOW_FILES || x < 10 || x >= area->width - 10 || y < FILES_ROW_TOP) {
         pointer.click_ready = 0;
         return;
     }
@@ -661,17 +1066,12 @@ static void click_pointer(uint16_t tick) {
     }
     previous = files.selected;
     files.selected = row;
-    if (pointer.click_ready && row == pointer.click_row &&
-        (uint16_t)(tick - pointer.click_tick) < 9) {
-        pointer.click_ready = 0;
+    if (double_press(tick, row)) {
         open_selection();
         return;
     }
-    pointer.click_ready = 1;
-    pointer.click_row = row;
-    pointer.click_tick = tick;
     if (previous != row)
-        redraw_selection(r, previous, row);
+        redraw_selection(area, previous, row);
 }
 
 /** @brief Redraw the previous arrow and apply relative motion with title capture. */
@@ -686,11 +1086,14 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
     moved = pointer.x != old.x || pointer.y != old.y;
     if (visible && moved)
         redraw(&old);
-    if (pointer.drag >= 0 && moved) {
-        struct video_rect next = bounds[pointer.drag];
-        next.x = pointer.x - pointer.offset_x;
-        next.y = pointer.y - pointer.offset_y;
-        place(pointer.drag, next);
+    if (pointer.drag >= 0 && moved)
+        drag_window();
+    if (moved && popup.kind != MENU_NONE) {
+        int16_t row = menu_row(&popup.area, popup.count);
+        if (row >= 0 && popup.selected != row && menu_enabled(popup.kind, row)) {
+            popup.selected = row;
+            redraw(&popup.area);
+        }
     }
     if (!(event->buttons & VIDEO_BUTTON_LEFT))
         pointer.drag = -1;
@@ -720,6 +1123,8 @@ int main(int argc, char **argv) {
     }
     stacking[0] = WINDOW_CLOCK;
     stacking[1] = WINDOW_FILES;
+    windows[WINDOW_CLOCK].open = 1;
+    windows[WINDOW_FILES].open = 1;
     shown = 2;
     redraw(0);
     while (!failed && !exit_requested) {

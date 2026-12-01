@@ -10,6 +10,9 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | W, A, S, D | Move the focused window. |
 | Z or X | Shrink or enlarge the focused window. |
 | F3 | Close the focused window. |
+| F4 | Minimize the focused window. |
+| F5 | Maximize the focused window or restore its normal bounds. |
+| F6 | Open the focused window's system menu. |
 | Up or Down | Select a file or scroll its preview. |
 | Enter or Backspace | In Files, open the selection or go to the parent directory. |
 | R | Refresh the UTC reading in Clock. |
@@ -17,4 +20,8 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 
 Files pages through entries in directory order. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
 
-A two-button Microsoft-compatible serial mouse on standard COM2 can raise windows, drag their title bars, and close them with the title-bar button. Click a Files entry to select it and double-click to open it. Click the Cupid16 menu and choose Files or Clock to open or raise that window. The Files shortcut in the upper-right corner opens Files directly. The desktop uses COM2 and IRQ3 until the display is released.
+Click the left title-bar button to open a window's system menu. The two buttons on the right minimize the window and toggle its maximized size. Drag the title to move a normal window or drag a border or corner to resize it.
+
+Minimized windows remain open. Double-click a minimized icon to restore it, click it and press Enter, or choose its window from Running Applications in the Cupid16 menu. Use the arrow keys and Enter to select a window from the menu.
+
+Click a Files entry to select it and double-click to open it. The Files shortcut in the upper-right corner opens Files directly. A two-button Microsoft-compatible serial mouse uses COM2 and IRQ3 until the desktop releases the display.
