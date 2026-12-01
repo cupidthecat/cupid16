@@ -48,7 +48,7 @@ The foreground loader accepts 32-byte and 64-byte split-I/D a.out headers for pr
 
 The loader zeros BSS and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls run on the kernel stack. Exit restores the console and releases both allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
 
-Foreground applications share real-mode memory access with the kernel. Recovery from application faults, relocations, and compression are pending. The native libc starts with static linking.
+Foreground applications share real-mode memory access with the kernel. Recovery from application faults is pending. The native libc starts with static linking.
 
 The foreground terminal collects an edited line from the BIOS keyboard and COM1 on the kernel stack. A short read leaves the rest of that line queued for the same program. Each launch starts with an empty terminal buffer. Echo and application output use the same newline handling. The current terminal uses a fixed line discipline.
 
