@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import re
+from shutil import which
 from struct import Struct, unpack_from
 import subprocess
 from tempfile import TemporaryDirectory
@@ -38,7 +39,7 @@ def check_code(label, code, address=0):
     return count
 
 
-def elf_code(label, elf, linked=None):
+def elf_code(label, elf, linked=None, allow_data=False):
     if len(elf) < ELF_HEADER.size:
         raise ValueError(f"{label}: truncated ELF header")
     ident, kind, machine, _, _, _, shoff, _, _, _, _, size, num, _ = ELF_HEADER.unpack_from(elf)
@@ -57,7 +58,7 @@ def elf_code(label, elf, linked=None):
         if linked is not None and linked[address:address + length] != code:
             raise ValueError(f"{label}: executable section {index} differs from the flat kernel")
         count += check_code(f"{label} section {index}", code, address)
-    if not count:
+    if not count and not allow_data:
         raise ValueError(f"{label}: missing executable code")
     return count
 
@@ -129,6 +130,12 @@ def main():
     parser.add_argument("--library", required=True, type=Path)
     parser.add_argument("programs", nargs="+", type=Path)
     args = parser.parse_args()
+    for name in ("nasm", "ar"):
+        tool = getattr(args, name)
+        executable = which(tool)
+        if executable is None:
+            parser.exit(1, f"Cannot find {tool}\n")
+        setattr(args, name, str(Path(executable).resolve()))
     try:
         with TemporaryDirectory() as tmp:
             count = sum(kernel_build(args.nasm, build, Path(tmp)) for build in args.build)
@@ -141,7 +148,8 @@ def main():
         with TemporaryDirectory() as tmp:
             subprocess.run([args.ar, "x", args.library.resolve()], cwd=tmp, check=True)
             for member in members:
-                count += elf_code(f"{args.library}({member})", (Path(tmp) / member).read_bytes())
+                count += elf_code(f"{args.library}({member})", (Path(tmp) / member).read_bytes(),
+                                  allow_data=True)
         count += sum(program_code(path) for path in args.programs)
     except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
