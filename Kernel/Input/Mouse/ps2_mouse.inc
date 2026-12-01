@@ -15,6 +15,11 @@ ps2_mouse_open:
     push ds
     push es
 
+    xor ax, ax
+    mov es, ax
+    test byte [es:0x410], 4       ; BIOS equipment word advertises an auxiliary device.
+    jz .unavailable
+
     mov ax, 0xc205
     mov bx, 0x0300
     stc
@@ -39,6 +44,7 @@ ps2_mouse_open:
     int 0x15
     jnc .done
     call ps2_mouse_remove
+.unavailable:
     stc
 .done:
     pop es

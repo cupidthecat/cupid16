@@ -396,6 +396,7 @@ def check_ps2(qemu, system, screenshot):
         read_console(serial, PROMPT)
         serial.sendall(b"desktop /etc\r")
         expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (333, 231): WHITE})
+        time.sleep(0.25)  # The first event read initializes the BIOS mouse after the first paint.
         qmp(monitor, "input-send-event", events=[
             {"type": "rel", "data": {"axis": "x", "value": 13}},
             {"type": "rel", "data": {"axis": "y", "value": -9}},
@@ -417,6 +418,7 @@ def check_ps2(qemu, system, screenshot):
         read_console(serial, PROMPT)
         serial.sendall(b"desktop /etc\r")
         expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (320, 240): WHITE})
+        time.sleep(0.25)
         qmp(monitor, "input-send-event", events=[
             {"type": "rel", "data": {"axis": "x", "value": -10}},
         ])
