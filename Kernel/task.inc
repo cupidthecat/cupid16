@@ -1,10 +1,10 @@
-; Kernel task startup and idle routines for the IRQ0 scheduler.
+; Initial task stacks and idle waits for the IRQ0 scheduler.
 
 global task_build_frame, task_idle, task_park
 
-; Build the initial IRQ0 frame on a new kernel stack with interrupts disabled
-; and SS addressing the kernel. The near cdecl arguments are the stack top and
-; the entry offset. AX returns the saved SP. CX and flags may change.
+; Build an IRQ0 frame with interrupts disabled and SS addressing the kernel.
+; The near cdecl arguments are the exclusive stack top and the task entry
+; offset. AX returns the saved SP. CX and flags may change.
 task_build_frame:
     push bp
     mov bp, sp
@@ -12,38 +12,39 @@ task_build_frame:
     mov cx, [bp + 6]
     mov sp, ax
     xor ax, ax
-    push word 0x0202           ; Enable interrupts on the first IRET
+    ; Match timer_irq's frame. The first IRET enables interrupts and starts
+    ; task_start with DS and ES set to CS and the task entry offset in BX.
+    push word 0x0202
     push cs
     push word task_start
-    push cs                   ; DS
-    push cs                   ; ES
-    push ax                   ; AX
-    push ax                   ; CX
-    push ax                   ; DX
-    push cx                   ; BX = entry routine
-    push ax                   ; PUSHA's SP slot
-    push ax                   ; BP
-    push ax                   ; SI
-    push ax                   ; DI
+    push cs
+    push cs
+    push ax
+    push ax
+    push ax
+    push cx
+    push ax
+    push ax
+    push ax
+    push ax
     mov ax, sp
     mov sp, bp
     pop bp
     ret
 
-; The first IRET enters here with BX holding the task routine. A routine
-; that returns is collected by task_finish.
+; IRET enters here with the near task routine in BX. Retire the task if
+; its routine returns.
 task_start:
     call bx
     call task_finish
 
-; The scheduler enters this loop with interrupts enabled when no task is ready.
+; Wait here with interrupts enabled until the scheduler has a ready task.
 task_idle:
     hlt
     jmp task_idle
 
-; Enter with interrupts disabled. STI immediately before HLT lets an interrupt
-; wake the task even if it is already pending. Interrupts are disabled again
-; before returning.
+; Wait for an interrupt with interrupts disabled on entry and return. STI
+; before HLT lets a pending IRQ wake the task. General registers survive.
 task_park:
     sti
     hlt
