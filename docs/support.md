@@ -38,5 +38,6 @@ To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS 
 | Foreground file syscalls | Partially verified | Call 5 opens a read-only regular file. Calls 3 and 6 read and close it. Call 19 reads a signed 32-bit offset from DS:CX and writes the new position back there on success. |
 | Foreground terminal input | Partially verified | Call 3 reads edited lines from the keyboard and COM1 through descriptor 0. QEMU checks short reads, erase keys, Ctrl+D, and the line limit. |
 | Application libc | Partially verified | The static C startup and near file wrappers run under QEMU. The tests check arguments, environment, static storage, `errno`, a seek past 64 KiB, and native `cat` output. |
+| Application heap | Partially verified | Calls 17 and 69 manage the program break. QEMU checks the stack limits, `sbrk` writeback, allocation overflow, block reuse, and a 36 KiB allocation in an image with a larger heap. |
 | Processes, descriptor inheritance, signals, pipes, terminal sessions | Not started | Add application contexts and VFS integration tests as these interfaces land. |
 | Graphical toolkit, desktop, apps, networking, packages and game port | Not started | Each phase has its own acceptance criteria in the [roadmap](roadmap.md). |

@@ -93,11 +93,11 @@ out/sdk/crt0.o out/sdk/syscalls.o: out/sdk/%.o: LibC/%.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(NASM) -f elf32 -o $@ $<
 
-out/sdk/seek.o: LibC/seek.c Makefile
+out/sdk/seek.o out/sdk/break.o out/sdk/heap.o: out/sdk/%.o: LibC/%.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o
+out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o out/sdk/break.o out/sdk/heap.o
 	$(AR16) rcsD $@ $^
 
 out/apps/cat.o: Apps/cat.c Makefile

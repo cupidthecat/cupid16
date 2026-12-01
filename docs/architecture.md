@@ -48,6 +48,8 @@ The foreground terminal collects an edited line from the BIOS keyboard and COM1 
 
 The small-model C startup calls `main` with the loader's argument and environment vectors and returns its status through `exit`. The linker gives code and data separate offsets starting at zero. Read-only constants live in the data segment so near C pointers can reach them. The static library supplies file syscall wrappers, and the native `cat` executable uses those wrappers to copy files to standard output.
 
+The program break starts at an even offset after data and BSS. The kernel keeps it below the reserved stack area and the live interrupt frame. The C allocator takes blocks from that near heap, splits oversized free blocks, and merges adjacent ones on release. Program exit returns the entire data segment to the arena.
+
 Keep shell features and utilities outside the kernel. The installed hierarchy uses `/boot`, `/bin`, `/sbin`, `/dev`, `/etc`, `/home`, `/lib`, `/mnt`, `/root`, `/tmp`, `/usr`, `/var`, and `/opt`. Add `/proc` when process reporting has a filesystem interface.
 
 ## Graphics and the desktop

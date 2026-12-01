@@ -353,6 +353,15 @@ def check_native_apps(qemu, boot_image, work, native_cat, libc_application):
         assert command(serial, "run /libc-check /etc/sparse") == (
             b"run /libc-check /etc/sparse\r\nNative C runtime passed\r\nExit 23\r\n" + PROMPT
         )
+        assert command(serial, "run /libc-check heap") == (
+            b"run /libc-check heap\r\nNative heap passed\r\nExit 0\r\n" + PROMPT
+        )
+        assert command(serial, "run /heap-legacy heap") == (
+            b"run /heap-legacy heap\r\nNative heap passed\r\nExit 0\r\n" + PROMPT
+        )
+        assert command(serial, "run /heap-wide wide") == (
+            b"run /heap-wide wide\r\nWide heap passed\r\nNative heap passed\r\nExit 0\r\n" + PROMPT
+        )
         check_terminal_input(serial, monitor)
         serial.sendall(b"arena\n")
         assert read_prompt(serial) == arena
@@ -385,7 +394,7 @@ def main():
                     args.file_app.read_bytes())
         print("MINIX file commands, a.out execution, native file syscalls, and reboot persistence passed")
         check_native_apps(args.qemu, args.release, work, args.cat.read_bytes(), args.libc_app.read_bytes())
-        print("Native C startup, file and terminal reads, and cat passed")
+        print("Native C startup, heap, file and terminal reads, and cat passed")
 
 
 if __name__ == "__main__":
