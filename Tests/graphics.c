@@ -272,6 +272,8 @@ static void check_polygons(void) {
     assert(graphics_fill_polygon(&canvas, twice, 16384, GRAPHICS_NONZERO, 7) == -1 &&
            errno == EINVAL);
     assert(graphics_polygon(&canvas, twice, 8, 256) == -1 && errno == EINVAL && !fills);
+    canvas.clip = (struct video_rect){0, 0, 641, HEIGHT};
+    assert(graphics_fill_polygon(&canvas, limits, 4, GRAPHICS_NONZERO, 7) == -1 && errno == EINVAL);
 }
 
 /** @brief Run host checks without a VGA device. */

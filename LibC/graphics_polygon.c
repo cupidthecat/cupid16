@@ -129,6 +129,8 @@ int graphics_fill_polygon(const struct graphics_canvas *canvas, const struct gra
         return graphics_invalid();
     if (count < 3 || !visible_bounds(canvas, points, count, &bounds))
         return 0;
+    if ((uint16_t)bounds.width > 16u * (sizeof row.occupied / sizeof *row.occupied))
+        return graphics_invalid();
     row.crossings = bounds.width <= 32 ? small : malloc(bounds.width * sizeof *row.crossings);
     if (!row.crossings)
         return -1;
