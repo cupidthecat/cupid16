@@ -1,6 +1,6 @@
 ; BIOS sector transfers for the mounted volume and external media.
 
-global disk_read, disk_write, bios_media_size, bios_media_read
+global disk_read, disk_write, bios_media_size, bios_media_transfer, bios_media_unchanged
 
 ; disk_read fills the 512-byte buffer and disk_write writes from it. Both
 ; take a volume-relative sector and a near buffer offset in cdecl order.
@@ -85,7 +85,7 @@ disk_bios_transfer:
 
 ; Return the sector count in DX:AX for a cdecl BIOS drive argument. Drive B
 ; uses the standard 1.44 MiB geometry. For a hard disk, probe and save its
-; CHS limits for bios_media_read. Return zero if the BIOS cannot report them.
+; CHS limits for bios_media_transfer. Return zero if the BIOS lacks them.
 ; DS addresses kernel data and interrupts are enabled. CX and flags change.
 bios_media_size:
     push bp
@@ -128,11 +128,11 @@ bios_media_size:
     pop bp
     ret
 
-; Read one sector after probing the same drive. The near cdecl arguments
-; are the BIOS drive, a 32-bit absolute LBA, and a 512-byte output buffer.
+; Transfer one sector after probing the same drive. The near cdecl arguments
+; are the BIOS drive, a 32-bit absolute LBA, a 512-byte buffer and a write flag.
 ; DS addresses kernel data and interrupts are enabled. Return one in AX on
 ; success or zero on error. CX, DX and flags may change.
-bios_media_read:
+bios_media_transfer:
     push bp
     mov bp, sp
     push bx
@@ -155,6 +155,10 @@ bios_media_read:
     pop es
     mov bx, [bp + 10]
     mov ax, 0x0201
+    cmp word [bp + 12], 0
+    je .transfer
+    mov ah, 3
+.transfer:
     call disk_bios_transfer
     jc .failed
     mov ax, 1
@@ -164,6 +168,20 @@ bios_media_read:
 .done:
     pop es
     pop bx
+    pop bp
+    ret
+
+; Check the diskette change line for the cdecl BIOS unit. Return one in AX
+; if the BIOS reports the same diskette, or zero if it changed or the BIOS
+; cannot check. DS addresses kernel data and interrupts are enabled.
+bios_media_unchanged:
+    push bp
+    mov bp, sp
+    mov dx, [bp + 4]
+    mov ax, 0x1600
+    call disk_bios_transfer
+    sbb ax, ax
+    inc ax
     pop bp
     ret
 
