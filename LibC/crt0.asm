@@ -1,3 +1,5 @@
+; Startup for native C programs with separate code and data segments.
+
 bits 16
 cpu 286
 
@@ -6,12 +8,9 @@ extern main, exit
 
 section .text.start progbits alloc exec nowrite align=1
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               _start
-; SYNOPSIS:     Call the C entry point with the initial argument vectors.
-; PASS:         SS:SP points to argc, argv, and the environment on entry.
-;               DS and SS address the same segment. The loader has zeroed BSS.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; SS:SP addresses argc followed by the near argument and environment vectors.
+; DS and SS address the same segment. The loader has cleared BSS.
+; Publish environ, call main, and use its result as the exit status.
 _start:
     mov bp, sp
     mov cx, [bp]

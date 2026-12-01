@@ -1,3 +1,5 @@
+; The boot sector transfers control here with CS addressing the loaded kernel.
+
 bits 16
 cpu 286
 
@@ -13,11 +15,9 @@ extern task_init, task_dispatch, task_finish
 extern arena_test, task_test
 %endif
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               entry
-; The floppy loader jumps here with the BIOS boot drive in DL. Set up the
-; kernel segment and enter the diagnostic console.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; DL holds the BIOS boot drive at offset zero. Mask interrupts while setting
+; up the kernel stack, clearing BSS and installing the interrupt handlers.
+; The console starts after the kernel has initialized the arena.
 entry:
     cli
     mov ax, cs

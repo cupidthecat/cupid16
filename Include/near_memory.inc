@@ -1,14 +1,10 @@
+; Near cdecl memory primitives shared by the kernel and native libc.
+
 global memcpy, memset
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               memcpy
-; SYNOPSIS:     Copy bytes between nonoverlapping near buffers.
-; CALLED BY:    Freestanding C code using the near cdecl ABI.
-; PASS:         DS = data segment
-;               stack = destination, source, byte count
-; RETURN:       AX = destination offset
-; DESTROYED:    CX, flags
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Copy between disjoint buffers in DS. The near cdecl arguments are
+; destination offset, source offset and byte count. AX holds the original
+; destination on return. The copy consumes CX and clears DF.
 memcpy:
     push bp
     mov bp, sp

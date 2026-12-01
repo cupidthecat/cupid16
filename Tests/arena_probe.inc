@@ -1,11 +1,9 @@
+; Debug-only word access for checking movable memory across compaction.
+
 global arena_probe_read, arena_probe_write
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               arena_probe_read
-; SYNOPSIS:     Read a word through the address returned by an arena lock.
-; PASS:         Stack = segment, byte offset
-; RETURN:       AX = word at that address
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Read a word from a locked block. The near cdecl arguments give its segment
+; and byte offset. AX holds the word on return.
 arena_probe_read:
     push bp
     mov bp, sp
@@ -19,12 +17,8 @@ arena_probe_read:
     pop bp
     ret
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               arena_probe_write
-; SYNOPSIS:     Store a word in a test block.
-; PASS:         Stack = segment, byte offset, value
-; DESTROYED:    AX
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Store a word in a locked block. The near cdecl arguments are segment, byte
+; offset and value. AX holds the value on return.
 arena_probe_write:
     push bp
     mov bp, sp

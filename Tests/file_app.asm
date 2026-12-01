@@ -1,3 +1,6 @@
+; Guest fixture for opening, reading, seeking and closing files through INT
+; 80h.
+
 bits 16
 cpu 286
 

@@ -1,3 +1,5 @@
+; BIOS text and keyboard services share the console with a polled COM1 port.
+
 global console_getc
 
 screen_clear:
@@ -11,12 +13,9 @@ screen_clear:
     popa
     ret
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               serial_init
-; SYNOPSIS:     Set up the BIOS-reported COM1 UART for polled I/O.
-; PASS:         DS = kernel data segment
-; DESTROYED:    AX, DX, flags
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Read the COM1 base from the BIOS data area. With DS addressing kernel data,
+; configure the UART for polled 9600-baud 8N1 operation if the port exists.
+; AX, DX and flags may change.
 serial_init:
     push es
     mov ax, 0x0040
@@ -51,13 +50,9 @@ serial_init:
 .done:
     ret
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               console_putc
-; SYNOPSIS:     Display one character and mirror it to COM1 when present.
-; PASS:         AL = character, DS = kernel data segment
-; DESTROYED:    Flags.
-; STRATEGY:     Bound the UART wait so the display remains usable.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Write AL to the BIOS display and, when present, COM1. DS must address kernel
+; data. A bounded wait for the UART keeps a stalled port from blocking screen
+; output. General and segment registers are preserved.
 console_putc:
     pusha
     push ds
@@ -105,15 +100,9 @@ console_newline:
     mov al, 10
     jmp console_putc
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               console_getc
-; SYNOPSIS:     Wait for a character from the BIOS keyboard or COM1.
-; PASS:         DS = kernel data segment, interrupts enabled
-; RETURN:       AX = input byte. Enter, CR, and LF return LF.
-; DESTROYED:    Flags.
-; STRATEGY:     Check the keyboard first. Coalesce serial CRLF and sleep
-;               between polls when idle.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Read one byte into AX with DS addressing kernel data and interrupts enabled.
+; Check the BIOS keyboard before polling COM1, then sleep until an interrupt
+; if neither has input. Enter and serial CR, LF or CRLF produce one LF.
 console_getc:
     push dx
 .poll:
@@ -178,12 +167,8 @@ console_hex_byte:
 .write:
     jmp console_putc
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               console_decimal
-; SYNOPSIS:     Display an unsigned 16-bit integer in base ten.
-; PASS:         AX = integer, DS = kernel data segment
-; DESTROYED:    AX, BX, CX, DX, flags
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Print the unsigned value in AX in decimal using the kernel data segment.
+; Digits are stacked in reverse order. AX, BX, CX, DX and flags may change.
 console_decimal:
     mov bx, 10
     xor cx, cx

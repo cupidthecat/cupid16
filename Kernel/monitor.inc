@@ -1,9 +1,8 @@
+; The diagnostic console accepts commands from the BIOS keyboard and COM1.
+
 %define LINE_CAPACITY 79
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               monitor
-; Read and dispatch commands. DS is the kernel data segment.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Read and dispatch console commands with DS addressing kernel data.
 monitor:
     mov si, prompt
     call console_print
