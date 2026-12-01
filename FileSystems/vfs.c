@@ -130,6 +130,22 @@ int vfs_is_open(const struct vfs_table *table, uint16_t inode)
     return 0;
 }
 
+enum vfs_status vfs_stat(struct vfs_table *table, uint16_t cwd, const char *path,
+                         struct vfs_metadata *metadata)
+{
+    return table->driver != 0 ?
+           table->driver->path_info(table->volume, cwd, path, metadata) : VFS_UNMOUNTED;
+}
+
+enum vfs_status vfs_fstat(struct vfs_table *table, uint16_t descriptor,
+                          struct vfs_metadata *metadata)
+{
+    const struct vfs_descriptor *file = file_at(table, descriptor);
+
+    return file != 0 ?
+           table->driver->inode_info(table->volume, file->number, metadata) : VFS_BAD_DESCRIPTOR;
+}
+
 enum vfs_status vfs_next(struct vfs_table *table, uint16_t descriptor, struct vfs_dirent *entry)
 {
     struct vfs_descriptor *file = file_at(table, descriptor);

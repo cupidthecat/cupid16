@@ -18,6 +18,8 @@
 #define MODE_TYPE 0170000u
 #define MODE_DIRECTORY 0040000u
 #define MODE_REGULAR 0100000u
+#define MODE_CHARACTER 0020000u
+#define MODE_BLOCK 0060000u
 #define STATE_CLEAN 0x0001u
 #define STATE_ERRORS 0x0002u
 #define MAX_FILE_BLOCKS (DIRECT_ZONES + ZONES_PER_BLOCK + (uint32_t)ZONES_PER_BLOCK * ZONES_PER_BLOCK)
@@ -140,7 +142,10 @@ static enum minix_status load_inode(struct minix_volume *volume, uint16_t number
     }
     bytes = volume->buffer + (number % INODES_PER_BLOCK) * INODE_BYTES;
     inode->mode = word_at(bytes);
+    inode->uid = word_at(bytes + 2);
     inode->size = long_at(bytes + 4);
+    inode->modified = long_at(bytes + 8);
+    inode->gid = bytes[12];
     inode->links = bytes[13];
     for (index = 0; index < 9; ++index) {
         inode->zones[index] = word_at(bytes + 14 + index * 2u);
@@ -1573,7 +1578,48 @@ static enum vfs_status delete_directory(void *volume, uint16_t cwd, const char *
     return vfs_status_from_minix(remove_directory(volume, cwd, path, in_use, context));
 }
 
+/** @brief Copies the metadata shared with other filesystem drivers. */
+static void inode_metadata(const struct minix_inode *inode, struct vfs_metadata *metadata)
+{
+    uint16_t type = inode->mode & MODE_TYPE;
+
+    *metadata = (struct vfs_metadata){
+        .size = inode->size,
+        .modified = inode->modified,
+        .inode = inode->number,
+        .mode = inode->mode,
+        .links = inode->links,
+        .uid = inode->uid,
+        .gid = inode->gid,
+        .device = type == MODE_CHARACTER || type == MODE_BLOCK ? inode->zones[0] : 0,
+    };
+}
+
+static enum vfs_status path_metadata(void *context, uint16_t cwd, const char *path,
+                                     struct vfs_metadata *metadata)
+{
+    struct minix_inode inode;
+    enum minix_status status = lookup_path(context, cwd, path, &inode, 0);
+
+    if (status == MINIX_OK) {
+        inode_metadata(&inode, metadata);
+    }
+    return vfs_status_from_minix(status);
+}
+
+static enum vfs_status open_metadata(void *context, uint16_t number, struct vfs_metadata *metadata)
+{
+    struct minix_volume *volume = context;
+    enum minix_status status = cache_inode(volume, number);
+
+    if (status == MINIX_OK) {
+        inode_metadata(&volume->open_inode, metadata);
+    }
+    return vfs_status_from_minix(status);
+}
+
 const struct vfs_driver minix_vfs_driver = {
     open_minix_file, read_open_file, size_open_file, write_open_file,
-    next_open_file, current_path, make_directory, delete_directory
+    next_open_file, current_path, make_directory, delete_directory,
+    path_metadata, open_metadata
 };

@@ -89,6 +89,49 @@ static int check_deep_path(void)
     return 0;
 }
 
+/** @brief Checks file metadata, near result bounds, and virtual descriptors. */
+static int check_metadata(void)
+{
+    struct stat file, descriptor;
+    int fd, stream[2];
+
+    _Static_assert(sizeof(struct stat) == 32, "Wrong stat size");
+    _Static_assert(offsetof(struct stat, st_ino) == 2, "Wrong inode offset");
+    _Static_assert(offsetof(struct stat, st_size) == 16, "Wrong file size offset");
+    if (stat("welcome", &file) < 0 || file.st_ino != 3 || file.st_dev == 0 ||
+        file.st_mode != (S_IFREG | 0644) || file.st_uid != 0x32ab || file.st_gid != 57 ||
+        file.st_nlink != 1 || file.st_rdev != 0 || file.st_size != 36 ||
+        file.st_mtime != 0x65432100UL || file.st_atime != file.st_mtime ||
+        file.st_ctime != file.st_mtime) {
+        return 57;
+    }
+    fd = open("welcome", O_RDONLY);
+    if (fd < 0 || fstat(fd, &descriptor) < 0 || descriptor.st_dev != file.st_dev ||
+        descriptor.st_ino != file.st_ino || descriptor.st_size != file.st_size ||
+        close(fd) != 0 || fstat(fd, &descriptor) != -1 || errno != EBADF) {
+        return 58;
+    }
+    if (lstat(".", &file) < 0 || !S_ISDIR(file.st_mode) || file.st_ino != 2 ||
+        stat("sparse", &file) < 0 || file.st_size != 531462L ||
+        stat("absent", &file) != -1 || errno != ENOENT || file.st_size != 531462L ||
+        stat("welcome/", &file) != -1 || errno != ENOTDIR ||
+        stat("welcome", (struct stat *)0xffffu) != -1 || errno != EFAULT) {
+        return 59;
+    }
+    if (lstat("../welcome-link", &file) < 0 || !S_ISLNK(file.st_mode) || file.st_size != 12 ||
+        stat("../welcome-link", &file) != -1 || errno != ENOSYS) {
+        return 61;
+    }
+    if (fstat(STDIN_FILENO, &file) < 0 || !S_ISCHR(file.st_mode) ||
+        fstat(STDOUT_FILENO, &descriptor) < 0 || file.st_ino != descriptor.st_ino ||
+        pipe(stream) < 0 || fstat(stream[0], &file) < 0 || !S_ISFIFO(file.st_mode) ||
+        fstat(stream[1], &descriptor) < 0 || file.st_ino != descriptor.st_ino ||
+        close(stream[0]) != 0 || close(stream[1]) != 0) {
+        return 60;
+    }
+    return 0;
+}
+
 /** Try removal while an open descriptor or another process holds the directory. */
 static int check_directory_use(void)
 {
@@ -171,6 +214,10 @@ int main(int argc, char **argv)
     status = check_entries();
     if (status != 0) {
         return 30 + status;
+    }
+    status = check_metadata();
+    if (status != 0) {
+        return status;
     }
     status = check_deep_path();
     if (status != 0) {
