@@ -8,7 +8,7 @@ section .text.entry progbits alloc exec nowrite align=1
 %include "boot.inc"
 %include "disk_chs.inc"
 
-global entry
+global entry, boot_drive
 extern __bss_start, __bss_size
 extern kernel_arena, arena_init, arena_available, arena_largest
 extern task_init, task_dispatch, task_finish

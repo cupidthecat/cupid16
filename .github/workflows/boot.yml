@@ -17,7 +17,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y gcc nasm doxygen python3-venv qemu-system-x86 libgmp10 libmpc3 libmpfr6
+          sudo apt-get install --no-install-recommends -y gcc nasm doxygen python3-venv qemu-system-x86 libgmp10 libmpc3 libmpfr6 dosfstools mtools
       - name: Test both configurations
         run: |
           toolchain="$RUNNER_TEMP/cupid16-ia16"

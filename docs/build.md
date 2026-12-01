@@ -7,7 +7,7 @@ The test target also uses a host C compiler. Set `HOST_CC=gcc` if your compiler 
 The CI toolchain uses pinned Ubuntu 24.04 x86-64 packages. The same setup works on Ubuntu 24.04 or later, including WSL. Run these commands from the repository.
 
 ```sh
-sudo apt install curl make gcc nasm python3 python3-venv qemu-system-x86 libgmp10 libmpc3 libmpfr6
+sudo apt install curl make gcc nasm python3 python3-venv qemu-system-x86 libgmp10 libmpc3 libmpfr6 dosfstools mtools
 toolchain="$HOME/cupid16-ia16"
 sh Tools/install-ia16.sh "$toolchain"
 export PATH="$toolchain/usr/bin:$PATH"
