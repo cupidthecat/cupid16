@@ -246,7 +246,7 @@ def command(serial, text):
 
 def check_files(qemu, boot_image, work, minix_check, application, file_application):
     data_disk = work / "minix.img"
-    contents = minix_image.image(application, file_application)
+    contents = minix_image.image(application, file_application, link_probe=True)
     data_disk.write_bytes(contents)
     subprocess.run([str(minix_check.resolve()), str(data_disk)], check=True)
     with boot(qemu, boot_image, data_disk) as (serial, _):
@@ -565,6 +565,9 @@ def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, nati
         assert command(serial, "runw /dir-check mutate") == (
             b"runw /dir-check mutate\r\nDirectory mutations passed\r\nExit 0\r\n" + PROMPT
         )
+        assert command(serial, "runw /dir-check link") == (
+            b"runw /dir-check link\r\nNative hard links passed\r\nExit 0\r\n" + PROMPT
+        )
         assert command(serial, "runw /dir-check unlink") == (
             b"runw /dir-check unlink\r\nNative unlink passed\r\nExit 0\r\n" + PROMPT
         )
@@ -592,6 +595,10 @@ def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, nati
         read_prompt(serial)
         assert command(serial, "run /bin/ls /kept") == b"run /bin/ls /kept\r\nsub\r\nExit 0\r\n" + PROMPT
         assert command(serial, "cat /kept/sub/note") == b"cat /kept/sub/note\r\npreserved\r\n" + PROMPT
+        assert command(serial, "cat /etc/hard-link") == b"cat /etc/hard-link\r\nab" + PROMPT
+        assert command(serial, "cat /etc/hard-original") == (
+            b"cat /etc/hard-original\r\nPath not found.\r\n" + PROMPT
+        )
         assert command(serial, "run /bin/ls -d /project").endswith(b"Exit 1\r\n" + PROMPT)
 
 
@@ -617,6 +624,12 @@ def check_system_root(qemu, boot_image, work, root):
             (b"rm missing state/old || echo $?", b"rm: missing: path not found\r\n1\r\n"),
             (b"rm -f missing; echo dash > -note; rm -- -note", b""),
             (b"rm -f state || echo $?", b"rm: state: is a directory\r\n1\r\n"),
+            (b"ln state/run state/alias; echo shared >> state/alias", b""),
+            (b"ln state/run state/alias || echo $?",
+             b"ln: state/run -> state/alias: destination already exists\r\n1\r\n"),
+            (b"mkdir links; ln state/run state/alias links", b""),
+            (b"ln state/run; cat run; rm run", b"saved\r\nshared\r\n"),
+            (b"echo dash > ./-dash; ln -- -dash links; rm -- -dash", b""),
         )
         for line, output in cases:
             serial.sendall(line + b"\r")
@@ -626,7 +639,16 @@ def check_system_root(qemu, boot_image, work, root):
         assert read_prompt(serial) == b"exit\r\nExit 0\r\n" + PROMPT
     with boot(qemu, boot_image, session) as (serial, _):
         read_prompt(serial)
-        assert command(serial, "cat /var/state/run") == b"cat /var/state/run\r\nsaved\r\n" + PROMPT
+        for name in ("state/run", "state/alias", "links/run", "links/alias"):
+            path = "/var/" + name
+            assert command(serial, "cat " + path) == (
+                ("cat " + path + "\r\nsaved\r\nshared\r\n").encode("ascii") + PROMPT
+            )
+        assert command(serial, "cat /var/links/-dash") == b"cat /var/links/-dash\r\ndash\r\n" + PROMPT
+        assert command(serial, "run /bin/ln /var/state/run /var/extra") == (
+            b"run /bin/ln /var/state/run /var/extra\r\n"
+            b"ln: /var/state/run -> /var/extra: read-only filesystem\r\nExit 1\r\n" + PROMPT
+        )
         assert command(serial, "cat /var/state/old") == (
             b"cat /var/state/old\r\nPath not found.\r\n" + PROMPT
         )
@@ -1114,9 +1136,9 @@ def main():
             check_directory_mutations(args.qemu, image, work, args.sh.read_bytes(),
                                       args.ls.read_bytes(), args.mkdir.read_bytes(), args.rmdir.read_bytes(),
                                       args.dir_app.read_bytes())
-        print("Native mkdir, rmdir, unlink, and descriptor lifetime checks passed in both builds")
+        print("Native directory changes, hard links, and unlink passed in both builds")
         check_system_root(args.qemu, args.release, work, args.system_root)
-        print("Installed root hierarchy, native commands, rm, and writable session persistence passed")
+        print("Installed root hierarchy, ln, rm, and writable session persistence passed")
         check_root_builder(args.qemu, args.release, work)
         print("Root image reproducibility, failure handling, and indirect data passed")
         check_packed_programs(args.qemu, (args.release, args.debug), work,

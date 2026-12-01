@@ -119,5 +119,7 @@ extern int errno;
  * @brief A directory proposed for removal still contains children.
  */
 #define ENOTEMPTY 39
+/** @brief The pathname traversed too many symbolic links. */
+#define ELOOP 40
 
 #endif

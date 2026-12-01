@@ -116,6 +116,18 @@ int rmdir(const char *path);
 int unlink(const char *path);
 
 /**
+ * @brief Create a new directory entry for an existing non-directory inode.
+ *
+ * Symbolic links in the source pathname are followed. The destination's last
+ * component must be unused.
+ *
+ * @param[in] source NUL-terminated absolute or working-directory-relative path.
+ * @param[in] destination NUL-terminated absolute or working-directory-relative path.
+ * @return Zero on success or -1 with errno set.
+ */
+int link(const char *source, const char *destination);
+
+/**
  * @brief Copy the absolute working directory into caller storage.
  *
  * @param[out] buffer Writable destination for the NUL-terminated path.

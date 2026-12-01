@@ -40,7 +40,9 @@ enum minix_status {
     MINIX_INVALID,        ///< Invalid directory operation.
     MINIX_BUSY,           ///< Directory is still in use.
     MINIX_NOT_EMPTY,      ///< Directory contains children.
-    MINIX_TOO_MANY_LINKS, ///< Directory link count would overflow.
+    MINIX_TOO_MANY_LINKS, ///< Inode link limit reached.
+    MINIX_PERMISSION,     ///< Operation is disallowed for this object.
+    MINIX_LINK_LOOP,      ///< Too many symbolic links during path resolution.
 };
 
 /**

@@ -24,7 +24,7 @@ exit 7"""
 
 def image(application=None, file_application=None, native_cat=None, libc_application=None,
           pipe_application=None, native_sh=None, write_application=None, native_ls=None,
-          dir_application=None, native_mkdir=None, native_rmdir=None):
+          dir_application=None, native_mkdir=None, native_rmdir=None, link_probe=False):
     disk = bytearray(ZONES * BLOCK)
     struct.pack_into("<6HI2H", disk, BLOCK, INODES, ZONES, 1, 1, FIRST_DATA, 0,
                      (7 + 512 + 512 * 512) * BLOCK, 0x138F, 1)
@@ -145,6 +145,17 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
             if depth < 5:
                 entries.append((number + 1, LONG_NAME))
             directory(number, 177 + depth, 2 + (depth < 5), entries)
+    if link_probe:
+        for number, name, target, entries in (
+            (43, "etc-link", b"etc", root),
+            (44, "parent-link", b"../etc-link/welcome", etc),
+            (45, "link-loop", b"link-loop", root),
+            (46, "absent-link", b"/missing", root),
+        ):
+            block = 198 + number - 43
+            inode(number, 0o120777, len(target), 1, [block])
+            zone(block, target + b"\0")
+            entries.append((number, name))
     directory(1, FIRST_DATA, 5 + has_bin + (dir_application is not None), root)
     directory(2, 18, 2, etc)
     inode(3, 0o100644, len(WELCOME), 1, [1439], uid=0x32ab, gid=57, modified=0x65432100)
@@ -197,8 +208,10 @@ if __name__ == "__main__":
     parser.add_argument("--dir-app", type=Path)
     parser.add_argument("--mkdir", type=Path)
     parser.add_argument("--rmdir", type=Path)
+    parser.add_argument("--link-probe", action="store_true")
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     sources = (args.app, args.file_app, args.cat, args.libc_app, args.pipe_app, args.sh,
                args.write_app, args.ls, args.dir_app, args.mkdir, args.rmdir)
-    args.output.write_bytes(image(*(path.read_bytes() if path is not None else None for path in sources)))
+    args.output.write_bytes(image(*(path.read_bytes() if path is not None else None for path in sources),
+                                  link_probe=args.link_probe))
