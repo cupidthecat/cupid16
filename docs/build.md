@@ -7,12 +7,14 @@ The test target also uses a host C compiler. Set `HOST_CC=gcc` if your compiler 
 The CI toolchain uses pinned Ubuntu 24.04 x86-64 packages. The same setup works on Ubuntu 24.04 or later, including WSL. Run these commands from the repository.
 
 ```sh
-sudo apt install curl make gcc nasm python3 qemu-system-x86 libgmp10 libmpc3 libmpfr6
+sudo apt install curl make gcc nasm python3 python3-venv qemu-system-x86 libgmp10 libmpc3 libmpfr6
 toolchain="$HOME/cupid16-ia16"
 sh Tools/install-ia16.sh "$toolchain"
 export PATH="$toolchain/usr/bin:$PATH"
 export LD_LIBRARY_PATH="$toolchain/usr/x86_64-linux-gnu/ia16-elf/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-make -j2 test PYTHON=python3
+python3 -m venv out/test-env
+out/test-env/bin/pip install -r Tests/requirements.txt
+make -j2 test PYTHON=out/test-env/bin/python
 ```
 
 The installer verifies both archives and extracts them into the specified directory. The kernel links its own code and uses the compiler in freestanding mode. Set `CC16`, `LD16`, and `OBJCOPY16` to use an existing installation.
@@ -24,7 +26,7 @@ Run `memtest` from the debug console while the arena is empty. It checks handle 
 | `make`, `make image`, `make release` | Build `out/release/cupid16.img`. |
 | `make debug` | Build `out/debug/cupid16.img` with the boot drive diagnostic, `memtest`, and `schedtest`. |
 | `make sdk` | Build `out/sdk/crt0.o` and `out/sdk/libc.a`. The C headers are in `LibC/include`. |
-| `make apps` | Build the native `cat`, `ln`, `ls`, `mkdir`, `mv`, `rm`, `rmdir`, and `sh` executables in `out/apps`. |
+| `make apps` | Build the native `cat`, `date`, `ln`, `ls`, `mkdir`, `mv`, `rm`, `rmdir`, `sh`, and `touch` executables in `out/apps`. |
 | `make -j2 test` | Build both configurations and boot the regression images in QEMU. |
 | `make run` | Boot the diagnostic floppy in QEMU with COM1 connected to the host terminal. |
 | `make system` | Build the bootable MINIX system floppy and the two-drive images. |
@@ -56,6 +58,12 @@ make run DATA_FLOPPY=out/minix-app.img
 Programs can open regular files and use `read`, `write`, `lseek`, and `close`. The volume root is the initial working directory. Programs start with descriptors 0 through 2 reserved for standard streams and can open eight files or directories. Standard output and error go to the console until the program redirects them.
 
 Run `date` in the native shell to print the hardware clock in UTC. Set the AT clock to UTC in firmware. Native programs can read it with `gettimeofday` or `time`, and use `gmtime` to split a timestamp into calendar fields. The RTC supplies whole seconds. The signed seconds field in `gettimeofday` reaches its limit on January 19, 2038 at 03:14:07 UTC.
+
+## Check the instruction set
+
+With the test environment above, `make audit PYTHON=out/test-env/bin/python` runs the instruction checks without starting an emulator.
+
+The audit decodes executable ELF sections in both kernels and the SDK, the text in each packed native program, and the installed instruction ranges in the floppy, MBR and partition loaders. A failure names the input and gives the offset and instruction bytes. Boot and device tests still run separately from the decoder in `make test`.
 
 ## Build and run a C program
 

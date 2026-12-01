@@ -4,7 +4,7 @@
 
 | Area | Status | Evidence or next check |
 | --- | --- | --- |
-| Intel 80286 instruction selection | Partially verified | NASM uses `cpu 286` and GCC-IA16 uses `-march=i286`. Both configurations run in QEMU. |
+| Intel 80286 instruction selection | Partially verified | `make audit` decodes the BIOS loaders, both kernels, the SDK and native programs. It rejects later CPU instructions, 32-bit prefixes and FPU instructions in the baseline build. Runtime coverage on the target CPU depends on the hardware tests below. |
 | QEMU PC, floppy, BIOS text output and keyboard | Verified | Debug and release boots, edited keyboard commands, and a visible checksum failure pass automated tests. |
 | AT real-time clock | Partially verified | The 6 MHz 80286 in 86Box read advancing UTC timestamps from the debug hard disk shell. QEMU checks leap day on both boot media. Host tests cover binary and BCD registers, 12-hour and 24-hour modes, and invalid readings. |
 | 8253/8254 timer and 8259 IRQ0 path | Partially verified | QEMU shows an advancing counter through the BIOS interrupt chain. Native PIC and PIT initialization are pending. |

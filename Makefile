@@ -214,7 +214,15 @@ out/host/rtc-test: Tests/rtc.c Kernel/rtc.c Kernel/rtc.h Include/calendar.h Make
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Kernel -o $@ $(filter %.c,$^)
 
-test: out/host/rtc-test system debug hard-disk out/debug/system.img out/debug/hard-disk.img out/host/minix-test out/host/app.aout out/host/file-app.aout out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout
+AUDIT_PROBES := $(addprefix out/host/,app.aout file-app.aout libc-app.aout pipe-app.aout write-app.aout dir-app.aout)
+
+.PHONY: audit
+audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUDIT_PROBES) sdk
+	$(PYTHON) Tests/audit_cpu.py
+	$(PYTHON) Tools/audit_cpu.py --nasm "$(NASM)" --ar "$(AR16)" --build out/debug --build out/release \
+		--startup out/sdk/crt0.o --library out/sdk/libc.a $(NATIVE_BINARIES) $(AUDIT_PROBES)
+
+test: audit out/host/rtc-test out/host/minix-test
 	out/host/rtc-test
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
 		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat --sh out/apps/sh --ls out/apps/ls \
