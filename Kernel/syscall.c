@@ -779,18 +779,27 @@ static int16_t mutate_directory(uint16_t offset, uint16_t mode, uint16_t segment
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
+/** @brief Operations that take an existing and a new pathname. */
+enum name_operation {
+    NAME_LINK,             ///< Create a hard link.
+    NAME_RENAME,           ///< Move and allow compatible replacement.
+    NAME_RENAME_NOREPLACE, ///< Move to an unused name.
+};
+
 /**
  * @brief Link or move a name relative to the process's working directory.
  *
  * @param[in] source Near offset of the existing pathname.
  * @param[in] destination Near offset of the new pathname.
  * @param[in] segment Caller's data segment.
- * @param[in] move Nonzero to rename, or zero to create a hard link.
+ * @param[in] operation Link or move behavior.
  * @return Zero on success or a negative errno value.
  */
-static int16_t move_or_link(uint16_t source, uint16_t destination, uint16_t segment, int move) {
+static int16_t move_or_link(uint16_t source, uint16_t destination, uint16_t segment,
+                            enum name_operation operation) {
     char existing[PATH_BYTES];
     const char *name;
+    uint16_t cwd = syscall_active->cwd;
     int16_t result = copy_path_into(segment, source, existing, sizeof existing);
     enum vfs_status status;
 
@@ -800,8 +809,12 @@ static int16_t move_or_link(uint16_t source, uint16_t destination, uint16_t segm
     if (result < 0) {
         return result;
     }
-    status = move ? vfs_rename(&files[0], syscall_active->cwd, existing, name, directory_busy)
-                  : vfs_link(&files[0], syscall_active->cwd, existing, name);
+    if (operation == NAME_LINK)
+        status = vfs_link(&files[0], cwd, existing, name);
+    else if (operation == NAME_RENAME)
+        status = vfs_rename(&files[0], cwd, existing, name, directory_busy);
+    else
+        status = vfs_rename_noreplace(&files[0], cwd, existing, name);
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -1500,7 +1513,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         }
         return process_wait((int16_t)bx, cx, dx, frame);
     case 9:
-        return move_or_link(bx, cx, ds, 0);
+        return move_or_link(bx, cx, ds, NAME_LINK);
     case 10:
         return unlink_file(bx, ds);
     case 11:
@@ -1528,7 +1541,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         // Filesystem sector writes complete synchronously.
         return 0;
     case 38:
-        return move_or_link(bx, cx, ds, 1);
+        return move_or_link(bx, cx, ds, NAME_RENAME);
     case 39:
         return mutate_directory(bx, cx, ds, 0);
     case 40:
@@ -1573,6 +1586,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
                                                     : sizeof(struct video_key)))
             return -EFAULT;
         return process_read_input(bx, frame, number == 265);
+    case 266:
+        return move_or_link(bx, cx, ds, NAME_RENAME_NOREPLACE);
     default:
         break;
     }

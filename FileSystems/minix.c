@@ -1090,12 +1090,13 @@ static enum minix_status plan_directory_move(struct minix_volume *volume,
  * @param[in] cwd Starting directory for relative pathnames.
  * @param[in] old_path NUL-terminated source pathname.
  * @param[in] new_path NUL-terminated destination pathname.
+ * @param[in] replace Nonzero to allow replacing a compatible destination.
  * @param[in] in_use Callback for directory references.
  * @param[in] context Opaque argument for the reference callback.
  * @return MINIX_OK or the first validation or write error.
  */
 static enum minix_status rename_inode(struct minix_volume *volume, uint16_t cwd,
-                                      const char *old_path, const char *new_path,
+                                      const char *old_path, const char *new_path, int replace,
                                       int (*in_use)(const void *context, uint16_t inode),
                                       const void *context) {
     const struct minix_name dot_dot = {"..", 2};
@@ -1110,8 +1111,14 @@ static enum minix_status rename_inode(struct minix_volume *volume, uint16_t cwd,
         return status == MINIX_OK ? MINIX_MISSING : status;
     }
     status = lookup_rename_entry(volume, cwd, new_path, &target, &buffer);
-    if (status != MINIX_OK || source.inode.number == target.inode.number) {
+    if (status != MINIX_OK) {
         return status;
+    }
+    if (!replace && target.inode.number != 0) {
+        return MINIX_EXISTS;
+    }
+    if (source.inode.number == target.inode.number) {
+        return MINIX_OK;
     }
     directory = (source.inode.mode & MODE_TYPE) == MODE_DIRECTORY;
     cross = source.parent.number != target.parent.number;
@@ -1785,15 +1792,17 @@ static enum vfs_status read_symbolic_link(void *context, uint16_t cwd, const cha
  * @param[in] cwd Starting directory for relative pathnames.
  * @param[in] source NUL-terminated source pathname.
  * @param[in] destination NUL-terminated destination pathname.
+ * @param[in] replace Nonzero to allow replacing a compatible destination.
  * @param[in] in_use Callback for checking open or working directories.
  * @param[in] check Opaque argument for the reference callback.
  * @return VFS_OK or a translated filesystem error.
  */
 static enum vfs_status move_name(void *context, uint16_t cwd, const char *source,
-                                 const char *destination,
+                                 const char *destination, int replace,
                                  int (*in_use)(const void *context, uint16_t inode),
                                  const void *check) {
-    return vfs_status_from_minix(rename_inode(context, cwd, source, destination, in_use, check));
+    return vfs_status_from_minix(
+        rename_inode(context, cwd, source, destination, replace, in_use, check));
 }
 
 /**

@@ -19,4 +19,13 @@
  */
 int rename(const char *source, const char *destination);
 
+/**
+ * @brief Move a name on the mounted volume only if the destination is unused.
+ *
+ * @param[in] source NUL-terminated old pathname.
+ * @param[in] destination NUL-terminated new pathname.
+ * @return Zero on success or -1 with errno set. An existing destination yields EEXIST.
+ */
+int rename_noreplace(const char *source, const char *destination);
+
 #endif

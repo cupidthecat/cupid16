@@ -286,13 +286,32 @@ def check_create_folder(qemu, system, screenshot):
             expect_pixels(monitor, screenshot, {(145, 150): DESK})
             type_keys(monitor, "up", "up")
             expect_file_names(monitor, screenshot, ["Cake", "taken", "zoo 2"])
+
+            type_keys(monitor, "f8")
+            expect_pixels(monitor, screenshot, {(480, 123): BLUE})
+            type_keys(monitor, "down", "ret")
+            expect_pixels(monitor, screenshot, {(145, 150): ACTIVE, (250, 198): BLUE})
+            type_keys(monitor, "t", "a", "k", "e", "n", "ret")
+            expect_folder_error(monitor, screenshot, "That name is already in use.")
+            type_keys(monitor, "esc")
+            expect_file_names(monitor, screenshot, ["Cake", "taken", "zoo 2"])
+
+            type_keys(monitor, "f9")
+            expect_pixels(monitor, screenshot, {(145, 150): ACTIVE})
+            type_keys(monitor, "home", "delete")
+            qmp(monitor, "input-send-event", events=[
+                key_event("shift", True), key_event("b", True),
+                key_event("b", False), key_event("shift", False),
+            ])
+            type_keys(monitor, "ret")
+            expect_file_names(monitor, screenshot, ["Bake", "taken", "zoo 2"])
             type_keys(monitor, "esc")
             read_console(serial, PROMPT)
 
     with boot(qemu, session) as (serial, _):
         read_console(serial, PROMPT)
         serial.sendall(b"ls /tmp/dialog\r")
-        assert read_console(serial, PROMPT) == b"ls /tmp/dialog\r\ntaken\r\nCake\r\nzoo 2\r\n" + PROMPT
+        assert read_console(serial, PROMPT) == b"ls /tmp/dialog\r\ntaken\r\nBake\r\nzoo 2\r\n" + PROMPT
 
 
 def check_sort(qemu, system, screenshot):
@@ -521,7 +540,7 @@ def main():
             check_startup(args.qemu, args.nasm, image, screenshot.parent, HARD_DISK_GEOMETRY)
     if args.startup_floppy or args.startup_hard_disk:
         print("Desktop startup, console fallback and safe-mode restrictions passed.")
-    print("Desktop menus, file views, sorting, folder creation, window controls and preview passed.")
+    print("Desktop menus, file views, sorting, creation, rename, window controls and preview passed.")
 
 
 if __name__ == "__main__":

@@ -284,12 +284,13 @@ struct vfs_driver {
      * @param[in] cwd Working directory inode, or zero for the root.
      * @param[in] source NUL-terminated old pathname.
      * @param[in] destination NUL-terminated new pathname.
+     * @param[in] replace Nonzero to allow replacing a compatible destination.
      * @param[in] in_use Callback for directory references.
      * @param[in] context Opaque argument forwarded to the callback.
      * @return VFS_OK or a move error.
      */
     enum vfs_status (*rename)(void *volume, uint16_t cwd, const char *source,
-                              const char *destination,
+                              const char *destination, int replace,
                               int (*in_use)(const void *context, uint16_t inode),
                               const void *context);
     /**
@@ -437,6 +438,18 @@ enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *pat
  */
 enum vfs_status vfs_rename(struct vfs_table *table, uint16_t cwd, const char *source,
                            const char *destination, vfs_inode_busy busy);
+
+/**
+ * @brief Move a name only if the destination is unused.
+ *
+ * @param[in,out] table Mounted filesystem and its local open descriptions.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] source NUL-terminated old pathname.
+ * @param[in] destination NUL-terminated new pathname.
+ * @return VFS_OK, VFS_EXISTS when a destination entry is present, or a filesystem error.
+ */
+enum vfs_status vfs_rename_noreplace(struct vfs_table *table, uint16_t cwd, const char *source,
+                                     const char *destination);
 
 /**
  * @brief Set a file or directory's modification time.

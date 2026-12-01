@@ -8,7 +8,7 @@ global fork, wait4, _getpid
 global utime, gettimeofday
 global dup, dup2, pipe
 global chdir, _getcwd, _read_directory
-global mkdir, rmdir, rename, link, unlink, symlink, readlink
+global mkdir, rmdir, rename, rename_noreplace, link, unlink, symlink, readlink
 global stat, lstat, fstat, reboot
 global media_read, media_lock, media_write
 global video_mode, video_fill, video_write_row, video_read_key, video_read_event
@@ -76,6 +76,7 @@ file_call video_fill, 262, 2
 file_call video_write_row, 263, 2
 file_call video_read_key, 264, 1
 file_call video_read_event, 265, 1
+file_call rename_noreplace, 266, 2
 
 ; Open the path at the near offset in the first cdecl argument. The second
 ; word holds the flags. Read the third word for the creation mode only if
