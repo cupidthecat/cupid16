@@ -9,7 +9,7 @@
 | 8253/8254 timer and 8259 IRQ0 path | Partially verified | QEMU shows an advancing counter through the BIOS interrupt chain. Native PIC and PIT initialization are pending. |
 | Conventional memory | Partially verified | The console boots with 640 KiB in 86Box and reports the BIOS value and free paragraphs. The complete console operating environment still needs validation at that memory size. |
 | COM1 UART | Partially verified | The emulated port accepts commands and sends console output. Physical UARTs remain to be tested. |
-| AT-compatible 80286 in 86Box | Verified for the diagnostic boot | See the configuration below. |
+| AT-compatible 80286 in 86Box | Verified for the diagnostic, system floppy and hard disk boots | See the configuration below. |
 | Physical AT-compatible 80286 | Not started | Repeat the boot and console checks on physical hardware when available. |
 | DMA, RTC, native floppy, IDE, parallel, mice, speaker, RAM disk | Not started | The initial loader reads through the BIOS. |
 | Planar VGA and indexed VGA | Not started | The boot console currently uses BIOS text mode. |
@@ -22,6 +22,8 @@ The debug floppy booted in 86Box 6.0 build 9001 with the `ibmatami` machine and 
 
 To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS for a 3.5-inch 1.44 MB drive, and attach `out/debug/cupid16.img`. The diagnostic console showed boot drive `0x00`. The BIOS reported 639 KiB of conventional memory, `arena` reported 32,704 free paragraphs, `memtest` passed, and `ticks` advanced between readings.
 
+The same 80286 configuration also booted the debug hard disk image from an ISA IDE controller. Set BIOS hard disk type 2 and attach the image as the first disk with 615 cylinders, four heads and 17 sectors per track. The kernel reported drive `0x80`. The shell created a directory on the MINIX partition and returned to the monitor with exit status 24.
+
 ## Software and disk formats
 
 | Area | Status | Evidence or next check |
@@ -30,7 +32,8 @@ To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS 
 | Bootable MINIX system floppy | Verified in QEMU | Both builds load `/boot/kernel`, start the shell and keep its writes across reboot. Tests cover fragmented kernel zones, indirect directory blocks and recovery after a failed shell launch. |
 | MINIX V1 with 30-byte names | Partially verified | QEMU verifies file creation, appends past the direct blocks, and persistence after reboot. Host tests cover directory growth and interrupted updates through indirect blocks. |
 | VFS and file descriptors | Partially verified | Console mounts and foreground applications have separate descriptor tables. QEMU checks independent positions, file limits, cleanup after exit, and live file sizes across writable and read-only handles. |
-| MBR, FAT12 and FAT16 | Not started | Test fixtures, format limits, malformed metadata, and persistence across reboot. |
+| BIOS hard disk boot and MBR | Verified in QEMU | Both builds boot from an active MINIX primary partition and preserve writes across reboot. Tests cover the fourth partition entry, sectors above 65,535, and invalid bounds. |
+| FAT12 and FAT16 | Not started | Test fixtures, format limits, malformed metadata, and persistence across reboot. |
 | 32-byte split-I/D a.out | Partially verified | QEMU loads versions 0 and 1. The guest tests validate both split-I/D type words, entry offset, zeroed BSS, the initial stack, malformed input, and reclaimed memory. |
 | 64-byte split-I/D a.out with near segments | Partially verified | The loader supports backward raw Exomizer compression for text and initialized data. QEMU covers each supported segment combination, malformed streams, and failed image replacement. |
 | Relocations and far text | Partially verified | The loader accepts 48- and 64-byte headers with zero bases. Guest tests exercise segment-word relocations, a far call and return, preemption and syscalls from far text, compressed far text, failed loads, and image replacement after fork. Raw and packed far executables also completed on the 6 MHz 80286 in 86Box. |

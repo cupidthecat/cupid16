@@ -1,4 +1,4 @@
-"""Build a writable MINIX V1 root floppy with 30-byte names."""
+"""Build a MINIX V1 floppy or hard disk image with 30-byte names."""
 
 import argparse
 from dataclasses import dataclass, field
@@ -8,15 +8,16 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-BLOCK = 1024
-MAX_KERNEL_BYTES = 96 * 512
-ZONE_COUNT = 1440
-INODE_COUNT = 256
+SECTOR = 512
+BLOCK = 2 * SECTOR
+MAX_KERNEL_BYTES = 96 * SECTOR
+FLOPPY_ZONES = 1440
+HARD_DISK_ZONES = 16384
+HARD_DISK_GEOMETRY = (615, 4, 17)
+PARTITION_TYPE = 0x81
 INODE_SIZE = 32
 INODE_MAP = 2
-ZONE_MAP = 3
-INODE_TABLE = 4
-FIRST_DATA = INODE_TABLE + INODE_COUNT * INODE_SIZE // BLOCK
+MAP_BITS = BLOCK * 8
 DIRECT = 7
 PER_INDIRECT = BLOCK // 2
 MAX_FILE_SIZE = (DIRECT + PER_INDIRECT + PER_INDIRECT ** 2) * BLOCK
@@ -70,19 +71,48 @@ def word_sum(data):
     return sum(word for (word,) in struct.iter_unpack("<H", data)) & 0xFFFF
 
 
-def boot_block(nasm, kernel, output):
+def boot_block(nasm, kernel, output, hard_disk):
     padded = kernel + bytes(len(kernel) % 2)
     checksum = word_sum(padded)
     subprocess.run(
         [nasm, "-I", "Include/", "-f", "bin", f"-DKERNEL_BYTES={len(kernel)}",
-         f"-DKERNEL_CHECKSUM={checksum}", "-o", str(output), "Boot/minix.asm"],
+         f"-DKERNEL_CHECKSUM={checksum}", f"-DHARD_DISK={int(hard_disk)}",
+         "-o", str(output), "Boot/minix.asm"],
         check=True,
     )
     block = bytearray(output.read_bytes())
-    if len(block) != BLOCK or block[510:512] != b"\x55\xaa":
+    if len(block) != BLOCK or block[SECTOR - 2:SECTOR] != b"\x55\xaa":
         raise ValueError("The MINIX boot block has an invalid size or signature.")
-    struct.pack_into("<H", block, BLOCK - 2, -word_sum(block[512:]) & 0xFFFF)
+    struct.pack_into("<H", block, BLOCK - 2, -word_sum(block[SECTOR:]) & 0xFFFF)
     return block
+
+
+def disk_address(lba, heads, track):
+    cylinder, remainder = divmod(lba, heads * track)
+    head, sector = divmod(remainder, track)
+    return bytes((head, (sector + 1) | ((cylinder >> 2) & 0xC0), cylinder & 0xFF))
+
+
+def write_hard_disk(path, temporary, nasm, volume):
+    cylinders, heads, track = HARD_DISK_GEOMETRY
+    start = heads * track
+    sectors = len(volume) // SECTOR
+    master = temporary / "mbr.bin"
+    subprocess.run([nasm, "-I", "Include/", "-f", "bin", "-o", str(master), "Boot/mbr.asm"],
+                   check=True)
+    mbr = bytearray(master.read_bytes())
+    if len(mbr) != SECTOR or mbr[-2:] != b"\x55\xaa":
+        raise ValueError("The MBR has an invalid size or signature.")
+    total = cylinders * heads * track
+    if start + sectors > total:
+        raise ValueError("The MINIX partition exceeds the disk geometry.")
+    struct.pack_into("<B3sB3sII", mbr, 446, 0x80, disk_address(start, heads, track),
+                     PARTITION_TYPE, disk_address(start + sectors - 1, heads, track), start, sectors)
+    with path.open("wb") as image:
+        image.write(mbr)
+        image.seek(start * SECTOR)
+        image.write(volume)
+        image.truncate(total * SECTOR)
 
 
 def chunks(data, length):
@@ -91,17 +121,23 @@ def chunks(data, length):
 
 
 class Volume:
-    def __init__(self):
-        self.image = bytearray(ZONE_COUNT * BLOCK)
-        self.next_zone = FIRST_DATA
+    def __init__(self, zones, inodes):
+        self.zones = zones
+        self.inodes = inodes
+        self.zone_map_blocks = (zones + MAP_BITS - 1) // MAP_BITS
+        self.zone_map = INODE_MAP + 1
+        self.inode_table = self.zone_map + self.zone_map_blocks
+        self.first_data = self.inode_table + (inodes * INODE_SIZE + BLOCK - 1) // BLOCK
+        self.image = bytearray(zones * BLOCK)
+        self.next_zone = self.first_data
         self.next_inode = 1
-        struct.pack_into("<6HI2H", self.image, BLOCK, INODE_COUNT, ZONE_COUNT, 1, 1,
-                         FIRST_DATA, 0, MAX_FILE_SIZE, 0x138F, 1)
+        struct.pack_into("<6HI2H", self.image, BLOCK, inodes, zones, 1, self.zone_map_blocks,
+                         self.first_data, 0, MAX_FILE_SIZE, 0x138F, 1)
 
     def zone(self, data):
         number = self.next_zone
-        if number == ZONE_COUNT:
-            raise ValueError("The root floppy has no free data zones.")
+        if number == self.zones:
+            raise ValueError("The root volume has no free data zones.")
         start = number * BLOCK
         self.image[start:start + len(data)] = data
         self.next_zone += 1
@@ -122,8 +158,8 @@ class Volume:
         return direct + [0] * (9 - len(direct))
 
     def number(self, entry):
-        if self.next_inode > INODE_COUNT:
-            raise ValueError("The root floppy has no free inodes.")
+        if self.next_inode > self.inodes:
+            raise ValueError("The root volume has no free inodes.")
         entry.number = self.next_inode
         self.next_inode += 1
 
@@ -143,44 +179,51 @@ class Volume:
         else:
             links = 1
             data = entry.data
-        offset = INODE_TABLE * BLOCK + (entry.number - 1) * INODE_SIZE
+        offset = self.inode_table * BLOCK + (entry.number - 1) * INODE_SIZE
         struct.pack_into("<HHIIBB9H", self.image, offset, entry.mode, 0, len(data), 0, 0,
                          links, *self.data_zones(data))
 
-    def bitmap(self, block, first_free, end):
+    def bitmap(self, block, blocks, first_free, end):
         # Bit zero is reserved. Padding past the last valid bit is allocated.
         start = block * BLOCK
-        self.image[start:start + BLOCK] = b"\xff" * BLOCK
+        self.image[start:start + blocks * BLOCK] = b"\xff" * (blocks * BLOCK)
         for bit in range(first_free, end):
             self.image[start + bit // 8] &= ~(1 << (bit % 8))
 
     def encode(self, root):
         self.number(root)
         self.write_entry(root, root.number)
-        self.bitmap(INODE_MAP, self.next_inode, INODE_COUNT + 1)
-        self.bitmap(ZONE_MAP, self.next_zone - FIRST_DATA + 1, ZONE_COUNT - FIRST_DATA + 1)
+        self.bitmap(INODE_MAP, 1, self.next_inode, self.inodes + 1)
+        self.bitmap(self.zone_map, self.zone_map_blocks, self.next_zone - self.first_data + 1,
+                    self.zones - self.first_data + 1)
         return self.image
 
 
-def build(output, files, programs, kernel_path=None, nasm="nasm"):
+def build(output, files, programs, kernel_path=None, nasm="nasm", hard_disk=False):
+    if hard_disk and kernel_path is None:
+        raise ValueError("A hard disk image requires a kernel.")
+    zones, inodes = (HARD_DISK_ZONES, 1024) if hard_disk else (FLOPPY_ZONES, 256)
     root = Entry(children={name.encode("ascii"): Entry() for name in ROOT_DIRS})
     for entries, mode in ((files, 0o100644), (programs, 0o100755)):
         for source, path in entries:
-            install_file(root, path, read_payload(Path(source), ZONE_COUNT * BLOCK), mode)
+            install_file(root, path, read_payload(Path(source), zones * BLOCK), mode)
     kernel = None
     if kernel_path is not None:
         kernel = read_payload(kernel_path, MAX_KERNEL_BYTES)
         if not kernel:
             raise ValueError("The kernel payload is empty.")
         install_file(root, "/boot/kernel", kernel, 0o100644)
-    disk = Volume().encode(root)
+    disk = Volume(zones, inodes).encode(root)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temporary:
         directory = Path(temporary)
         if kernel is not None:
-            disk[:BLOCK] = boot_block(nasm, kernel, directory / "boot.bin")
+            disk[:BLOCK] = boot_block(nasm, kernel, directory / "boot.bin", hard_disk)
         image = directory / "root.img"
-        image.write_bytes(disk)
+        if hard_disk:
+            write_hard_disk(image, directory, nasm, disk)
+        else:
+            image.write_bytes(disk)
         image.replace(output)
 
 
@@ -191,11 +234,12 @@ def main():
     parser.add_argument("--program", nargs=2, action="append", default=[], metavar=("SOURCE", "GUEST_PATH"),
                         help="install a regular file with execute permission")
     parser.add_argument("--kernel", type=Path, help="install the kernel and assemble the BIOS boot block")
+    parser.add_argument("--hard-disk", action="store_true", help="place the bootable volume in an MBR partition")
     parser.add_argument("--nasm", default="nasm")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     try:
-        build(args.output, args.file, args.program, args.kernel, args.nasm)
+        build(args.output, args.file, args.program, args.kernel, args.nasm, args.hard_disk)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 

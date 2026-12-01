@@ -3,6 +3,7 @@ PYTHON ?= python
 QEMU ?= qemu-system-i386
 DATA_FLOPPY ?=
 DATA_FLOPPY_WRITE ?= 0
+HARD_DISK_DEVICE = ide-hd,drive=system,cyls=615,heads=4,secs=17,bios-chs-trans=none
 DATA_FLOPPY_DRIVE = -drive "file=$(DATA_FLOPPY),if=floppy,index=1,format=raw,readonly=$(if $(filter 1,$(DATA_FLOPPY_WRITE)),off,on)"
 CC16 ?= ia16-elf-gcc
 LD16 ?= ia16-elf-ld
@@ -18,7 +19,7 @@ TARGET_CFLAGS := -march=i286 -mtune=i286 -mcmodel=small -mcdecl \
 KERNEL_CFLAGS := $(TARGET_CFLAGS) -I Kernel -I FileSystems
 APP_CFLAGS := $(TARGET_CFLAGS) -I LibC/include
 
-.PHONY: all image release debug sdk apps system test run run-system run-system-legacy
+.PHONY: all image release debug sdk apps system test run run-system run-system-legacy hard-disk run-hard-disk
 
 all: release
 image: release
@@ -27,14 +28,22 @@ debug: out/debug/cupid16.img
 sdk: out/sdk/crt0.o out/sdk/libc.a
 apps: $(NATIVE_BINARIES)
 system: release out/release/system.img out/system/root.img
+hard-disk: out/release/hard-disk.img
 
 out/system/root.img: Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) Makefile
 	$(PYTHON) Tools/build_minix.py --file Installed/etc/motd /etc/motd \
 		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
 
-out/%/system.img: out/%/kernel.bin Boot/minix.asm Include/boot.inc Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) Makefile
+out/%/system.img: out/%/kernel.bin Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) Makefile
 	$(PYTHON) Tools/build_minix.py --nasm "$(NASM)" --kernel $< --file Installed/etc/motd /etc/motd \
 		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
+
+out/%/hard-disk.img: out/%/kernel.bin Boot/mbr.asm Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) Makefile
+	$(PYTHON) Tools/build_minix.py --nasm "$(NASM)" --hard-disk --kernel $< --file Installed/etc/motd /etc/motd \
+		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
+
+out/system/hard-disk-session.img: | out/release/hard-disk.img
+	$(PYTHON) -c "from pathlib import Path; from shutil import copyfile; Path('$(@D)').mkdir(parents=True, exist_ok=True); copyfile('$|', '$@')"
 
 out/system/boot-session.img: | out/release/system.img
 	$(PYTHON) -c "from pathlib import Path; from shutil import copyfile; Path('$(@D)').mkdir(parents=True, exist_ok=True); copyfile('$|', '$@')"
@@ -181,12 +190,13 @@ out/host/file-app.aout: Tests/file_app.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(NASM) -f bin -o $@ $<
 
-test: system debug out/debug/system.img out/host/minix-test out/host/app.aout out/host/file-app.aout out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout
+test: system debug hard-disk out/debug/system.img out/debug/hard-disk.img out/host/minix-test out/host/app.aout out/host/file-app.aout out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
 		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat --sh out/apps/sh --ls out/apps/ls \
 		--libc-app out/host/libc-app.aout --pipe-app out/host/pipe-app.aout --write-app out/host/write-app.aout \
 		--dir-app out/host/dir-app.aout --mkdir out/apps/mkdir --rmdir out/apps/rmdir --system-root out/system/root.img \
 		--system-release out/release/system.img --system-debug out/debug/system.img \
+		--hard-disk-release out/release/hard-disk.img --hard-disk-debug out/debug/hard-disk.img \
 		out/release/cupid16.img out/debug/cupid16.img
 
 run: release
@@ -198,3 +208,6 @@ run-system: out/system/boot-session.img
 
 run-system-legacy: release out/system/session.img
 	$(MAKE) run DATA_FLOPPY=out/system/session.img DATA_FLOPPY_WRITE=1
+
+run-hard-disk: out/system/hard-disk-session.img
+	$(QEMU) -boot order=c -drive file=$<,if=none,id=system,format=raw -device $(HARD_DISK_DEVICE) -serial stdio

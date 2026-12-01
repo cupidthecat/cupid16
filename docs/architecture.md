@@ -2,9 +2,9 @@
 
 ## Boot and the real-mode kernel
 
-The BIOS loads one sector at physical address `0x7C00`. Both loaders normalize the segment registers and save the BIOS boot drive from `DL`. The diagnostic loader reads a contiguous payload beginning at disk sector 1. On the MINIX system floppy, the second sector of the reserved boot block contains the directory walk. It finds `/boot/kernel` and follows the inode's direct and singly indirect zone pointers. Both loaders retry failed reads and display a video diagnostic if they cannot load or verify the kernel.
+The BIOS loads one sector at physical address `0x7C00`. Both loaders normalize the segment registers and save the BIOS boot drive from `DL`. The diagnostic loader reads a contiguous payload beginning at disk sector 1. On a hard disk, the MBR relocates itself, selects one active MINIX primary partition and loads its boot sector. The MBR and partition loader convert absolute sector addresses using the geometry returned by INT 13h. The second sector of the reserved MINIX boot block contains the directory walk on either medium. It finds `/boot/kernel` and follows the inode's direct and singly indirect zone pointers. Both loaders retry failed reads and display a video diagnostic if they cannot load or verify the kernel.
 
-The loader jumps to `1000:0000` with the BIOS drive in `DL` and boot flags in `DH`. The system-volume flag tells the kernel to use the boot drive for its MINIX root and launch `/bin/sh`. The diagnostic floppy uses the other drive for MINIX files. The kernel takes at most 48 KiB of its 64 KiB segment. Its stack starts at offset `0xFFFE` and grows down through the upper 16 KiB. Both loaders use one BIOS read per sector on the 18-sector, two-head floppy geometry.
+The loader jumps to `1000:0000` with the BIOS drive in `DL` and boot flags in `DH`. The system-volume flag tells the kernel to use the boot drive for its MINIX root and launch `/bin/sh`. The hard disk loader supplies the partition start, sector count and BIOS geometry in a low-memory record. The kernel copies it before installing interrupt handlers and bounds each disk access to the partition. The diagnostic floppy uses the other drive for MINIX files. The kernel takes at most 48 KiB of its 64 KiB segment. Its stack starts at offset `0xFFFE` and grows down through the upper 16 KiB. The floppy loaders use one BIOS read per sector with 18 sectors per track and two heads.
 
 The entry code clears the linker's BSS range before calling C. The small memory model uses near cdecl calls with `CS`, `DS`, and `SS` in the same segment. The linker enforces entry at offset zero and keeps the loaded code and BSS within the kernel's 48 KiB reservation.
 
@@ -14,7 +14,7 @@ The kernel installs an IRQ0 handler through the real-mode interrupt vector table
 
 The planned kernel is modular and monolithic. Keep interrupt entry, context switching, port I/O, and segment manipulation in architecture code. Use freestanding C for subsystem policy where the toolchain and memory model permit it. Compile every baseline component for the 80286. Treat bus addresses, segment values, near pointers, and far pointers as distinct values, and use explicit byte layouts for disk and ABI structures.
 
-As native drivers come online, give each one explicit ownership of ports, IRQs, DMA channels, and in-flight I/O. Move time-consuming work out of interrupt handlers. Keep BIOS calls confined to startup and the facilities that still depend on firmware. Hard disk partition handling and additional startup modes remain pending.
+As native drivers come online, give each one explicit ownership of ports, IRQs, DMA channels, and in-flight I/O. Move time-consuming work out of interrupt handlers. Keep BIOS calls confined to startup and the facilities that still depend on firmware. Additional startup modes remain pending.
 
 ## Memory and processes
 
@@ -70,7 +70,7 @@ The installed hierarchy uses `/boot`, `/bin`, `/sbin`, `/dev`, `/etc`, `/home`, 
 
 ## Graphics and the desktop
 
-Split VGA access, drawing, window management, controls, and desktop applications. Use clipped graphics regions and invalidate exposed areas on window changes. Draw incremental updates so ordinary desktop operation can fit without a full-screen back buffer. Start with 640Ã—480 planar graphics for the desktop and add 320Ã—200 indexed graphics for applications.
+Split VGA access, drawing, window management, controls, and desktop applications. Use clipped graphics regions and invalidate exposed areas on window changes. Draw incremental updates so ordinary desktop operation can fit without a full-screen back buffer. Start with 640Ãƒâ€”480 planar graphics for the desktop and add 320Ãƒâ€”200 indexed graphics for applications.
 
 Route input through event queues and give windows explicit focus and capture. Use class metadata and message dispatch for controls. Let several programs share read-only fonts and load their interface and bitmap resources on demand. Test keyboard navigation and overlapping windows before integrating the launcher, file manager, settings, editor, and other desktop applications.
 

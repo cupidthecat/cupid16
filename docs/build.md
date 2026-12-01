@@ -29,6 +29,8 @@ Run `memtest` from the debug console while the arena is empty. It checks handle 
 | `make run` | Boot the diagnostic floppy in QEMU with COM1 connected to the host terminal. |
 | `make system` | Build the bootable MINIX system floppy and the two-drive images. |
 | `make run-system` | Boot the native shell from a writable copy of the system floppy. |
+| `make hard-disk` | Build a bootable raw hard disk image with a MINIX partition. |
+| `make run-hard-disk` | Start the shell from a persistent copy of the hard disk image. |
 
 Generate a read-only data floppy for the console and attach it as drive B.
 
@@ -83,6 +85,12 @@ make run PYTHON=python3 DATA_FLOPPY=out/native.img
 ```
 
 For terminal input, press Enter to submit a line and use Backspace or Delete to erase the last character. Press Ctrl+D to submit pending text without a newline, or press it on an empty line to end input. Each line holds up to 127 input bytes plus its newline. COM1 accepts CR, LF, or CRLF.
+
+## Boot from a hard disk
+
+`make hard-disk` builds `out/release/hard-disk.img`, a raw disk of about 20 MiB with an active 16 MiB MINIX primary partition. `make out/debug/hard-disk.img` builds the debug image. `make run-hard-disk` boots a copy at `out/system/hard-disk-session.img` and reuses that copy on later runs. Enter `exit` in the shell to open the recovery monitor.
+
+For another emulator, attach the image as the first BIOS hard disk. Configure 615 cylinders, four heads and 17 sectors per track for the supplied image. The loader uses the geometry reported by the BIOS and requires the active MINIX primary partition to fit within 65,535 sectors.
 
 ## Use the native shell
 

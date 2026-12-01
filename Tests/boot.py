@@ -19,6 +19,7 @@ import packed_image
 
 TIMEOUT = 20
 PROMPT = b"cupid16> "
+HARD_DISK_GEOMETRY = (615, 4, 17)
 
 
 def listen():
@@ -45,15 +46,24 @@ def qmp(stream, execute, **arguments):
 
 
 @contextmanager
-def boot(qemu, image, data_image=None, data_writable=False, system_writable=False):
+def boot(qemu, image, data_image=None, data_writable=False, system_writable=False,
+         disk_geometry=None):
     with listen() as serial, listen() as monitor, TemporaryFile() as errors:
         system_read_only = "off" if system_writable else "on"
         args = [
             qemu, "-machine", "pc", "-m", "4", "-display", "none", "-no-reboot",
-            "-boot", "order=a", "-drive",
-            f"file={image},if=floppy,format=raw,readonly={system_read_only}",
             "-serial", qemu_address(serial), "-qmp", qemu_address(monitor),
         ]
+        if disk_geometry is None:
+            args.extend(["-boot", "order=a", "-drive",
+                         f"file={image},if=floppy,format=raw,readonly={system_read_only}"])
+        else:
+            cylinders, heads, track = disk_geometry
+            snapshot = "" if system_writable else ",snapshot=on"
+            args.extend(["-boot", "order=c", "-drive",
+                         f"file={image},if=none,id=system,format=raw{snapshot}",
+                         "-device", f"ide-hd,drive=system,cyls={cylinders},heads={heads},secs={track},"
+                                    "bios-chs-trans=none"])
         if data_image is not None:
             read_only = "off" if data_writable else "on"
             args.extend(["-drive", f"file={data_image},if=floppy,index=1,format=raw,readonly={read_only}"])
@@ -176,8 +186,8 @@ def check_corruption(qemu, good_image, work):
     check_boot_message(qemu, corrupt, work, b"Cupid16: kernel checksum failed")
 
 
-def check_boot_message(qemu, image, work, message):
-    with boot(qemu, image) as (_, monitor):
+def check_boot_message(qemu, image, work, message, disk_geometry=None):
+    with boot(qemu, image, disk_geometry=disk_geometry) as (_, monitor):
         deadline = time.monotonic() + TIMEOUT
         while time.monotonic() < deadline:
             screen = display_memory(monitor, work / "vga.bin")
@@ -600,13 +610,14 @@ def check_system_root(qemu, boot_image, work, root):
         assert command(serial, "ls /var") == b"ls /var\r\n.\r\n..\r\n" + PROMPT
 
 
-def check_system_boot(qemu, image, work, debug=False):
+def check_system_boot(qemu, image, work, debug=False, disk_geometry=None):
     session = work / "boot-session.img"
     shutil.copyfile(image, session)
     shell_prompt = b"sh$ "
-    with boot(qemu, session, system_writable=True) as (serial, _):
+    with boot(qemu, session, system_writable=True, disk_geometry=disk_geometry) as (serial, _):
         banner = read_console(serial, shell_prompt)
-        assert (b"Debug build. Boot drive 0x00" in banner) == debug, banner
+        drive = b"80" if disk_geometry else b"00"
+        assert (b"Debug build. Boot drive 0x" + drive in banner) == debug, banner
         serial.sendall(b"cat /etc/motd\r")
         assert read_console(serial, shell_prompt) == (
             b"cat /etc/motd\r\nWelcome to Cupid16.\r\n" + shell_prompt
@@ -616,11 +627,12 @@ def check_system_boot(qemu, image, work, debug=False):
         serial.sendall(b"exit 12\r")
         assert read_prompt(serial) == b"exit 12\r\nExit 12\r\n" + PROMPT
         assert command(serial, "cat /var/saved") == b"cat /var/saved\r\nstored\r\n" + PROMPT
-    with boot(qemu, session) as (serial, _):
+    with boot(qemu, session, disk_geometry=disk_geometry) as (serial, _):
         read_console(serial, shell_prompt)
         serial.sendall(b"cat /var/saved\r")
         assert read_console(serial, shell_prompt) == b"cat /var/saved\r\nstored\r\n" + shell_prompt
 
+    return session
 
 def system_inode(data, number):
     imap, zmap = struct.unpack_from("<HH", data, 1028)
@@ -647,6 +659,23 @@ def system_entry(data, directory, name):
     raise AssertionError(f"Missing fixture entry {name!r}")
 
 
+def relocate_kernel(data, offsets, last_zone):
+    first_zone = struct.unpack_from("<H", data, 1032)[0]
+    zone_map = (2 + struct.unpack_from("<H", data, 1028)[0]) * 1024
+
+    # Move every kernel block across tracks in reverse sector order.
+    for index, pointer in enumerate(offsets):
+        source = struct.unpack_from("<H", data, pointer)[0]
+        target = last_zone - 3 * index
+        old_bit, new_bit = source - first_zone + 1, target - first_zone + 1
+        assert not data[zone_map + new_bit // 8] & (1 << (new_bit % 8))
+        data[target * 1024:(target + 1) * 1024] = data[source * 1024:(source + 1) * 1024]
+        data[source * 1024:(source + 1) * 1024] = bytes(1024)
+        data[zone_map + old_bit // 8] &= ~(1 << (old_bit % 8))
+        data[zone_map + new_bit // 8] |= 1 << (new_bit % 8)
+        struct.pack_into("<H", data, pointer, target)
+
+
 def check_system_layout(qemu, nasm, image, shell, work):
     fixture = work / "fragmented.img"
     core = work / "large-system-kernel.bin"
@@ -668,20 +697,7 @@ def check_system_layout(qemu, nasm, image, shell, work):
     assert len(pointers) == 8 and name_offset // 1024 == struct.unpack_from("<H", data, pointers[-1])[0]
     offsets = system_pointers(data, system_inode(data, kernel))
     assert len(offsets) == 48
-    first_zone = struct.unpack_from("<H", data, 1032)[0]
-    zone_map = (2 + struct.unpack_from("<H", data, 1028)[0]) * 1024
-
-    # Move every kernel block across tracks in reverse sector order.
-    for index, pointer in enumerate(offsets):
-        source = struct.unpack_from("<H", data, pointer)[0]
-        target = 1400 - 3 * index
-        old_bit, new_bit = source - first_zone + 1, target - first_zone + 1
-        assert not data[zone_map + new_bit // 8] & (1 << (new_bit % 8))
-        data[target * 1024:(target + 1) * 1024] = data[source * 1024:(source + 1) * 1024]
-        data[source * 1024:(source + 1) * 1024] = bytes(1024)
-        data[zone_map + old_bit // 8] &= ~(1 << (old_bit % 8))
-        data[zone_map + new_bit // 8] |= 1 << (new_bit % 8)
-        struct.pack_into("<H", data, pointer, target)
+    relocate_kernel(data, offsets, 1400)
     fixture.write_bytes(data)
     with boot(qemu, fixture) as (serial, _):
         read_console(serial, b"sh$ ")
@@ -704,6 +720,61 @@ def check_system_layout(qemu, nasm, image, shell, work):
     data[520] ^= 1
     fixture.write_bytes(data)
     check_boot_message(qemu, fixture, work, b"Cupid16: boot block checksum failed")
+
+
+def write_partition_fixture(path, master, start, volume, total):
+    with path.open("wb") as disk:
+        disk.write(master)
+        disk.seek(start * 512)
+        disk.write(volume)
+        disk.truncate(total * 512)
+
+
+def check_hard_disk_layout(qemu, image, work):
+    geometry = (512, 8, 32)
+    start = 70000
+    total = geometry[0] * geometry[1] * geometry[2]
+    with image.open("rb") as disk:
+        master = bytearray(disk.read(512))
+        source, sectors = struct.unpack_from("<II", master, 454)
+        assert image.stat().st_size == 512 * 615 * 4 * 17
+        assert master[446] == 0x80 and master[450] == 0x81 and master[-2:] == b"\x55\xaa"
+        assert source == 4 * 17 and sectors == 32768
+        disk.seek(source * 512)
+        volume = bytearray(disk.read(sectors * 512))
+    boot_dir, _ = system_entry(volume, system_inode(volume, 1), b"boot")
+    kernel, _ = system_entry(volume, system_inode(volume, boot_dir), b"kernel")
+    relocate_kernel(volume, system_pointers(volume, system_inode(volume, kernel)), 16000)
+    fixture = work / "partition.img"
+
+    # Use the fourth slot and put its LBA above 65535. Inconsistent CHS fields
+    # prove the loader uses the BIOS geometry and the partition's LBA.
+    master[446:462] = bytes(16)
+    struct.pack_into("<B3sB3sII", master, 494, 0x80, bytes(3), 0x81, bytes(3), start, sectors)
+    write_partition_fixture(fixture, master, start, volume, total)
+    session = check_system_boot(qemu, fixture, work, disk_geometry=geometry)
+    prefix_bytes = start * 512
+    suffix_start = (start + sectors) * 512
+    with session.open("rb") as disk, fixture.open("rb") as original:
+        assert disk.read(prefix_bytes) == original.read(prefix_bytes)
+        disk.seek(suffix_start)
+        original.seek(suffix_start)
+        assert disk.read() == original.read()
+
+    master[494] = 0
+    write_partition_fixture(fixture, master, start, volume, total)
+    check_boot_message(qemu, fixture, work, b"Cupid16: no active partition", geometry)
+    master[494] = 0x80
+    master[446] = 0x80
+    write_partition_fixture(fixture, master, start, volume, total)
+    check_boot_message(qemu, fixture, work, b"Cupid16: invalid boot partition", geometry)
+    master[446] = 0
+    struct.pack_into("<I", master, 506, total - start + 1)
+    write_partition_fixture(fixture, master, start, volume, total)
+    check_boot_message(qemu, fixture, work, b"Cupid16: invalid boot partition", geometry)
+    struct.pack_into("<I", master, 506, sectors - 2)
+    write_partition_fixture(fixture, master, start, volume, total)
+    check_boot_message(qemu, fixture, work, b"Cupid16: invalid system volume", geometry)
 
 
 def check_root_builder(qemu, boot_image, work):
@@ -862,6 +933,8 @@ def main():
     parser.add_argument("--system-root", type=Path, required=True)
     parser.add_argument("--system-release", type=Path, required=True)
     parser.add_argument("--system-debug", type=Path, required=True)
+    parser.add_argument("--hard-disk-release", type=Path, required=True)
+    parser.add_argument("--hard-disk-debug", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -875,6 +948,11 @@ def main():
         check_system_boot(args.qemu, args.system_debug, work, debug=True)
         check_system_layout(args.qemu, args.nasm, args.system_release, args.sh, work)
         print("Single-floppy shell, recovery, fragmented boot and reboot persistence passed")
+        check_system_boot(args.qemu, args.hard_disk_release, work, disk_geometry=HARD_DISK_GEOMETRY)
+        check_system_boot(args.qemu, args.hard_disk_debug, work, debug=True,
+                          disk_geometry=HARD_DISK_GEOMETRY)
+        check_hard_disk_layout(args.qemu, args.hard_disk_release, work)
+        print("Hard disk boot, BIOS geometry, partition bounds and reboot persistence passed")
         check_layout(args.nasm, args.qemu, args.release, work)
         print("Image layout, reproducibility, and multi-track loading passed")
         check_corruption(args.qemu, args.release, work)
