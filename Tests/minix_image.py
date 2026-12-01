@@ -40,9 +40,11 @@ def image():
         inode(number, 0o40755, len(data), links, [block])
         zone(block, data)
 
-    directory(1, 5, 4, [(1, "."), (1, ".."), (2, "etc"), (4, LONG_NAME), (7, "full")])
+    directory(1, 5, 5, [(1, "."), (1, ".."), (2, "etc"), (4, LONG_NAME), (7, "full"),
+                         (12, "large")])
     directory(2, 18, 2, [(2, "."), (1, ".."), (0, ""), (3, "welcome"),
-                         (5, "empty"), (6, "sparse")])
+                         (5, "empty"), (6, "sparse"), (9, "edge"), (10, "single-edge"),
+                         (11, "wide")])
     inode(3, 0o100644, len(WELCOME), 1, [1439])
     zone(1439, WELCOME)
     long_text = b"Thirty-byte name.\n"
@@ -60,6 +62,22 @@ def image():
     zone(34, b"double")
     directory(7, 25, 2, [(7, "."), (1, "..")] + [(8, f"entry{i}") for i in range(30)])
     inode(8, 0o100644, 0, 30, [])
+    inode(9, 0o100644, 7 * BLOCK - 4, 1, [0, 0, 0, 0, 0, 0, 39])
+    zone(39, b"\0" * (BLOCK - 8) + b"edge")
+    inode(10, 0o100644, double_position - 4, 1, [0] * 7 + [40])
+    zone(40, b"\0" * (BLOCK - 2) + struct.pack("<H", 41))
+    zone(41, b"\0" * (BLOCK - 8) + b"sing")
+    inode(11, 0o100644, double_position + 512 * BLOCK - 4, 1, [0] * 8 + [42])
+    zone(42, struct.pack("<H", 43))
+    zone(43, b"\0" * (BLOCK - 2) + struct.pack("<H", 44))
+    zone(44, b"\0" * (BLOCK - 8) + b"wide")
+
+    large_entries = [(12, "."), (1, "..")] + [(13, f"file{i}") for i in range(222)]
+    large = b"".join(struct.pack("<H30s", ino, name.encode("ascii")) for ino, name in large_entries)
+    inode(12, 0o40755, len(large), 2, list(range(50, 57)))
+    inode(13, 0o100644, 0, 222, [])
+    for block in range(7):
+        zone(50 + block, large[block * BLOCK:(block + 1) * BLOCK])
     return disk
 
 

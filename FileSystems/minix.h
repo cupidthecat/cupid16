@@ -90,9 +90,8 @@ enum minix_status minix_read(struct minix_volume *volume, const struct minix_ino
                              uint32_t position, const uint8_t **data, uint16_t *count);
 
 /**
- * Append up to 1 KiB to a regular file, creating it if necessary. Writes
- * are limited to direct file blocks. Serialize access and look up the
- * parent directory again before using it after an append.
+ * Append up to 1 KiB to a regular file, creating it if necessary. Serialize
+ * access and look up the parent directory again after an append.
  * @param directory Parent directory from this volume.
  * @param name One filename component.
  * @param data Bytes to append. Keep them outside the volume buffer.
