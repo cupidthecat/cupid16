@@ -14,6 +14,8 @@ The diagnostic image is `out/release/cupid16.img`. Use `make debug` to build an 
 
 The system image is `out/release/system.img`. `make run-system` boots a persistent copy. Enter `exit` to reach the recovery monitor or `runw /bin/sh` from the monitor to start another shell.
 
+Run `desktop` from the shell to open the VGA file browser and clock. Use a PC keyboard or the emulator's keyboard input. [Desktop controls](docs/desktop.md).
+
 Use `make run-hard-disk` to boot the shell from a writable hard disk image. `make hard-disk` builds the base image at `out/release/hard-disk.img`.
 
 Use `fat ls fd1` to list a FAT12 diskette in drive B, or `fat ls hd1:1` to list the first primary FAT16 partition on the second hard disk. Use `fat get` to copy a file to MINIX and `fat put` to create a new file on writable FAT media. See the [FAT data exchange guide](docs/fat.md) for commands and hardware requirements.

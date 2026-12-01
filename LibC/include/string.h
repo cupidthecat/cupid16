@@ -1,12 +1,35 @@
 /**
  * @file string.h
- * @brief Declares near-memory copy and fill operations.
+ * @brief Declares near-string and memory operations.
  */
 
 #ifndef CUPID16_STRING_H
 #define CUPID16_STRING_H
 
 #include <stddef.h>
+
+/**
+ * @brief Count bytes before the terminating zero.
+ * @param[in] text NUL-terminated string.
+ * @return Length excluding the terminator.
+ */
+size_t strlen(const char *text);
+
+/**
+ * @brief Compare two terminated strings as unsigned bytes.
+ * @param[in] left First string.
+ * @param[in] right Second string.
+ * @return Negative, zero or positive according to their order.
+ */
+int strcmp(const char *left, const char *right);
+
+/**
+ * @brief Find the first occurrence of a character, including the terminator.
+ * @param[in] text NUL-terminated string.
+ * @param[in] character Byte to find as a char.
+ * @return Pointer to the matching byte, or null if absent.
+ */
+char *strchr(const char *text, int character);
 
 /**
  * @brief Copy between disjoint near-memory ranges.
