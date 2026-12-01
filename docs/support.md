@@ -12,7 +12,7 @@
 | COM1 UART | Partially verified | The emulated port accepts commands and sends console output. Physical UARTs remain to be tested. |
 | AT-compatible 80286 in 86Box | Verified for the diagnostic, system floppy and hard disk boots | See the configuration below. |
 | Physical AT-compatible 80286 | Not started | Repeat the boot and console checks on physical hardware when available. |
-| DMA, RTC, native floppy, IDE, parallel, mice, speaker, RAM disk | Not started | The initial loader reads through the BIOS. |
+| DMA, native floppy, IDE, parallel, mice, speaker, RAM disk | Not started | The initial loader reads through the BIOS. |
 | Planar VGA and indexed VGA | Not started | The boot console currently uses BIOS text mode. |
 | Protected mode, 80287, extended memory | Not started | Test memory protection and coprocessor fallback as separate functions. |
 | Sound Blaster, OPL, and NE2000 | Not started | Validate these after driver and buffer ownership interfaces are in place. |
@@ -51,7 +51,7 @@ The same 80286 configuration also booted the debug hard disk image from an ISA I
 | Hard links | Partially verified | Native `link` and `ln` give an inode more than one name. Guest tests cover shared writes and persistence. Host tests cover symbolic-link lookup, link limits, full directories, and interrupted writes. |
 | Symbolic links | Partially verified | Native `symlink`, `readlink` and `ln -s` store and inspect targets. Host and guest tests cover target resolution, bounded traversal, short buffers, dangling links, and interrupted writes. |
 | File and directory moves | Partially verified | Native `rename` and `mv` move names within a MINIX volume. Tests cover open replacements, parent links, working directories, subtree checks, and interrupted writes. |
-| File metadata | Partially verified | QEMU checks path and descriptor metadata, stored ownership and time, terminal and pipe types, and live file sizes after writes and truncation. |
+| File metadata | Partially verified | QEMU checks path and descriptor metadata, stored ownership and time, terminal and pipe types, live sizes after writes and truncation, modification times through open files and links, and timestamp persistence after reboot. The 6 MHz 80286 in 86Box created a timestamped empty file on the debug hard disk. |
 | Foreground terminal input | Partially verified | Call 3 reads edited lines from the keyboard and COM1 through descriptor 0. QEMU checks short reads, erase keys, Ctrl+D, and the line limit. |
 | Application libc | Partially verified | The static C startup and near file wrappers run under QEMU. The tests check arguments, environment, static storage, `errno`, a seek past 64 KiB, and native `cat` output. |
 | Application heap | Partially verified | Calls 17 and 69 manage the program break. QEMU checks the stack limits, `sbrk` writeback, allocation overflow, block reuse, and a 36 KiB allocation in an image with a larger heap. |

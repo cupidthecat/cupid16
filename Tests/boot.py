@@ -575,6 +575,9 @@ def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, nati
         assert command(serial, "runw /dir-check symlink") == (
             b"runw /dir-check symlink\r\nNative symbolic links passed\r\nExit 0\r\n" + PROMPT
         )
+        assert command(serial, "runw /dir-check clock") == (
+            b"runw /dir-check clock\r\nExit 0\r\n" + PROMPT
+        )
         assert command(serial, "runw /dir-check rename") == (
             b"runw /dir-check rename\r\nNative rename passed\r\nExit 0\r\n" + PROMPT
         )
@@ -603,6 +606,9 @@ def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, nati
         assert command(serial, "arena") == arena
     with boot(qemu, boot_image, disk) as (serial, _):
         read_prompt(serial)
+        assert command(serial, "run /dir-check saved-time") == (
+            b"run /dir-check saved-time\r\nExit 0\r\n" + PROMPT
+        )
         assert command(serial, "run /bin/ls /kept") == b"run /bin/ls /kept\r\nsub\r\nExit 0\r\n" + PROMPT
         assert command(serial, "cat /kept/sub/note") == b"cat /kept/sub/note\r\npreserved\r\n" + PROMPT
         assert command(serial, "cat /etc/hard-link") == b"cat /etc/hard-link\r\nab" + PROMPT
@@ -636,6 +642,9 @@ def check_system_root(qemu, boot_image, work, root):
         cases = (
             (b"cd /var; mkdir -p state/tmp; rmdir state/tmp", b""),
             (b"echo saved > state/run; echo stale > state/old", b""),
+            (b"touch state/run; cat state/run", b"saved\r\n"),
+            (b"touch -c absent; ls -d absent || echo $?", b"ls: absent: path not found\r\n1\r\n"),
+            (b"touch -r /etc/motd -- -new; ls -- -new; rm -- -new", b"-new\r\n"),
             (b"rm missing state/old || echo $?", b"rm: missing: path not found\r\n1\r\n"),
             (b"rm -f missing; echo dash > -note; rm -- -note", b""),
             (b"rm -f state || echo $?", b"rm: state: is a directory\r\n1\r\n"),

@@ -93,6 +93,7 @@ enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
     enum minix_status status;
 
     volume->device_blocks = sectors / 2u;
+    volume->clock = 0;
     volume->read_sector = read_sector;
     volume->write_sector = write_sector;
     volume->cached = UINT16_MAX;
@@ -424,6 +425,8 @@ static enum minix_status set_state(struct minix_volume *volume, uint16_t state) 
 enum minix_status minix_begin_update(struct minix_volume *volume) {
     volume->open_inode.number = 0;
     volume->updating = 1;
+    if (!volume->clock || volume->clock(&volume->update_time) != 0)
+        volume->update_time = -1;
     if (volume->state & STATE_CLEAN) {
         return set_state(volume, volume->state & ~STATE_CLEAN);
     }
@@ -517,6 +520,7 @@ enum minix_status minix_save_inode(struct minix_volume *volume, const struct min
     minix_store_word(bytes, inode->mode);
     bytes[13] = inode->links;
     store_long(bytes + 4, inode->size);
+    store_long(bytes + 8, inode->modified);
     for (index = 0; index < 9; ++index) {
         minix_store_word(bytes + 14 + index * 2u, inode->zones[index]);
     }

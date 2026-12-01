@@ -3,9 +3,10 @@
  * @brief Connects monitor commands to the mounted volume and foreground loader.
  */
 
-#include "minix.h"
 #include "exec.h"
+#include "minix.h"
 #include "power.h"
+#include "rtc.h"
 
 /**
  * @brief Selected volume size in 512-byte sectors.
@@ -232,6 +233,7 @@ static enum minix_status mount_data(uint16_t writable)
 {
     enum minix_status status = minix_mount(&volume, volume_sectors, disk_read,
                                           writable ? disk_write : 0);
+    volume.clock = rtc_time;
 
     if (status == MINIX_OK) {
         vfs_mount(&open_files, &minix_vfs_driver, &volume);
@@ -327,6 +329,7 @@ void filesystem_append(char *arguments)
     }
     *separator = 0;
     status = minix_mount(&volume, volume_sectors, disk_read, disk_write);
+    volume.clock = rtc_time;
     if (status == MINIX_OK) {
         status = minix_lookup(&volume, separator == arguments ? "/" : arguments, &directory);
     }

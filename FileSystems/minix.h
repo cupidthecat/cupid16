@@ -99,6 +99,8 @@ struct minix_reference {
 struct minix_volume {
     minix_sector_reader read_sector;  ///< Reads one 512-byte sector.
     minix_sector_writer write_sector; ///< Optional writer for one 512-byte sector.
+    int16_t (*clock)(int32_t *seconds); ///< Optional UTC clock, returning zero on success.
+    int32_t update_time;                ///< Clock sample for this update, or -1 if unavailable.
     uint16_t device_blocks;           ///< Device capacity in 1 KiB blocks.
     uint16_t cached;                  ///< Block in buffer, or UINT16_MAX if invalid.
     uint16_t cached_bitmap_sector;    ///< Sector in bitmap, or UINT16_MAX if invalid.
