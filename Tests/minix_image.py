@@ -12,10 +12,17 @@ LONG_NAME = "abcdefghijklmnopqrstuvwxyz1234"
 WELCOME = b"Welcome to the Cupid16 data floppy.\n"
 STREAM = b"".join(f"Line {index:02d} crosses the application read buffer.\n".encode("ascii")
                   for index in range(30))
+SCRIPT = b"""# A native shell script
+NAME='Cupid16 data'; export NAME
+echo "$NAME" | cat | cat
+false && echo skipped || echo "previous status: $?"
+echo "script: $0"
+cat < /etc/welcome
+exit 7"""
 
 
 def image(application=None, file_application=None, native_cat=None, libc_application=None,
-          pipe_application=None):
+          pipe_application=None, native_sh=None):
     disk = bytearray(ZONES * BLOCK)
     struct.pack_into("<6HI2H", disk, BLOCK, 32, ZONES, 1, 1, FIRST_DATA, 0,
                      (7 + 512 + 512 * 512) * BLOCK, 0x138F, 1)
@@ -76,12 +83,21 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
         root.append((20, "fileio"))
     etc = [(2, "."), (1, ".."), (0, ""), (3, "welcome"), (5, "empty"), (6, "sparse"),
            (9, "edge"), (10, "single-edge"), (11, "wide")]
+    binaries = [(21, "."), (1, "..")]
     if native_cat is not None:
         regular_file(22, 68, 0o100755, native_cat)
-        directory(21, 67, 2, [(21, "."), (1, ".."), (22, "cat")])
-        root.append((21, "bin"))
+        binaries.append((22, "cat"))
         regular_file(24, 82, 0o100644, STREAM)
         etc.append((24, "stream"))
+    if native_sh is not None:
+        regular_file(29, 116, 0o100755, native_sh)
+        binaries.append((29, "sh"))
+        regular_file(30, 123, 0o100644, SCRIPT)
+        etc.append((30, "demo"))
+    has_bin = len(binaries) > 2
+    if has_bin:
+        directory(21, 67, 2, binaries)
+        root.append((21, "bin"))
     if libc_application is not None:
         regular_file(23, 75, 0o100755, libc_application)
         root.append((23, "libc-check"))
@@ -99,7 +115,7 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
     if pipe_application is not None:
         regular_file(28, 109, 0o100755, pipe_application)
         root.append((28, "pipe-check"))
-    directory(1, 5, 5 + (native_cat is not None), root)
+    directory(1, 5, 5 + has_bin, root)
     directory(2, 18, 2, etc)
     inode(3, 0o100644, len(WELCOME), 1, [1439])
     zone(1439, WELCOME)
@@ -145,7 +161,8 @@ if __name__ == "__main__":
     parser.add_argument("--cat", type=Path)
     parser.add_argument("--libc-app", type=Path)
     parser.add_argument("--pipe-app", type=Path)
+    parser.add_argument("--sh", type=Path)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    sources = (args.app, args.file_app, args.cat, args.libc_app, args.pipe_app)
+    sources = (args.app, args.file_app, args.cat, args.libc_app, args.pipe_app, args.sh)
     args.output.write_bytes(image(*(path.read_bytes() if path is not None else None for path in sources)))

@@ -24,7 +24,7 @@ Run `memtest` from the debug console while the arena is empty. It checks handle 
 | `make`, `make image`, `make release` | Build `out/release/cupid16.img`. |
 | `make debug` | Build `out/debug/cupid16.img` with the boot drive diagnostic, `memtest`, and `schedtest`. |
 | `make sdk` | Build `out/sdk/crt0.o` and `out/sdk/libc.a`. The C headers are in `LibC/include`. |
-| `make apps` | Build the native `cat` executable in `out/apps/cat`. |
+| `make apps` | Build the native executables `out/apps/cat` and `out/apps/sh`. |
 | `make -j2 test` | Build both configurations and boot the regression images in QEMU. |
 | `make run` | Boot the release image in QEMU with COM1 connected to the host terminal. |
 
@@ -63,15 +63,25 @@ Use `fork` to start a child, then use `waitpid` from `<sys/wait.h>` to collect i
 
 Use `pipe` to create read and write descriptors, and `dup2` to connect an endpoint to standard input or output before `execve`. Close unused copies in the parent and child. EOF reaches the reader after the last writer closes and the buffer drains. The foreground group can hold four pipes at once. Writes of up to 80 bytes enter the pipe together. A write with no readers returns `EPIPE` when it has transferred no bytes.
 
-Build the native `cat` and put it under `/bin` on a data floppy. Enter `run /bin/cat /etc/welcome` in the guest. Give `cat` file paths, or omit them to read from the terminal. A `-` operand reads from the terminal at that point in the argument list.
+Build the native programs and put them under `/bin` on a data floppy. Enter `run /bin/cat /etc/welcome` in the guest. Give `cat` file paths, or omit them to read from standard input. A `-` operand reads from standard input at that point in the argument list.
 
 ```sh
 make apps PYTHON=python3
-python3 Tests/minix_image.py --cat out/apps/cat out/native.img
+python3 Tests/minix_image.py --cat out/apps/cat --sh out/apps/sh out/native.img
 make run PYTHON=python3 DATA_FLOPPY=out/native.img
 ```
 
 For terminal input, press Enter to submit a line and use Backspace or Delete to erase the last character. Press Ctrl+D to submit pending text without a newline, or press it on an empty line to end input. Each line holds up to 127 input bytes plus its newline. COM1 accepts CR, LF, or CRLF.
+
+## Use the native shell
+
+Enter `run /bin/sh` at the monitor to start an interactive shell. Enter `run /bin/sh /etc/demo` to run the script included on the sample floppy. From within the shell, `sh -c 'echo hello | cat'` runs an inline command, and `echo 'echo hello' | sh -s` supplies a command on standard input.
+
+Use `;`, `&&`, and `||` to combine commands on a line. The shell supports simple assignments, `export`, `unset`, single and double quotes, backslash escapes, `$name`, `${name}`, `$?`, `$$`, and positional arguments `$0` through `$9`. A bare command is looked up in `PATH`, which defaults to `/bin`. Relative paths start at the volume root. Use `exit` to return to the monitor, optionally passing a status from 0 to 255.
+
+Use `<` to read from a file and `|` to connect up to three commands, subject to the available process slots. A pipeline returns the status of its last command. The parser handles one line at a time. Field splitting, globbing, command substitution, control structures, file output redirection, and job control are pending.
+
+## Link another C program
 
 For a separate program with `main` in `app.c`, compile and link as follows. `Build/app.ld` places code and near data in separate segments. The packer uses the linked segment sizes to write the a.out header and omits zero-filled BSS from the executable.
 

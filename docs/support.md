@@ -42,5 +42,6 @@ To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS 
 | Foreground `execve` | Partially verified | Call 11 takes a packed argument and environment block. QEMU checks failed loads, repeated replacement, and preservation of open descriptors, including when all file slots are in use. |
 | Foreground processes and descriptor inheritance | Partially verified | QEMU checks IRQ0 preemption, private data, shared file positions, fork/exec/wait, slot reuse, and a child that outlives the original program. |
 | Anonymous pipes and descriptor duplication | Partially verified | QEMU checks blocking, wraparound, atomic small writes, EOF, `EPIPE`, `dup`, `dup2`, and native `cat` reading through a pipe after `execve`. |
+| Native shell | Partially verified | QEMU covers interactive input, script files, `sh -c`, `sh -s`, variables, conditional lists, input redirection, and three-stage pipelines. |
 | Signals and terminal sessions | Not started | Add signal delivery and independent terminal ownership. |
 | Graphical toolkit, desktop, apps, networking, packages and game port | Not started | Each phase has its own acceptance criteria in the [roadmap](roadmap.md). |
