@@ -441,6 +441,7 @@ def check_shell(qemu, boot_image, work, native_cat, native_sh):
             (b"""echo skipped &&""", b"sh: syntax error\r\n"),
             (b"""missing || echo $?""", b"sh: missing: command not found\r\n127\r\n"),
             (b"""false | true && echo $?""", b"0\r\n"),
+            (b"echo blocked > /etc/readonly", b"sh: /etc/readonly: cannot open stdout\r\n"),
         )
         for line, result in cases:
             serial.sendall(line + b"\r")
@@ -456,6 +457,49 @@ def check_shell(qemu, boot_image, work, native_cat, native_sh):
     assert disk.read_bytes() == contents
 
 
+def check_native_writes(qemu, boot_image, work, native_cat, native_sh, write_application):
+    disk = work / "native-writes.img"
+    disk.write_bytes(minix_image.image(native_cat=native_cat, native_sh=native_sh,
+                                       write_application=write_application))
+    welcome = minix_image.WELCOME.replace(b"\n", b"\r\n")
+    shell_prompt = b"sh$ "
+    with boot(qemu, boot_image, disk, data_writable=True) as (serial, _):
+        read_prompt(serial)
+        arena = command(serial, "arena")
+        assert command(serial, "mount") == b"mount\r\n" + PROMPT
+        assert b"Data floppy is busy.\r\n" in command(serial, "runw /bin/sh")
+        assert command(serial, "umount") == b"umount\r\n" + PROMPT
+        assert command(serial, "runw /write-check") == (
+            b"runw /write-check\r\nNative file writes passed\r\nExit 0\r\n" + PROMPT
+        )
+        serial.sendall(b"runw /bin/sh\r")
+        assert read_console(serial, shell_prompt) == b"runw /bin/sh\r\n" + shell_prompt
+        cases = (
+            (b"echo replaced > /etc/log", b""),
+            (b'LINES=/etc/log; echo first > "$LINES"', b""),
+            (b"cat < /etc/welcome | cat >> /etc/log", b""),
+            (b"echo second >> /etc/log; echo console", b"console\r\n"),
+            (b"echo unused > /etc/ordered < /missing", b"sh: /missing: cannot open stdin\r\n"),
+            (b"cat /etc/ordered", b""),
+            (b"cat /etc/log", b"first\r\n" + welcome + b"second\r\n"),
+        )
+        for line, output in cases:
+            serial.sendall(line + b"\r")
+            actual = read_console(serial, shell_prompt)
+            assert actual == line + b"\r\n" + output + shell_prompt, actual
+        serial.sendall(b"exit\r")
+        assert read_prompt(serial) == b"exit\r\nExit 0\r\n" + PROMPT
+        assert command(serial, "arena") == arena
+    with boot(qemu, boot_image, disk) as (serial, _):
+        read_prompt(serial)
+        assert command(serial, "cat /etc/write-check") == (
+            b"cat /etc/write-check\r\nfinal!\r\n" + PROMPT
+        )
+        assert command(serial, "cat /etc/log") == (
+            b"cat /etc/log\r\nfirst\r\n" + welcome + b"second\r\n" + PROMPT
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nasm", required=True)
@@ -467,6 +511,7 @@ def main():
     parser.add_argument("--libc-app", type=Path, required=True)
     parser.add_argument("--pipe-app", type=Path, required=True)
     parser.add_argument("--sh", type=Path, required=True)
+    parser.add_argument("--write-app", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -490,6 +535,9 @@ def main():
         print("Pipe blocking, byte order, descriptor copies, and native pipeline passed")
         check_shell(args.qemu, args.release, work, args.cat.read_bytes(), args.sh.read_bytes())
         print("Native shell commands, scripts, variables, input redirection, and pipelines passed")
+        check_native_writes(args.qemu, args.release, work, args.cat.read_bytes(),
+                            args.sh.read_bytes(), args.write_app.read_bytes())
+        print("Native file writes, shell output redirection, and reboot persistence passed")
 
 
 if __name__ == "__main__":

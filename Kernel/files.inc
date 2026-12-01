@@ -52,4 +52,16 @@ file_monitor_command open_file, filesystem_open
 file_monitor_command read_file, filesystem_read
 file_monitor_command seek_file, filesystem_seek
 file_monitor_command close_file, filesystem_close
-file_monitor_command run_file, filesystem_run
+
+; Open a temporary mount with the access selected by run or runw.
+run_file:
+    xor ax, ax
+    jmp launch_file
+run_writable_file:
+    mov ax, 1
+launch_file:
+    push ax
+    push di
+    call filesystem_run
+    add sp, 4
+    ret

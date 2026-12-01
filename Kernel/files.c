@@ -154,9 +154,10 @@ static void report_vfs_status(enum vfs_status status)
     }
 }
 
-static enum minix_status mount_reader(void)
+static enum minix_status mount_data(uint16_t writable)
 {
-    enum minix_status status = minix_mount(&volume, FLOPPY_SECTORS, read_volume_sector, 0);
+    enum minix_status status = minix_mount(&volume, FLOPPY_SECTORS, read_volume_sector,
+                                          writable ? write_volume_sector : 0);
 
     if (status == MINIX_OK) {
         vfs_mount(&open_files, &minix_vfs_driver, &volume);
@@ -184,7 +185,7 @@ void filesystem_command(const char *path, uint16_t list)
         return;
     }
     if (temporary) {
-        status = mount_reader();
+        status = mount_data(0);
         if (status != MINIX_OK) {
             report_status(status);
             return;
@@ -264,7 +265,7 @@ void filesystem_mount(const char *unused)
     if (open_files.driver != 0) {
         report_vfs_status(VFS_BUSY);
     } else {
-        report_status(mount_reader());
+        report_status(mount_data(0));
     }
 }
 
@@ -406,8 +407,11 @@ void filesystem_close(const char *text)
     report_vfs_status(vfs_close(&open_files, (uint16_t)descriptor));
 }
 
-/** Run a disk program in the foreground, splitting arguments at spaces. */
-void filesystem_run(char *text)
+/**
+ * Run a disk program in the foreground, splitting arguments at spaces.
+ * @param writable Nonzero to grant writes on a temporary data floppy mount.
+ */
+void filesystem_run(char *text, uint16_t writable)
 {
     const char *argv[EXEC_ARG_LIMIT];
     uint16_t argc = 0;
@@ -419,7 +423,11 @@ void filesystem_run(char *text)
     enum exec_status status;
 
     if (*text != '/') {
-        print("Usage: run /program [arguments]\r\n");
+        print(writable ? "Usage: runw /program [arguments]\r\n" : "Usage: run /program [arguments]\r\n");
+        return;
+    }
+    if (writable && !temporary) {
+        report_vfs_status(VFS_BUSY);
         return;
     }
     while (*text != 0) {
@@ -439,7 +447,7 @@ void filesystem_run(char *text)
         }
     }
     if (temporary) {
-        mount_status = mount_reader();
+        mount_status = mount_data(writable);
         if (mount_status != MINIX_OK) {
             report_status(mount_status);
             return;

@@ -13,20 +13,20 @@
 #define EBADF 9
 #define ENOMEM 12
 #define EFAULT 14
+#define EEXIST 17
 #define ENOTDIR 20
 #define EISDIR 21
 #define EINVAL 22
 #define ENFILE 23
 #define EMFILE 24
+#define EFBIG 27
+#define ENOSPC 28
 #define ESPIPE 29
 #define EROFS 30
 #define ENAMETOOLONG 36
 #define ENOSYS 38
 
-#define OPEN_ACCESS 0003u
-#define OPEN_CREATE 0100u
 #define OPEN_NOCTTY 0400u
-#define OPEN_TRUNCATE 01000u
 #define OPEN_NONBLOCK 04000u
 
 enum descriptor_kind {
@@ -249,6 +249,14 @@ static int16_t vfs_error(enum vfs_status status)
         return -EMFILE;
     case VFS_BAD_SEEK:
         return -EINVAL;
+    case VFS_READ_ONLY:
+        return -EROFS;
+    case VFS_NO_SPACE:
+        return -ENOSPC;
+    case VFS_FILE_LIMIT:
+        return -EFBIG;
+    case VFS_EXISTS:
+        return -EEXIST;
     default:
         return -EIO;
     }
@@ -285,7 +293,7 @@ static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
 }
 
 /** Open a pathname from the application segment, relative to the volume root. */
-static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
+static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t mode, uint16_t segment)
 {
     uint16_t slot;
     uint16_t table;
@@ -295,13 +303,10 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
     enum vfs_status status;
     int16_t result;
 
-    if ((flags & OPEN_ACCESS) == OPEN_ACCESS) {
-        return -EINVAL;
-    }
-    if (flags & (OPEN_ACCESS | OPEN_CREATE | OPEN_TRUNCATE)) {
-        return -EROFS;
-    }
-    if (flags & ~(OPEN_NOCTTY | OPEN_NONBLOCK)) {
+    if ((flags & VFS_ACCESS) == VFS_ACCESS ||
+        ((flags & VFS_TRUNCATE) && (flags & VFS_ACCESS) == VFS_READ) ||
+        flags & ~(VFS_ACCESS | VFS_CREATE | VFS_EXCLUSIVE | VFS_TRUNCATE |
+                  VFS_APPEND | OPEN_NOCTTY | OPEN_NONBLOCK)) {
         return -EINVAL;
     }
     result = copy_path(segment, offset, &path);
@@ -314,7 +319,7 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
         return -EMFILE;
     }
     for (table = 0; table < PROCESS_LIMIT; ++table) {
-        status = vfs_open(&files[table], path, &slot);
+        status = vfs_open_mode(&files[table], path, flags, mode, &slot);
         if (status == VFS_OK) {
             slot += table * VFS_DESCRIPTOR_COUNT;
             file_refs[slot] = 1;
@@ -388,7 +393,9 @@ static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offse
     uint16_t received;
     enum vfs_status status;
 
-    if (file->kind == FD_OUTPUT || file->kind == FD_PIPE_WRITE) {
+    if (file->kind == FD_OUTPUT || file->kind == FD_PIPE_WRITE ||
+        (file->kind == FD_FILE &&
+         !vfs_can_read(&files[file->slot / VFS_DESCRIPTOR_COUNT], file->slot % VFS_DESCRIPTOR_COUNT))) {
         return -EBADF;
     }
     if (count == 0) {
@@ -431,14 +438,17 @@ static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offse
     return (int16_t)total;
 }
 
-/** Write a near application buffer to its pipe or console output descriptor. */
+/** Write a near application buffer to a file, pipe, or the console. */
 static int16_t write_file(const struct app_descriptor *file, uint16_t offset,
                           uint16_t count, uint16_t segment, uint16_t frame)
 {
     uint16_t remaining;
     uint16_t chunk;
+    enum vfs_status status;
 
-    if (file->kind != FD_OUTPUT && file->kind != FD_PIPE_WRITE) {
+    if (file->kind == FD_INPUT || file->kind == FD_PIPE_READ ||
+        (file->kind == FD_FILE &&
+         !vfs_can_write(&files[file->slot / VFS_DESCRIPTOR_COUNT], file->slot % VFS_DESCRIPTOR_COUNT))) {
         return -EBADF;
     }
     if (count == 0) {
@@ -457,7 +467,15 @@ static int16_t write_file(const struct app_descriptor *file, uint16_t offset,
     while (remaining != 0) {
         chunk = remaining < SCRATCH_BYTES ? remaining : SCRATCH_BYTES;
         exec_copy_from(transfer, segment, offset, chunk);
-        tty_write(transfer, chunk);
+        if (file->kind == FD_FILE) {
+            status = vfs_write(&files[file->slot / VFS_DESCRIPTOR_COUNT], file->slot % VFS_DESCRIPTOR_COUNT,
+                               transfer, chunk);
+            if (status != VFS_OK) {
+                return remaining != count ? (int16_t)(count - remaining) : vfs_error(status);
+            }
+        } else {
+            tty_write(transfer, chunk);
+        }
         offset += chunk;
         remaining -= chunk;
     }
@@ -519,7 +537,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 2:
         return process_fork(frame);
     case 5:
-        return open_file(bx, cx, ds);
+        return open_file(bx, cx, dx, ds);
     case 7:
         if (cx != 0 && !user_range(ds, cx, sizeof(uint16_t))) {
             return -EFAULT;

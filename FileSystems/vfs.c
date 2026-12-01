@@ -37,6 +37,12 @@ static struct vfs_descriptor *file_at(struct vfs_table *table, uint16_t descript
 
 enum vfs_status vfs_open(struct vfs_table *table, const char *path, uint16_t *descriptor)
 {
+    return vfs_open_mode(table, path, VFS_READ, 0, descriptor);
+}
+
+enum vfs_status vfs_open_mode(struct vfs_table *table, const char *path, uint16_t flags,
+                              uint16_t mode, uint16_t *descriptor)
+{
     uint16_t index;
     struct vfs_descriptor *file;
     enum vfs_status status;
@@ -47,9 +53,10 @@ enum vfs_status vfs_open(struct vfs_table *table, const char *path, uint16_t *de
     for (index = 0; index < VFS_DESCRIPTOR_COUNT; ++index) {
         if (!table->files[index].used) {
             file = &table->files[index];
-            status = table->driver->lookup(table->volume, path, &file->node);
+            status = table->driver->open(table->volume, path, flags, mode, &file->number);
             if (status == VFS_OK) {
                 file->position = 0;
+                file->flags = flags;
                 file->used = 1;
                 *descriptor = index;
             }
@@ -57,6 +64,20 @@ enum vfs_status vfs_open(struct vfs_table *table, const char *path, uint16_t *de
         }
     }
     return VFS_TABLE_FULL;
+}
+
+int vfs_can_read(struct vfs_table *table, uint16_t descriptor)
+{
+    struct vfs_descriptor *file = file_at(table, descriptor);
+
+    return file != 0 && (file->flags & VFS_ACCESS) != VFS_WRITE;
+}
+
+int vfs_can_write(struct vfs_table *table, uint16_t descriptor)
+{
+    struct vfs_descriptor *file = file_at(table, descriptor);
+
+    return file != 0 && (file->flags & VFS_ACCESS) != VFS_READ;
 }
 
 enum vfs_status vfs_read(struct vfs_table *table, uint16_t descriptor, uint8_t *buffer,
@@ -69,19 +90,16 @@ enum vfs_status vfs_read(struct vfs_table *table, uint16_t descriptor, uint8_t *
     enum vfs_status status;
 
     *count = 0;
-    if (file == 0) {
+    if (file == 0 || (file->flags & VFS_ACCESS) == VFS_WRITE) {
         return VFS_BAD_DESCRIPTOR;
     }
     while (*count < requested) {
-        if (file->position >= file->node.size) {
-            return *count != 0 ? VFS_OK : VFS_END;
-        }
-        status = table->driver->read(table->volume, file->node.number, file->position,
+        status = table->driver->read(table->volume, file->number, file->position,
                                      &data, &chunk);
         if (status != VFS_OK) {
             return *count != 0 ? VFS_OK : status;
         }
-        if (chunk == 0 || chunk > file->node.size - file->position) {
+        if (chunk == 0 || chunk > UINT32_MAX - file->position) {
             return *count != 0 ? VFS_OK : VFS_CORRUPT;
         }
         if (chunk > requested - *count) {
@@ -96,12 +114,28 @@ enum vfs_status vfs_read(struct vfs_table *table, uint16_t descriptor, uint8_t *
     return VFS_OK;
 }
 
+enum vfs_status vfs_write(struct vfs_table *table, uint16_t descriptor,
+                          const uint8_t *buffer, uint16_t count)
+{
+    struct vfs_descriptor *file = file_at(table, descriptor);
+
+    if (file == 0 || (file->flags & VFS_ACCESS) == VFS_READ) {
+        return VFS_BAD_DESCRIPTOR;
+    }
+    if (count == 0) {
+        return VFS_OK;
+    }
+    return table->driver->write(table->volume, file->number, &file->position,
+                                file->flags & VFS_APPEND, buffer, count);
+}
+
 enum vfs_status vfs_seek_bounded(struct vfs_table *table, uint16_t descriptor, int32_t offset,
                                  enum vfs_origin origin, uint32_t limit, uint32_t *position)
 {
     struct vfs_descriptor *file = file_at(table, descriptor);
     uint32_t base;
     uint32_t amount = (uint32_t)offset;
+    enum vfs_status status;
 
     if (file == 0) {
         return VFS_BAD_DESCRIPTOR;
@@ -114,7 +148,10 @@ enum vfs_status vfs_seek_bounded(struct vfs_table *table, uint16_t descriptor, i
         base = file->position;
         break;
     case VFS_FROM_END:
-        base = file->node.size;
+        status = table->driver->size(table->volume, file->number, &base);
+        if (status != VFS_OK) {
+            return status;
+        }
         break;
     default:
         return VFS_BAD_SEEK;
