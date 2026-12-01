@@ -45,6 +45,20 @@ static int canvas_frame(uint16_t mode) {
            graphics_blit(&canvas, (struct graphics_point){5, 9}, &image) == 0;
 }
 
+/** @brief Draw two clipped font cells across an explicit line break. */
+static int text_frame(uint16_t mode) {
+    const struct video_rect clip = {101, 88, 3, 20};
+    const char sample[] = {'A', '\n', (char)0xff};
+    struct graphics_canvas canvas;
+    struct graphics_extent size;
+
+    return graphics_init(&canvas, mode) == 0 && graphics_clip(&canvas, &clip) == 0 &&
+           graphics_measure_text(&graphics_default_font, sample, sizeof sample, &size) == 0 &&
+           size.width == 6 && size.height == 18 &&
+           graphics_text(&canvas, &graphics_default_font, (struct graphics_point){100, 90}, sample,
+                         sizeof sample, 15) == 0;
+}
+
 /** @brief Draw expected planar edge cases and wait for the screenshot test. */
 static int planar_frame(void) {
     char gate;
@@ -56,8 +70,8 @@ static int planar_frame(void) {
         fill(-3, 200, 5, 12, 2) || fill(630, 470, 32000, 32000, 14) ||
         fill(32000, 100, 32000, 20, 15))
         return 0;
-    return canvas_frame(VIDEO_PLANAR) && write(STDOUT_FILENO, "planar ready\n", 13) == 13 &&
-           read(STDIN_FILENO, &gate, 1) == 1;
+    return canvas_frame(VIDEO_PLANAR) && text_frame(VIDEO_PLANAR) &&
+           write(STDOUT_FILENO, "planar ready\n", 13) == 13 && read(STDIN_FILENO, &gate, 1) == 1;
 }
 
 /** @brief Draw a packed frame and wait while the test reads pixels. */
@@ -72,8 +86,8 @@ static int indexed_frame(void) {
     row.count = 1;
     if (video_write_row(&row, 0) != -1 || errno != EFAULT)
         return 0;
-    return canvas_frame(VIDEO_INDEXED) && write(STDOUT_FILENO, "indexed ready\n", 14) == 14 &&
-           read(STDIN_FILENO, &gate, 1) == 1;
+    return canvas_frame(VIDEO_INDEXED) && text_frame(VIDEO_INDEXED) &&
+           write(STDOUT_FILENO, "indexed ready\n", 14) == 14 && read(STDIN_FILENO, &gate, 1) == 1;
 }
 
 /** @brief Test explicit restore, exit or successful image replacement. */

@@ -18,6 +18,8 @@ def build(output, headers):
         "lib/crt0.o": Path("out/sdk/crt0.o"),
         "lib/libc.a": Path("out/sdk/libc.a"),
         "tools/build_aout.py": Path("Tools/build_aout.py"),
+        "tools/build_font.py": Path("Tools/build_font.py"),
+        "fonts/console.glyphs": Path("Resources/Fonts/console.glyphs"),
     }
     for header in headers:
         inputs["include/" + header.relative_to("LibC/include").as_posix()] = header

@@ -56,6 +56,9 @@ def confirm_draw(monitor, path, mode):
     assert sample(94, 67) == sample(95, 68) == canvas
     assert sample(95, 67) == sample(94, 68) == bitmap
 
+    assert sample(102, 90) == sample(101, 99) == sample(103, 99) == sample(102, 105) == single
+    assert sample(101, 90) == sample(100, 92) == sample(104, 92) == sample(102, 98) == background
+
 
 def check(qemu, image, fixture, screenshot):
     with boot(qemu, image, data_image=fixture) as (serial, monitor):
