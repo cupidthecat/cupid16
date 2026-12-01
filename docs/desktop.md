@@ -20,7 +20,9 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | R | Refresh the UTC reading in Clock. |
 | Escape | Dismiss an open menu or return to the shell. |
 
-Files opens in Icons view and pages through entries in directory order. Click Display or press F7 to switch to Names Only or Names and Details. The details view shows file sizes in bytes and UTC modification dates. The view follows you between folders, and changing it keeps the same page and selection.
+Files opens in Icons view, sorted by name. Click Display or press F7 to switch to Names Only or Names and Details. The details view shows file sizes in bytes and UTC modification dates. The view follows you between folders, and changing it keeps the same page and selection.
+
+Use Display → Sort By to order the whole folder by name, extension, modification date and time, size, or directory order. In sorted views, folders appear first. Date and size put the newest or largest entries first within each group. Changing the sort order returns to the first page, and the new order stays in effect when you open another folder.
 
 Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
 
