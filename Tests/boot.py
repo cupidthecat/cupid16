@@ -52,6 +52,7 @@ def boot(qemu, image, data_image=None, data_writable=False, system_writable=Fals
         system_read_only = "off" if system_writable else "on"
         args = [
             qemu, "-machine", "pc", "-m", "4", "-display", "none", "-no-reboot",
+            "-rtc", "base=2000-02-29T12:34:00,clock=vm",
             "-serial", qemu_address(serial), "-qmp", qemu_address(monitor),
         ]
         boot_order = "a" if first_floppy or disk_geometry is None else "c"
@@ -410,6 +411,9 @@ def check_native_apps(qemu, boot_image, work, native_cat, libc_application, appl
         assert command(serial, "run /libc-check fork") == (
             b"run /libc-check fork\r\nHello, child\r\nFork and wait passed\r\nExit 0\r\n" + PROMPT
         )
+        assert command(serial, "run /libc-check clock") == (
+            b"run /libc-check clock\r\nExit 0\r\n" + PROMPT
+        )
         assert command(serial, "run /libc-check power") == (
             b"run /libc-check power\r\nPower request guards passed\r\nExit 0\r\n" + PROMPT
         )
@@ -712,6 +716,9 @@ def check_system_boot(qemu, image, work, debug=False, disk_geometry=None):
         assert read_console(serial, shell_prompt) == (
             b"cat /etc/motd\r\nWelcome to Cupid16.\r\n" + shell_prompt
         )
+        serial.sendall(b"date\r")
+        output = read_console(serial, shell_prompt)
+        assert re.fullmatch(rb"date\r\n2000-02-29 12:34:[0-5][0-9] UTC\r\nsh\$ ", output), output
         serial.sendall(b"echo stored > /var/saved\r")
         assert read_console(serial, shell_prompt) == b"echo stored > /var/saved\r\n" + shell_prompt
         serial.sendall(b"exit 12\r")

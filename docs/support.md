@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | Intel 80286 instruction selection | Partially verified | NASM uses `cpu 286` and GCC-IA16 uses `-march=i286`. Both configurations run in QEMU. |
 | QEMU PC, floppy, BIOS text output and keyboard | Verified | Debug and release boots, edited keyboard commands, and a visible checksum failure pass automated tests. |
+| AT real-time clock | Implemented but unverified on an 80286 | Reads CMOS registers in binary or BCD and in 12- or 24-hour mode. The regression suite checks the UTC date through the installed shell. |
 | 8253/8254 timer and 8259 IRQ0 path | Partially verified | QEMU shows an advancing counter through the BIOS interrupt chain. Native PIC and PIT initialization are pending. |
 | Conventional memory | Partially verified | The console boots with 640 KiB in 86Box and reports the BIOS value and free paragraphs. The complete console operating environment still needs validation at that memory size. |
 | COM1 UART | Partially verified | The emulated port accepts commands and sends console output. Physical UARTs remain to be tested. |

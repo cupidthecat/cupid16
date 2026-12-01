@@ -6,8 +6,9 @@
 
 #include "syscall.h"
 #include "exec.h"
-#include "process.h"
 #include "power.h"
+#include "process.h"
+#include "rtc.h"
 #include "tty.h"
 
 /**
@@ -1182,6 +1183,32 @@ static int16_t seek_file(const struct app_descriptor *file, uint16_t pointer,
 }
 
 /**
+ * @brief Copy UTC time and timezone to optional near pointers.
+ *
+ * @param[in] segment Caller's data segment.
+ * @param[in] tv Output offset for two 32-bit fields, or zero.
+ * @param[in] tz Output offset for two 16-bit fields, or zero.
+ * @return Zero on success, or a negative errno on failure.
+ */
+static int16_t read_clock(uint16_t segment, uint16_t tv, uint16_t tz) {
+    int32_t value[2] = {0, 0};
+    const int16_t utc[2] = {0, 0};
+
+    if ((tv && !user_range(segment, tv, sizeof value)) ||
+        (tz && !user_range(segment, tz, sizeof utc)))
+        return -EFAULT;
+    if (tv) {
+        int16_t error = rtc_time(&value[0]);
+        if (error)
+            return error;
+        exec_copy_to(segment, tv, value, sizeof value);
+    }
+    if (tz)
+        exec_copy_to(segment, tz, utc, sizeof utc);
+    return 0;
+}
+
+/**
  * @brief Dispatch INT 80h with the caller's registers and saved stack frame
  * offset.
  *
@@ -1259,6 +1286,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return symlink_file(bx, cx, ds);
     case 59:
         return read_link(bx, cx, dx, ds);
+    case 62:
+        return read_clock(ds, bx, cx);
     case 69:
         return change_break((int16_t)bx, cx, ds, frame);
     case 256:

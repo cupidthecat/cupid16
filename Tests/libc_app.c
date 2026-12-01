@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/reboot.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -526,6 +527,17 @@ int main(int argc, char **argv, char **envp)
     if (argc != 2 || argv[0][0] != '/' || argv[2] != 0 || envp != &argv[3] ||
         environ != envp || environ[0] != 0 || startup_data != 'i' || startup_bss != 0 || errno != 0) {
         return 90;
+    }
+    if (argument_is(argv[1], "clock")) {
+        struct timeval tv = {0, -1};
+        struct timezone tz = {1, 1};
+        if (gettimeofday(0, 0) || gettimeofday(0, &tz) || tz.tz_minuteswest || tz.tz_dsttime ||
+            gettimeofday(&tv, (void *)(uintptr_t)0xffff) != -1 || errno != EFAULT ||
+            tv.tv_usec != -1 || gettimeofday((void *)(uintptr_t)0xfffe, 0) != -1 ||
+            errno != EFAULT || gettimeofday(&tv, &tz) || tv.tv_usec != 0 ||
+            tv.tv_sec < 951827640L || tv.tv_sec >= 951831240L)
+            return 99;
+        return 0;
     }
     if (argument_is(argv[1], "tty")) {
         return check_terminal();

@@ -5,6 +5,7 @@ cpu 286
 
 global open, read, write, close, _execve, brk, _sbrk, _lseek, sync, exit, _exit, errno
 global fork, wait4, _getpid
+global gettimeofday
 global dup, dup2, pipe
 global chdir, _getcwd, _read_directory
 global mkdir, rmdir, rename, link, unlink, symlink, readlink
@@ -60,6 +61,7 @@ file_call reboot, 55, 3
 file_call lstat, 57, 2
 file_call symlink, 58, 2
 file_call readlink, 59, 3
+file_call gettimeofday, 62, 2
 file_call _sbrk, 69, 2
 file_call _getcwd, 256, 2
 file_call _read_directory, 257, 2
