@@ -1,5 +1,6 @@
-global exec_copy_to, exec_copy_from, exec_copy_between, exec_clear, exec_enter, exec_restart
+global exec_copy_to, exec_copy_from, exec_copy_between, exec_clear, exec_enter, exec_resume, exec_leave
 extern exec_syscall
+extern process_segment, process_code, process_frame
 
 struc app_frame
     .di: resw 1
@@ -111,8 +112,7 @@ exec_clear:
     pop bp
     ret
 
-; Arguments are CS, DS, entry IP, initial SP, and the stack hint in DX.
-; The program's exit syscall resumes this call and returns its status in AX.
+; Save the console frame before entering the first application in the group.
 exec_enter:
     push bp
     mov bp, sp
@@ -124,36 +124,15 @@ exec_enter:
     push si
     push di
     mov [exec_kernel_sp], sp
-    jmp enter_image
 
-; Enter a replacement from the kernel stack. Keep the original console frame
-; so the replacement's eventual exit returns to the same caller.
-exec_restart:
+; Restore the selected application frame without changing the console frame.
+exec_resume:
     cli
-    push bp
-    mov bp, sp
-enter_image:
-    mov bx, [bp + 4]
-    mov ax, [bp + 6]
-    mov si, [bp + 8]
-    mov cx, [bp + 10]
-    mov dx, [bp + 12]
-    mov [exec_user_cs], bx
-    mov [exec_user_ss], ax
+    mov ax, [process_segment]
+    mov bx, [process_frame]
     mov ss, ax
-    mov sp, cx
-    mov ds, ax
-    mov es, ax
-    push word 0x0202
-    push bx
-    push si
-    xor ax, ax
-    xor bx, bx
-    xor cx, cx
-    xor si, si
-    xor di, di
-    xor bp, bp
-    iret
+    mov sp, bx
+    jmp exec_restore
 
 ; Save the caller's frame and dispatch system calls on the kernel stack.
 exec_interrupt:
@@ -162,13 +141,11 @@ exec_interrupt:
     pusha
     mov bx, sp
     mov ax, ss
-    cmp ax, [cs:exec_user_ss]
+    cmp ax, [cs:process_segment]
     jne .unsupported
     mov ax, [ss:bx + app_frame.cs]
-    cmp ax, [cs:exec_user_cs]
+    cmp ax, [cs:process_code]
     jne .unsupported
-    cmp word [ss:bx + app_frame.ax], 1
-    je .exit
 
     mov [cs:exec_user_sp], bx
     mov bp, [ss:bx + app_frame.ax]
@@ -192,29 +169,28 @@ exec_interrupt:
     call exec_syscall
     cli
     mov bx, [exec_user_sp]
-    mov dx, [exec_user_ss]
+    mov dx, [process_segment]
     mov es, dx
     mov [es:bx + app_frame.ax], ax
     mov ss, dx
     mov sp, bx
-    jmp .restore
+    jmp exec_restore
 .unsupported:
     mov word [ss:bx + app_frame.ax], -38
-.restore:
+exec_restore:
     popa
     pop es
     pop ds
     iret
-.exit:
-    mov dx, [ss:bx + app_frame.bx]
-    mov ax, cs
-    mov ds, ax
-    mov ss, ax
+
+; Return the foreground group's status to the original console call.
+exec_leave:
+    cli
+    mov bp, sp
+    mov ax, [bp + 2]
     mov sp, [exec_kernel_sp]
-    mov word [exec_user_cs], 0
-    mov word [exec_user_ss], 0
-    mov ax, dx
-    and ax, 0xff
+    mov word [process_code], 0
+    mov word [process_segment], 0
     pop di
     pop si
     pop bx
@@ -227,7 +203,5 @@ exec_interrupt:
 section .bss
 exec_kernel_sp: resw 1
 exec_user_sp: resw 1
-exec_user_cs: resw 1
-exec_user_ss: resw 1
 
 section .text

@@ -59,6 +59,8 @@ Use `malloc`, `calloc`, `realloc`, and `free` for dynamic memory in the program'
 
 Use `execve(path, argv, envp)` to replace the current program with another split-I/D executable. `execv(path, argv)` carries forward the current environment. Relative paths start at the mounted volume's root. Both calls keep open descriptors and their positions. A failed call returns `-1` and sets `errno`.
 
+Use `fork` to start a child, then use `waitpid` from `<sys/wait.h>` to collect its exit status. The child receives its own copy of writable memory and inherits open descriptors with shared file positions. The foreground group has four process slots, including the original program and any unreaped children. `getpid` and `getppid` return the current and parent IDs.
+
 Build the native `cat` and put it under `/bin` on a data floppy. Enter `run /bin/cat /etc/welcome` in the guest. Give `cat` file paths, or omit them to read from the terminal. A `-` operand reads from the terminal at that point in the argument list.
 
 ```sh

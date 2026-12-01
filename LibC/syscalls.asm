@@ -2,6 +2,7 @@ bits 16
 cpu 286
 
 global open, read, write, close, _execve, brk, _sbrk, _lseek, sync, exit, _exit, errno
+global fork, wait4, _getpid
 
 section .text
 
@@ -31,11 +32,14 @@ section .text
 %endmacro
 
 file_call read, 3, 3
+file_call fork, 2, 0
 file_call write, 4, 3
 file_call close, 6, 1
+file_call wait4, 7, 3
 file_call _execve, 11, 3
 file_call brk, 17, 1
 file_call _lseek, 19, 3
+file_call _getpid, 20, 1
 file_call sync, 36, 0
 file_call _sbrk, 69, 2
 
