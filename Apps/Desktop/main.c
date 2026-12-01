@@ -44,6 +44,7 @@ enum desk_bounds {
     FILES_CAPTION_LINE = 8,
     FILES_SIZE_WIDTH = 72,
     FILES_DATE_WIDTH = 70,
+    FILES_SORT_WIDTH = 188,
     LAUNCH_X = 13,
     LAUNCH_Y = 9,
     LAUNCH_WIDTH = 150,
@@ -65,7 +66,17 @@ enum launch_action { LAUNCH_RUNNING, LAUNCH_FILES, LAUNCH_CLOCK, LAUNCH_EXIT, LA
 enum window_action { WIN_RESTORE, WIN_MINIMIZE, WIN_MAXIMIZE, WIN_CLOSE, WIN_ACTION_COUNT };
 
 /** @brief Popups that can receive input above the window stack. */
-enum menu_kind { MENU_NONE, MENU_LAUNCHER, MENU_RUNNING, MENU_WINDOW, MENU_FILE_DISPLAY };
+enum menu_kind {
+    MENU_NONE,
+    MENU_LAUNCHER,
+    MENU_RUNNING,
+    MENU_WINDOW,
+    MENU_FILE_DISPLAY,
+    MENU_FILE_SORT
+};
+
+/** @brief The sort submenu follows the three display modes. */
+enum file_display_row { DISPLAY_SORT = FILES_VIEW_COUNT, DISPLAY_ROWS };
 
 /** @brief An open menu and the rows it can dispatch. */
 struct desktop_menu {
@@ -329,6 +340,9 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
         {"Close", "F3"},
     };
     static const char *const views[FILES_VIEW_COUNT] = {"Names Only", "Names and Details", "Icons"};
+    static const char *const orders[FILE_ORDER_COUNT] = {
+        "Name", "Extension", "Modification Date and Time", "Size", "Directory Order",
+    };
     int16_t y = area.y;
     if (!intersect(canvas.clip, area, &canvas.clip))
         return;
@@ -342,8 +356,17 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
         else if (kind == MENU_WINDOW)
             item = commands[row];
         else if (kind == MENU_FILE_DISPLAY) {
-            item.caption = views[row];
-            if (row == files.view)
+            if (row == DISPLAY_SORT) {
+                item.caption = "Sort By";
+                item.hint = ">";
+            } else {
+                item.caption = views[row];
+                if (row == files.view)
+                    item.hint = "*";
+            }
+        } else if (kind == MENU_FILE_SORT) {
+            item.caption = orders[row];
+            if (row == files.order)
                 item.hint = "*";
         } else
             item.caption = window_title(popup.running[row]);
@@ -370,6 +393,18 @@ static struct video_rect file_scroll(const struct video_rect *window) {
 static struct video_rect file_display_button(const struct video_rect *window) {
     return (struct video_rect){window->width - FILES_DISPLAY_WIDTH - 8, FILES_UP_Y,
                                FILES_DISPLAY_WIDTH, FILES_UP_HEIGHT};
+}
+
+/**
+ * @brief Locate the Display menu under its button.
+ * @return Display menu bounds in screen coordinates.
+ */
+static struct video_rect file_display_rows(void) {
+    const struct video_rect *window = &windows[WINDOW_FILES].area;
+    struct video_rect button = file_display_button(window);
+    return (struct video_rect){window->x + button.x + button.width - LAUNCH_WIDTH,
+                               window->y + button.y + button.height, LAUNCH_WIDTH,
+                               DISPLAY_ROWS * LAUNCH_ROW + 2};
 }
 
 /**
@@ -745,6 +780,8 @@ static void redraw(const struct video_rect *damage) {
     }
     if (popup.kind == MENU_RUNNING)
         paint_menu(canvas, MENU_LAUNCHER, launcher_rows(), LAUNCH_COUNT, LAUNCH_RUNNING);
+    else if (popup.kind == MENU_FILE_SORT)
+        paint_menu(canvas, MENU_FILE_DISPLAY, file_display_rows(), DISPLAY_ROWS, DISPLAY_SORT);
     if (popup.kind != MENU_NONE)
         paint_menu(canvas, popup.kind, popup.area, popup.count, popup.selected);
     paint_cursor(&canvas);
@@ -1017,12 +1054,15 @@ static void navigate(uint8_t id, const struct video_key *key) {
 static struct video_rect menu_extent(void) {
     if (popup.kind == MENU_RUNNING)
         return enclosing(launcher_rows(), popup.area);
+    if (popup.kind == MENU_FILE_SORT)
+        return enclosing(file_display_rows(), popup.area);
     return popup.area;
 }
 
 /** @brief Switch popup focus and repaint the rows that changed. */
 static void set_menu(enum menu_kind kind, uint8_t owner) {
     struct video_rect previous = menu_extent();
+    enum menu_kind from = popup.kind;
     popup = (struct desktop_menu){.kind = kind, .owner = owner};
     pointer.drag = -1;
     if (kind == MENU_LAUNCHER) {
@@ -1045,13 +1085,18 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
         popup.area = (struct video_rect){LAUNCH_X + LAUNCH_WIDTH - 1, LAUNCH_Y + LAUNCH_TITLE,
                                          LAUNCH_WIDTH, popup.count * LAUNCH_ROW + 2};
     } else if (kind == MENU_FILE_DISPLAY) {
-        const struct video_rect *area = &windows[WINDOW_FILES].area;
-        struct video_rect button = file_display_button(area);
-        popup.count = FILES_VIEW_COUNT;
-        popup.selected = files.view;
-        popup.area = (struct video_rect){area->x + button.x + button.width - LAUNCH_WIDTH,
-                                         area->y + button.y + button.height, LAUNCH_WIDTH,
-                                         FILES_VIEW_COUNT * LAUNCH_ROW + 2};
+        popup.count = DISPLAY_ROWS;
+        popup.selected = from == MENU_FILE_SORT ? DISPLAY_SORT : files.view;
+        popup.area = file_display_rows();
+    } else if (kind == MENU_FILE_SORT) {
+        struct video_rect parent = file_display_rows();
+        int16_t x = parent.x + parent.width - 1;
+        if (x + FILES_SORT_WIDTH > SCREEN_WIDTH)
+            x = parent.x - FILES_SORT_WIDTH + 1;
+        popup.count = FILE_ORDER_COUNT;
+        popup.selected = files.order;
+        popup.area = (struct video_rect){x, parent.y + DISPLAY_SORT * LAUNCH_ROW, FILES_SORT_WIDTH,
+                                         FILE_ORDER_COUNT * LAUNCH_ROW + 2};
     }
     if (popup.area.width && previous.width) {
         struct video_rect damage = enclosing(previous, menu_extent());
@@ -1090,9 +1135,19 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
         else
             hide_window(row == WIN_MINIMIZE);
     } else if (kind == MENU_FILE_DISPLAY) {
+        if (row == DISPLAY_SORT) {
+            set_menu(MENU_FILE_SORT, WINDOW_FILES);
+            return;
+        }
         set_menu(MENU_NONE, 0);
         if (row != files.view) {
             desktop_files_set_view(&files, row);
+            redraw(&windows[WINDOW_FILES].area);
+        }
+    } else if (kind == MENU_FILE_SORT) {
+        set_menu(MENU_NONE, 0);
+        if (row != files.order) {
+            desktop_files_set_order(&files, row);
             redraw(&windows[WINDOW_FILES].area);
         }
     }
@@ -1102,15 +1157,23 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
 static void menu_key(const struct video_key *key) {
     int previous = !key->character && key->scan == 0x48;
     int next = !key->character && key->scan == 0x50;
+    int right = !key->character && key->scan == 0x4d;
+    int left = !key->character && key->scan == 0x4b;
+    enum menu_kind parent = MENU_NONE;
+    if (popup.kind == MENU_RUNNING)
+        parent = MENU_LAUNCHER;
+    else if (popup.kind == MENU_FILE_SORT)
+        parent = MENU_FILE_DISPLAY;
     if (key->character == '\r' ||
-        (popup.kind == MENU_LAUNCHER && popup.selected == LAUNCH_RUNNING && !key->character &&
-         key->scan == 0x4d)) {
+        (right && ((popup.kind == MENU_LAUNCHER && popup.selected == LAUNCH_RUNNING) ||
+                   (popup.kind == MENU_FILE_DISPLAY && popup.selected == DISPLAY_SORT)))) {
         choose_menu(popup.kind, popup.selected);
-    } else if (key->character == 27 ||
-               (popup.kind == MENU_RUNNING && !key->character && key->scan == 0x4b)) {
-        set_menu(popup.kind == MENU_RUNNING ? MENU_LAUNCHER : MENU_NONE, 0);
-    } else if (!key->character && (key->scan == 0x44 || key->scan == 0x40 ||
-                                   (popup.kind == MENU_FILE_DISPLAY && key->scan == 0x41))) {
+    } else if (key->character == 27 || (parent != MENU_NONE && left)) {
+        set_menu(parent, popup.owner);
+    } else if (!key->character &&
+               (key->scan == 0x44 || key->scan == 0x40 ||
+                ((popup.kind == MENU_FILE_DISPLAY || popup.kind == MENU_FILE_SORT) &&
+                 key->scan == 0x41))) {
         set_menu(MENU_NONE, 0);
     } else if (previous || next) {
         do {
@@ -1290,6 +1353,16 @@ static void click_menu(void) {
                 set_menu(MENU_LAUNCHER, 0);
             else
                 choose_menu(MENU_LAUNCHER, row);
+            return;
+        }
+    } else if (popup.kind == MENU_FILE_SORT) {
+        struct video_rect parent = file_display_rows();
+        row = menu_row(&parent, DISPLAY_ROWS);
+        if (row >= 0) {
+            if (row == DISPLAY_SORT)
+                set_menu(MENU_FILE_DISPLAY, WINDOW_FILES);
+            else
+                choose_menu(MENU_FILE_DISPLAY, row);
             return;
         }
     }

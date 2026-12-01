@@ -15,6 +15,16 @@
 /** @brief Display modes in the folder's Display menu. */
 enum desktop_file_view { FILES_NAMES, FILES_DETAILS, FILES_ICONS, FILES_VIEW_COUNT };
 
+/** @brief Folder sorting choices in menu order. */
+enum desktop_file_order {
+    FILE_ORDER_NAME,
+    FILE_ORDER_EXTENSION,
+    FILE_ORDER_MODIFIED,
+    FILE_ORDER_SIZE,
+    FILE_ORDER_DISK,
+    FILE_ORDER_COUNT
+};
+
 /** @brief Directory entry and the metadata used in the icon and detail views. */
 struct desktop_file_entry {
     char name[CUPID16_NAME_MAX + 1u]; ///< Name in the current working directory.
@@ -28,6 +38,7 @@ struct desktop_files {
     char path[CUPID16_PATH_MAX + 1u];                          ///< Absolute working directory.
     struct desktop_file_entry entries[DESKTOP_DIRECTORY_ROWS]; ///< Current page.
     enum desktop_file_view view;         ///< Display mode shared across folders.
+    enum desktop_file_order order;       ///< Sort order shared across folders.
     uint32_t page;                       ///< Number of visible names before this page.
     uint16_t count;                      ///< Number of names on the page.
     uint16_t selected;                   ///< Selected entry when the page is nonempty.
@@ -51,6 +62,12 @@ void desktop_files_begin(struct desktop_files *files, const char *path);
  * @param[in] view Names, details or icons.
  */
 void desktop_files_set_view(struct desktop_files *files, enum desktop_file_view view);
+/**
+ * @brief Show the first page in the chosen sort order.
+ * @param[in,out] files Current folder listing.
+ * @param[in] order Sort order to apply to the whole folder.
+ */
+void desktop_files_set_order(struct desktop_files *files, enum desktop_file_order order);
 /**
  * @brief Move the selection by up to one page.
  * @param[in,out] files Current folder listing.

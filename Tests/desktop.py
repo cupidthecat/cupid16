@@ -12,6 +12,9 @@ from boot import HARD_DISK_GEOMETRY, PROMPT as MONITOR_PROMPT
 from boot import boot, check_stack, listen, read_console, type_keys
 from video import dump
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
+from build_font import load_font
+
 PROMPT = b"sh$ "
 BLUE = (0, 0, 168)
 DESK = (168, 87, 0)
@@ -35,6 +38,10 @@ def expect_pixels(monitor, screenshot, expected):
         else:
             captured = (width, height)
         if time.monotonic() >= deadline:
+            if isinstance(captured, dict):
+                mismatches = [(point, color, captured[point]) for point, color in expected.items()
+                              if captured[point] != color]
+                raise AssertionError(f"pixel, expected color, observed color: {mismatches[:8]}")
             raise AssertionError(f"wanted {expected!r}, observed {captured!r}")
         time.sleep(0.05)
 
@@ -202,6 +209,77 @@ class SerialPointer:
         self.send(0, 0, 0)
 
 
+def expect_file_names(monitor, screenshot, names):
+    metrics, glyphs = load_font(Path("Resources/Fonts/console.glyphs"))
+    width, _, advance = metrics[:3]
+    expected = {}
+    for row, name in enumerate(names + [""] * (12 - len(names))):
+        ink, paper = (WHITE, BLUE) if row == 0 else (BLACK, WHITE)
+        for column, character in enumerate(name.ljust(10)):
+            x, y = 170 + advance * column, 126 + 12 * row
+            for dy, bits in enumerate(glyphs[ord(character)]):
+                for dx in range(width):
+                    expected[x + dx, y + dy] = ink if bits & (0x80 >> dx) else paper
+    expect_pixels(monitor, screenshot, expected)
+
+
+def check_sort(qemu, system, screenshot):
+    session = screenshot.with_name("sort-session.img")
+    shutil.copyfile(system, session)
+    tail = [f"item{index:02d}" for index in range(17, -1, -1)]
+    disk = ["Zulu.txt", "a.tar.gz", "Local", "b.TXT", "z.c", "Aa.txt", "aa.txt", *tail]
+    by_name = ["Local", "a.tar.gz", "Aa.txt", "aa.txt", "b.TXT", *reversed(tail), "z.c", "Zulu.txt"]
+    by_extension = ["Local", *reversed(tail), "z.c", "a.tar.gz", "Aa.txt", "aa.txt", "b.TXT", "Zulu.txt"]
+    by_date = ["Local", "z.c", *(name for name in by_name[1:] if name != "z.c")]
+    by_size = ["Local", "Zulu.txt", "z.c", *(name for name in by_name[1:-2])]
+    commands = [
+        "mkdir /tmp/sort", "cd /tmp/sort", "echo large payload > Zulu.txt",
+        "touch -r /etc/motd Zulu.txt a.tar.gz", "mkdir Local", "touch -r /etc/motd b.TXT",
+        "echo second > z.c", "touch -r /etc/motd Aa.txt aa.txt",
+        *["touch -r /etc/motd " + " ".join(tail[i:i + 6]) for i in range(0, len(tail), 6)],
+    ]
+    with (listen() as mouse,
+          boot(qemu, session, system_writable=True, second_serial=mouse) as (serial, monitor)):
+        channel, _ = mouse.accept()
+        with channel:
+            read_console(serial, PROMPT)
+            for command in commands:
+                serial.sendall(command.encode("ascii") + b"\r")
+                assert read_console(serial, PROMPT) == command.encode("ascii") + b"\r\n" + PROMPT
+            serial.sendall(b"desktop\r")
+            expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (500, 55): PAPER})
+            type_keys(monitor, "f7", "up", "up", "ret")
+            expect_file_names(monitor, screenshot, by_name[:12])
+            for key, page in (("pgdn", 1), ("pgdn", 2), ("pgup", 1), ("pgup", 0)):
+                type_keys(monitor, key)
+                expect_file_names(monitor, screenshot, by_name[12 * page:12 * (page + 1)])
+
+            type_keys(monitor, "f7", "up", "right")
+            expect_pixels(monitor, screenshot, {(435, 176): BLUE, (625, 176): BLUE})
+            type_keys(monitor, "left", "right", "down", "ret")
+            expect_file_names(monitor, screenshot, by_extension[:12])
+            type_keys(monitor, "pgdn")
+            expect_file_names(monitor, screenshot, by_extension[12:24])
+            type_keys(monitor, "f7", "up", "right", "down", "ret")
+            expect_file_names(monitor, screenshot, by_date[:12])
+            type_keys(monitor, "f7", "up", "right", "down", "ret")
+            expect_file_names(monitor, screenshot, by_size[:12])
+
+            cursor = SerialPointer(channel)
+            cursor.send(0, 0, 0)
+            cursor.move(420, 113)
+            cursor.click()
+            cursor.move(315, 182)
+            cursor.click()
+            cursor.move(480, 252)
+            cursor.click()
+            expect_file_names(monitor, screenshot, disk[:12])
+            type_keys(monitor, "pgdn")
+            expect_file_names(monitor, screenshot, disk[12:24])
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+
+
 def check_pointer(qemu, system, screenshot):
     with listen() as mouse, boot(qemu, system, second_serial=mouse) as (serial, monitor):
         channel, _ = mouse.accept()
@@ -326,13 +404,14 @@ def main():
         for image in args.systems:
             check(args.qemu, image, screenshot)
             check_pointer(args.qemu, image, screenshot)
+            check_sort(args.qemu, image, screenshot)
         for image in args.startup_floppy:
             check_startup(args.qemu, args.nasm, image, screenshot.parent, None)
         for image in args.startup_hard_disk:
             check_startup(args.qemu, args.nasm, image, screenshot.parent, HARD_DISK_GEOMETRY)
     if args.startup_floppy or args.startup_hard_disk:
         print("Desktop startup, console fallback and safe-mode restrictions passed.")
-    print("Desktop menus, file views, window controls and MINIX preview passed by keyboard and mouse.")
+    print("Desktop menus, file views, sorting, window controls and MINIX preview passed.")
 
 
 if __name__ == "__main__":

@@ -10,40 +10,124 @@
 #include <sys/stat.h>
 
 /**
- * @brief Read metadata for the entries on the visible page.
- * @param[in,out] files Loaded page. Entries whose lookup fails get a zero mode.
+ * @brief Read metadata without resolving a symbolic link to another entry.
+ * @param[in,out] entry Named entry. A failed lookup leaves its metadata zeroed.
  */
-static void read_metadata(struct desktop_files *files) {
-    for (uint16_t i = 0; i < files->count; ++i) {
-        struct desktop_file_entry *entry = &files->entries[i];
-        struct stat info;
-        entry->mode = 0;
-        if (lstat(entry->name, &info) == 0) {
-            entry->mode = info.st_mode;
-            entry->size = info.st_size;
-            entry->modified = info.st_mtime;
-        }
+static void read_metadata(struct desktop_file_entry *entry) {
+    struct stat info;
+    entry->mode = 0;
+    entry->size = 0;
+    entry->modified = 0;
+    if (lstat(entry->name, &info) == 0) {
+        entry->mode = info.st_mode;
+        entry->size = info.st_size;
+        entry->modified = info.st_mtime;
     }
 }
 
-/** @brief Load occupied directory entries until the next page or end of stream. */
-static void load_page(struct desktop_files *files) {
+/**
+ * @brief Read the next entry other than dot and dot-dot.
+ * @param[in,out] directory Open directory stream.
+ * @return Borrowed entry, or null at the end or on error. Check errno for errors.
+ */
+static struct dirent *next_entry(DIR *directory) {
     struct dirent *entry;
-    uint32_t skip = files->page;
-    DIR *directory = opendir(".");
+    do {
+        errno = 0;
+        entry = readdir(directory);
+    } while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
+    return entry;
+}
 
-    files->count = 0;
-    files->more = 0;
-    files->selected = 0;
-    files->message = 0;
-    if (!directory) {
-        files->message = "Cannot read directory.";
-        return;
+/**
+ * @brief Compare names or extensions with ASCII case folded.
+ * @param[in] left First null-terminated string.
+ * @param[in] right Second null-terminated string.
+ * @return Negative, zero or positive according to their order.
+ */
+static int compare_text(const char *left, const char *right) {
+    uint8_t a, b;
+    do {
+        a = *left++;
+        b = *right++;
+        if (a >= 'A' && a <= 'Z')
+            a += 'a' - 'A';
+        if (b >= 'A' && b <= 'Z')
+            b += 'a' - 'A';
+    } while (a && a == b);
+    return (int)a - b;
+}
+
+/**
+ * @brief Find the suffix after the last dot.
+ * @param[in] name Null-terminated filename.
+ * @return Borrowed suffix, or the terminating byte if there is no dot.
+ */
+static const char *extension(const char *name) {
+    const char *suffix = 0;
+    for (; *name; ++name)
+        if (*name == '.')
+            suffix = name + 1;
+    return suffix ? suffix : name;
+}
+
+/**
+ * @brief Compare two entries for a sorted listing, with folders first.
+ * @param[in] left First entry.
+ * @param[in] right Second entry.
+ * @param[in] order Sort key. Directory order is handled by the stream itself.
+ * @return Negative, zero or positive according to their order.
+ */
+static int compare_entries(const struct desktop_file_entry *left,
+                           const struct desktop_file_entry *right, enum desktop_file_order order) {
+    int a = S_ISDIR(left->mode), b = S_ISDIR(right->mode);
+    int result = 0;
+    if (a != b)
+        return b - a;
+    if (order == FILE_ORDER_EXTENSION)
+        result = compare_text(extension(left->name), extension(right->name));
+    else if (order == FILE_ORDER_MODIFIED && left->modified != right->modified)
+        return left->modified > right->modified ? -1 : 1;
+    else if (order == FILE_ORDER_SIZE && left->size != right->size)
+        return left->size > right->size ? -1 : 1;
+    if (!result)
+        result = compare_text(left->name, right->name);
+    return result ? result : strcmp(left->name, right->name);
+}
+
+/**
+ * @brief Keep the best page of candidates in the direction of travel.
+ * @param[in,out] files Candidate array and count.
+ * @param[in] candidate Entry to consider.
+ * @param[in] reverse Nonzero when scanning for the previous page.
+ */
+static void keep_candidate(struct desktop_files *files, const struct desktop_file_entry *candidate,
+                           int reverse) {
+    uint16_t index = 0, end = files->count;
+    while (index < end) {
+        int result = compare_entries(candidate, &files->entries[index], files->order);
+        if (reverse ? result > 0 : result < 0)
+            break;
+        ++index;
     }
-    errno = 0;
-    while ((entry = readdir(directory)) != 0) {
-        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
-            continue;
+    if (index == DESKTOP_DIRECTORY_ROWS)
+        return;
+    if (end < DESKTOP_DIRECTORY_ROWS)
+        ++files->count;
+    for (end = files->count - 1u; end > index; --end)
+        files->entries[end] = files->entries[end - 1u];
+    files->entries[index] = *candidate;
+}
+
+/**
+ * @brief Read a page in directory order, skipping the entries on earlier pages.
+ * @param[in,out] files Reset listing with the desired ordinal in page.
+ * @param[in,out] directory Open directory stream.
+ */
+static void read_disk_page(struct desktop_files *files, DIR *directory) {
+    uint32_t skip = files->page;
+    struct dirent *entry;
+    while ((entry = next_entry(directory)) != 0) {
         if (skip) {
             --skip;
             continue;
@@ -54,11 +138,77 @@ static void load_page(struct desktop_files *files) {
         }
         memcpy(files->entries[files->count++].name, entry->d_name, entry->d_namlen + 1u);
     }
-    if (!entry && errno)
+}
+
+/**
+ * @brief Find the nearest page on either side of an entry in sorted order.
+ * @param[in,out] files Reset listing and sort order.
+ * @param[in,out] directory Open directory stream.
+ * @param[in] boundary Last or first entry on the old page. Null for the first page.
+ * @param[in] reverse Nonzero for the previous page.
+ */
+static void read_sorted_page(struct desktop_files *files, DIR *directory,
+                             const struct desktop_file_entry *boundary, int reverse) {
+    uint32_t eligible = 0, skipped = 0;
+    struct dirent *entry;
+    struct desktop_file_entry candidate;
+    while ((entry = next_entry(directory)) != 0) {
+        int side = 1;
+        memcpy(candidate.name, entry->d_name, entry->d_namlen + 1u);
+        read_metadata(&candidate);
+        if (boundary)
+            side = compare_entries(&candidate, boundary, files->order);
+        if (reverse ? side >= 0 : side <= 0) {
+            ++skipped;
+            continue;
+        }
+        ++eligible;
+        keep_candidate(files, &candidate, reverse);
+    }
+    if (reverse) {
+        for (uint16_t i = 0; i < files->count / 2u; ++i) {
+            uint16_t end = files->count - 1u - i;
+            candidate = files->entries[i];
+            files->entries[i] = files->entries[end];
+            files->entries[end] = candidate;
+        }
+        files->page = eligible - files->count;
+        files->more = skipped != 0;
+    } else {
+        files->page = skipped;
+        files->more = eligible > files->count;
+    }
+}
+
+/**
+ * @brief Replace the visible listing and reset the selection.
+ * @param[in,out] files Folder state.
+ * @param[in] direction For sorted views, positive for next, negative for previous, zero for first.
+ */
+static void load_page(struct desktop_files *files, int direction) {
+    DIR *directory = opendir(".");
+    struct desktop_file_entry boundary;
+    int bounded = direction && files->count;
+    if (bounded)
+        boundary = files->entries[direction > 0 ? files->count - 1u : 0];
+    files->count = 0;
+    files->more = 0;
+    files->selected = 0;
+    files->message = 0;
+    if (!directory) {
+        files->message = "Cannot read directory.";
+        return;
+    }
+    if (files->order == FILE_ORDER_DISK)
+        read_disk_page(files, directory);
+    else
+        read_sorted_page(files, directory, bounded ? &boundary : 0, bounded && direction < 0);
+    if (errno)
         files->message = "Cannot finish reading directory.";
     closedir(directory);
-    if (files->view != FILES_NAMES)
-        read_metadata(files);
+    if (files->order == FILE_ORDER_DISK && files->view != FILES_NAMES)
+        for (uint16_t i = 0; i < files->count; ++i)
+            read_metadata(&files->entries[i]);
 }
 
 /** @brief Start a new listing after changing the working directory. */
@@ -66,31 +216,44 @@ static void list_directory(struct desktop_files *files) {
     files->page = 0;
     if (!getcwd(files->path, sizeof files->path))
         memcpy(files->path, ".", sizeof ".");
-    load_page(files);
+    load_page(files, 0);
 }
 
 void desktop_files_begin(struct desktop_files *files, const char *path) {
     int error = chdir(path) < 0;
     files->view = FILES_ICONS;
+    files->order = FILE_ORDER_NAME;
     list_directory(files);
     if (error)
         files->message = "Cannot open starting directory.";
 }
 
 void desktop_files_set_view(struct desktop_files *files, enum desktop_file_view view) {
-    if (files->view == FILES_NAMES && view != FILES_NAMES)
-        read_metadata(files);
+    if (files->order == FILE_ORDER_DISK && files->view == FILES_NAMES && view != FILES_NAMES)
+        for (uint16_t i = 0; i < files->count; ++i)
+            read_metadata(&files->entries[i]);
     files->view = view;
 }
 
+void desktop_files_set_order(struct desktop_files *files, enum desktop_file_order order) {
+    if (order != files->order) {
+        files->order = order;
+        files->page = 0;
+        load_page(files, 0);
+    }
+}
+
 int desktop_files_page(struct desktop_files *files, int16_t direction) {
-    if (direction > 0 && files->more)
-        files->page += DESKTOP_DIRECTORY_ROWS;
-    else if (direction < 0 && files->page)
-        files->page -= DESKTOP_DIRECTORY_ROWS;
-    else
+    if (!direction || (direction > 0 ? !files->more : !files->page))
         return 0;
-    load_page(files);
+    if (files->order == FILE_ORDER_DISK) {
+        if (direction > 0)
+            files->page += DESKTOP_DIRECTORY_ROWS;
+        else
+            files->page -= DESKTOP_DIRECTORY_ROWS;
+        direction = 0;
+    }
+    load_page(files, direction);
     return 1;
 }
 
@@ -102,7 +265,7 @@ int desktop_files_move(struct desktop_files *files, int16_t distance) {
         if (!files->page)
             return 0;
         files->page = 0;
-        load_page(files);
+        load_page(files, 0);
         return 1;
     }
     if (selected < 0) {
