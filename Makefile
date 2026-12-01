@@ -89,6 +89,8 @@ out/debug/task_test.o: Tests/task.c Makefile SDK/target.mk
 out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
 out/release/kernel.elf: out/release/video.o
 out/debug/kernel.elf: out/debug/video.o
+out/release/kernel.elf: out/release/mouse.o out/release/mouse_packet.o
+out/debug/kernel.elf: out/debug/mouse.o out/debug/mouse_packet.o
 out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
 
@@ -147,6 +149,13 @@ out/%/video.o: Kernel/video.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
+out/%/mouse.o: Kernel/mouse.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/%/mouse_packet.o: Kernel/mouse_packet.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 out/%/kernel.bin: out/%/kernel.elf
 	$(OBJCOPY16) -O binary $< $@
 
@@ -262,6 +271,10 @@ out/host/graphics-test: Tests/graphics.c LibC/graphics.c LibC/graphics_line.c Li
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -idirafter LibC/include -o $@ $(filter %.c,$^)
 
+out/host/mouse-test: Tests/mouse.c Kernel/mouse_packet.c Kernel/mouse_packet.h LibC/include/sys/video.h Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Kernel -o $@ $(filter %.c,$^)
+
 AUDIT_PROBES := $(addprefix out/host/,app.aout file-app.aout libc-app.aout pipe-app.aout write-app.aout dir-app.aout video-app.aout)
 
 .PHONY: audit
@@ -270,9 +283,10 @@ audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUD
 	$(PYTHON) Tools/audit_cpu.py --nasm "$(NASM)" --ar "$(AR16)" --build out/debug --build out/release \
 		--startup out/sdk/crt0.o --library out/sdk/libc.a $(NATIVE_BINARIES) $(AUDIT_PROBES)
 
-test: audit out/host/rtc-test out/host/minix-test out/host/fat-write-test out/host/graphics-test
+test: audit out/host/rtc-test out/host/minix-test out/host/fat-write-test out/host/graphics-test out/host/mouse-test
 	out/host/rtc-test
 	out/host/graphics-test
+	out/host/mouse-test
 	$(PYTHON) Tests/font_resource.py
 	$(PYTHON) Tests/video.py --qemu "$(QEMU)" --program out/host/video-app.aout \
 		out/release/cupid16.img out/debug/cupid16.img

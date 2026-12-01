@@ -113,6 +113,26 @@ show_arena:
     jmp console_newline
 
 %if DEBUG_BUILD
+; Print bytes still marked beneath the foreground stack's deepest use.
+show_stack:
+    push es
+    push ds
+    pop es
+    mov di, __stack_bottom
+    mov cx, __stack_words
+    mov ax, STACK_PATTERN
+    cld
+    repe scasw
+    pop es
+    mov ax, di
+    sub ax, __stack_bottom + 2
+    push ax
+    mov si, stack_text
+    call console_print
+    pop ax
+    call console_decimal
+    jmp console_newline
+
 show_arena_test:
     call arena_test
     test ax, ax
@@ -152,6 +172,7 @@ commands:
 %if DEBUG_BUILD
     dw arena_test_command, show_arena_test
     dw task_test_command, show_task_test
+    dw stack_command, show_stack
 %endif
 path_commands:
     dw list_command, show_files
@@ -205,6 +226,7 @@ help_text: db "help    List commands", 13, 10
 %if DEBUG_BUILD
            db "memtest Run the paragraph allocator tests", 13, 10
            db "schedtest Run the scheduler tests", 13, 10
+           db "stack   Show untouched kernel stack bytes", 13, 10
 %endif
            db 0
 unknown_command: db "Unknown command. Type help for commands.", 13, 10, 0
@@ -214,6 +236,8 @@ ticks_text: db "Timer interrupts: 0x", 0
 arena_text: db "Free paragraphs: ", 0
 arena_gap_text: db ", largest gap: ", 0
 %if DEBUG_BUILD
+stack_command: db "stack", 0
+stack_text: db "Untouched kernel stack bytes: ", 0
 arena_test_command: db "memtest", 0
 arena_test_error: db "Arena test failed at check ", 0
 arena_test_pass: db "Arena tests passed.", 13, 10, 0

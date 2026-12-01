@@ -1,6 +1,6 @@
 /**
  * @file main.c
- * @brief Run the desktop, compose window damage and route keyboard input.
+ * @brief Run the desktop, compose window damage and route keyboard and pointer events.
  */
 #include "files.h"
 
@@ -16,6 +16,10 @@ enum desk_bounds {
     WINDOW_TOP = 40,
     WINDOW_RIGHT = 632,
     WINDOW_BOTTOM = 448,
+    TITLE_HEIGHT = 22,
+    CLOSE_SIDE = 16,
+    CURSOR_WIDTH = 7,
+    CURSOR_HEIGHT = 10,
     FONT_CELL = 6,
     LINE_HEIGHT = 12
 };
@@ -35,6 +39,39 @@ static uint8_t shown;
 static uint16_t preview_row;
 static uint16_t failed;
 static struct desktop_files files;
+
+/** @brief Position, capture and double-click state for the desktop pointer. */
+struct desktop_pointer {
+    int16_t x, y;                     ///< Position of the cursor's hot spot.
+    int16_t drag, offset_x, offset_y; ///< Captured window and hot spot within it.
+    uint16_t buttons;                 ///< Previous report's button levels.
+    uint16_t click_tick;              ///< Tick of the previous file click.
+    uint16_t click_row;               ///< Row of the previous file click.
+    uint8_t visible, click_ready;     ///< Cursor visibility and double-click eligibility.
+};
+
+static struct desktop_pointer pointer = {.x = SCREEN_WIDTH / 2, .y = SCREEN_HEIGHT / 2, .drag = -1};
+
+/** @brief Return the rectangular footprint of the arrow hot spot. */
+static struct video_rect cursor_bounds(void) {
+    return (struct video_rect){pointer.x, pointer.y, CURSOR_WIDTH, CURSOR_HEIGHT};
+}
+
+/** @brief Paint the original black and white arrow over visible desktop pixels. */
+static void paint_cursor(const struct graphics_canvas *canvas) {
+    enum { B = 0, W = 15, T = 255 };
+
+    static const uint8_t pixels[] = {
+        B, T, T, T, T, T, T, B, B, T, T, T, T, T, B, W, B, T, T, T, T, B, W, W,
+        B, T, T, T, B, W, W, W, B, T, T, B, W, W, W, W, B, T, B, W, W, B, B, B,
+        B, B, W, B, W, B, T, T, B, B, T, B, W, B, T, B, T, T, B, B, B, T,
+    };
+    static const struct graphics_image arrow = {pixels,        sizeof pixels, CURSOR_WIDTH,
+                                                CURSOR_HEIGHT, CURSOR_WIDTH,  T};
+    struct graphics_point at = {pointer.x, pointer.y};
+    if (pointer.visible && !failed && graphics_blit(canvas, at, &arrow) < 0)
+        failed = 1;
+}
 
 /** @brief Paint one rectangle relative to the supplied canvas origin. */
 static void fill(const struct graphics_canvas *canvas, int16_t x, int16_t y, int16_t w, int16_t h,
@@ -197,7 +234,9 @@ static void paint_window(struct graphics_canvas canvas, uint8_t id, int focused)
     fill(&canvas, 2, 2, window->width - 4, 20, focused ? 11 : 8);
     if (focused)
         fill(&canvas, 2, 2, 4, 20, 14);
-    maximum = (window->width - 24) / FONT_CELL;
+    fill(&canvas, window->width - CLOSE_SIDE - 4, 5, CLOSE_SIDE, 14, 0);
+    label(&canvas, window->width - CLOSE_SIDE + 1, 9, "x", 15);
+    maximum = (window->width - CLOSE_SIDE - 28) / FONT_CELL;
     filename(&canvas, 12, 9, title, maximum, focused ? 0 : 15);
 
     switch (id) {
@@ -262,6 +301,7 @@ static void redraw(const struct video_rect *damage) {
         if (intersect(canvas.clip, bounds[stacking[i]], &window.clip))
             paint_visible(window, i, i + 1u);
     }
+    paint_cursor(&canvas);
 }
 
 /** @brief Open or raise a native window and invalidate its old and new focus. */
@@ -284,7 +324,10 @@ static void show_window(uint8_t id) {
 
 /** @brief Close the top window and redraw its exposed region. */
 static void close_window(void) {
-    struct video_rect damage = bounds[stacking[--shown]];
+    uint8_t closed = stacking[--shown];
+    struct video_rect damage = bounds[closed];
+    if (pointer.drag == closed)
+        pointer.drag = -1;
     if (shown)
         damage = enclosing(damage, bounds[stacking[shown - 1u]]);
     redraw(&damage);
@@ -297,41 +340,56 @@ static int16_t clamp(int16_t value, int16_t low, int16_t high) {
     return value > high ? high : value;
 }
 
-/** @brief Move or resize a window and recompose its former and new bounds. */
-static void adjust(uint8_t id, uint8_t key) {
+/** @brief Bound a new window rectangle and redraw its former and new footprints. */
+static void place(uint8_t id, struct video_rect next) {
     static const int16_t minimum_width[WINDOW_COUNT] = {292, 172, 224};
-    struct video_rect former = bounds[id];
-    struct video_rect *window = &bounds[id];
     int16_t minimum_height = id == WINDOW_FILES ? 234 : 100;
     struct video_rect damage;
+    next.width = clamp(next.width, minimum_width[id], WINDOW_RIGHT - WINDOW_LEFT);
+    next.height = clamp(next.height, minimum_height, WINDOW_BOTTOM - WINDOW_TOP);
+    next.x = clamp(next.x, WINDOW_LEFT, WINDOW_RIGHT - next.width);
+    next.y = clamp(next.y, WINDOW_TOP, WINDOW_BOTTOM - next.height);
+    damage = enclosing(bounds[id], next);
+    bounds[id] = next;
+    redraw(&damage);
+}
+
+/** @brief Move or resize a window using a keyboard shortcut. */
+static void adjust(uint8_t id, uint8_t key) {
+    struct video_rect next = bounds[id];
     switch (key) {
         case 'a':
-            window->x -= 12;
+            next.x -= 12;
             break;
         case 'd':
-            window->x += 12;
+            next.x += 12;
             break;
         case 'w':
-            window->y -= 12;
+            next.y -= 12;
             break;
         case 's':
-            window->y += 12;
+            next.y += 12;
             break;
         case 'z':
-            window->width -= 12;
-            window->height -= 12;
+            next.width -= 12;
+            next.height -= 12;
             break;
         case 'x':
-            window->width += 12;
-            window->height += 12;
+            next.width += 12;
+            next.height += 12;
             break;
     }
-    window->width = clamp(window->width, minimum_width[id], WINDOW_RIGHT - WINDOW_LEFT);
-    window->height = clamp(window->height, minimum_height, WINDOW_BOTTOM - WINDOW_TOP);
-    window->x = clamp(window->x, WINDOW_LEFT, WINDOW_RIGHT - window->width);
-    window->y = clamp(window->y, WINDOW_TOP, WINDOW_BOTTOM - window->height);
-    damage = enclosing(former, *window);
-    redraw(&damage);
+    place(id, next);
+}
+
+/** @brief Open the selected directory entry and display the preview if available. */
+static void open_selection(void) {
+    if (desktop_files_open(&files)) {
+        preview_row = 0;
+        show_window(WINDOW_PREVIEW);
+    } else {
+        redraw(&bounds[WINDOW_FILES]);
+    }
 }
 
 /** @brief Route navigation to the file browser or the preview with focus. */
@@ -340,11 +398,8 @@ static void navigate(uint8_t id, const struct video_key *key) {
         if (key->character == '\b') {
             desktop_files_parent(&files);
         } else if (key->character == '\r') {
-            if (desktop_files_open(&files)) {
-                preview_row = 0;
-                show_window(WINDOW_PREVIEW);
-                return;
-            }
+            open_selection();
+            return;
         } else if (!key->character && (key->scan == 0x48 || key->scan == 0x50)) {
             if (!desktop_files_move(&files, key->scan == 0x48 ? -1 : 1))
                 return;
@@ -374,6 +429,7 @@ static void navigate(uint8_t id, const struct video_key *key) {
 
 /** @brief Dispatch one graphical keyboard event to the desktop or focused window. */
 static void dispatch(const struct video_key *key) {
+    pointer.click_ready = 0;
     if (!key->character && key->scan == 0x3b) {
         show_window(WINDOW_FILES);
     } else if (!key->character && key->scan == 0x3c) {
@@ -392,9 +448,106 @@ static void dispatch(const struct video_key *key) {
     }
 }
 
+/** @brief Find the frontmost window containing the cursor's hot spot. */
+static int16_t window_at_pointer(void) {
+    uint8_t i = shown;
+    while (i) {
+        uint8_t id = stacking[--i];
+        const struct video_rect *r = &bounds[id];
+        if (pointer.x >= r->x && pointer.x < r->x + r->width && pointer.y >= r->y &&
+            pointer.y < r->y + r->height)
+            return id;
+    }
+    return -1;
+}
+
+/** @brief Apply a primary-button press to the launcher or top hit window. */
+static void click_pointer(uint16_t tick) {
+    int16_t id = window_at_pointer();
+    const struct video_rect *r;
+    int16_t x, y;
+    uint16_t row;
+    if (id < 0) {
+        if (pointer.x >= 10 && pointer.x < 122) {
+            if (pointer.y >= 64 && pointer.y < 92)
+                show_window(WINDOW_FILES);
+            else if (pointer.y >= 100 && pointer.y < 128)
+                show_window(WINDOW_CLOCK);
+        }
+        pointer.click_ready = 0;
+        return;
+    }
+    if (stacking[shown - 1u] != id)
+        show_window(id);
+    r = &bounds[id];
+    x = pointer.x - r->x;
+    y = pointer.y - r->y;
+    if (y < TITLE_HEIGHT) {
+        pointer.click_ready = 0;
+        if (x >= r->width - CLOSE_SIDE - 4 && x < r->width - 4 && y >= 5 && y < 19) {
+            close_window();
+        } else {
+            pointer.drag = id;
+            pointer.offset_x = x;
+            pointer.offset_y = y;
+        }
+        return;
+    }
+    if (id != WINDOW_FILES || x < 10 || x >= r->width - 10 || y < 44) {
+        pointer.click_ready = 0;
+        return;
+    }
+    row = (uint16_t)(y - 44) / LINE_HEIGHT;
+    if (row >= files.count) {
+        pointer.click_ready = 0;
+        return;
+    }
+    files.selected = row;
+    if (pointer.click_ready && row == pointer.click_row &&
+        (uint16_t)(tick - pointer.click_tick) < 9) {
+        pointer.click_ready = 0;
+        open_selection();
+        return;
+    }
+    pointer.click_ready = 1;
+    pointer.click_row = row;
+    pointer.click_tick = tick;
+    redraw(r);
+}
+
+/** @brief Redraw the previous arrow and apply relative motion with title capture. */
+static void move_pointer(const struct video_pointer *event, uint16_t tick) {
+    struct video_rect old = cursor_bounds();
+    int visible = pointer.visible;
+    uint16_t pressed = event->buttons & ~pointer.buttons;
+    int moved;
+    pointer.x = clamp(pointer.x + event->dx, 0, SCREEN_WIDTH - 1);
+    pointer.y = clamp(pointer.y + event->dy, 0, SCREEN_HEIGHT - 1);
+    pointer.visible = 1;
+    moved = pointer.x != old.x || pointer.y != old.y;
+    if (visible && moved)
+        redraw(&old);
+    if (pointer.drag >= 0 && moved) {
+        struct video_rect next = bounds[pointer.drag];
+        next.x = pointer.x - pointer.offset_x;
+        next.y = pointer.y - pointer.offset_y;
+        place(pointer.drag, next);
+    }
+    if (!(event->buttons & VIDEO_BUTTON_LEFT))
+        pointer.drag = -1;
+    pointer.buttons = event->buttons;
+    if (pressed & VIDEO_BUTTON_LEFT)
+        click_pointer(tick);
+    if (moved || !visible) {
+        struct graphics_canvas canvas;
+        graphics_init(&canvas, VIDEO_PLANAR);
+        paint_cursor(&canvas);
+    }
+}
+
 /** @brief Open the native desktop and return to the invoking shell on Escape. */
 int main(int argc, char **argv) {
-    struct video_key key;
+    struct video_event event;
     if (argc > 2) {
         static const char usage[] = "usage: desktop [directory]\n";
         write(STDERR_FILENO, usage, sizeof usage - 1u);
@@ -411,10 +564,16 @@ int main(int argc, char **argv) {
     shown = 2;
     redraw(0);
     while (!failed) {
-        if (video_read_key(&key) < 0) {
+        struct video_key key;
+        if (video_read_event(&event) < 0) {
             failed = 1;
             break;
         }
+        if (event.type == VIDEO_EVENT_POINTER) {
+            move_pointer(&event.data.pointer, event.tick);
+            continue;
+        }
+        key = event.data.key;
         if (key.character == 27)
             break;
         if (key.character >= 'A' && key.character <= 'Z')

@@ -6,6 +6,7 @@
 
 #include "syscall.h"
 #include "exec.h"
+#include "mouse.h"
 #include "power.h"
 #include "process.h"
 #include "rtc.h"
@@ -226,6 +227,7 @@ static struct syscall_state *display_owner;
 /** @brief Restore the console if the running process owns the display. */
 static void close_display(void) {
     if (display_owner == syscall_active) {
+        mouse_end();
         screen_restore();
         display_owner = 0;
     }
@@ -1557,11 +1559,13 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 263:
         return write_display_row(ds, bx, cx);
     case 264:
+    case 265:
         if (display_owner != syscall_active)
             return -EPERM;
-        if (!bx || !user_range(ds, bx, sizeof(struct video_key)))
+        if (!bx || !user_range(ds, bx, number == 265 ? sizeof(struct video_event)
+                                                    : sizeof(struct video_key)))
             return -EFAULT;
-        return process_read_key(bx, frame);
+        return process_read_input(bx, frame, number == 265);
     default:
         break;
     }

@@ -18,13 +18,18 @@ SECTIONS
     } :code
     .rodata : { *(.rodata .rodata.*) } :code
     .data : { *(.data .data.*) } :data
+    __image_end = .;
     .bss (NOLOAD) : {
         __bss_start = .;
         *(.bss .bss.* COMMON)
     } :data
     __bss_size = SIZEOF(.bss);
+    __stack_bottom = 0xD000;
+    __stack_top = 0xFFFE;
+    __stack_words = (__stack_top - __stack_bottom) / 2;
     /DISCARD/ : { *(.comment .eh_frame .note.GNU-stack) }
 
     ASSERT(entry == 0, "The BIOS loader jumps to offset zero")
-    ASSERT(. <= 0xC000, "The kernel and BSS exceed their 48 KiB reservation")
+    ASSERT(__image_end <= 0xC000, "The kernel payload exceeds the loader's 48 KiB limit")
+    ASSERT(. <= __stack_bottom, "The kernel and BSS overlap the foreground kernel stack")
 }

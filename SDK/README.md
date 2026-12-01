@@ -22,6 +22,8 @@ Include `<sys/video.h>` to acquire a VGA surface with `video_mode(VIDEO_PLANAR)`
 
 The display owner can call `video_read_key` to wait for a physical key. Other ready processes continue to run. Navigation keys carry a BIOS scan code, and ordinary terminal input from a serial connection remains available to the owner.
 
+Use `video_read_event` to wait for either a key or a serial pointer report. The pointer reports relative motion and the current button levels. The event's tick field wraps at 16 bits.
+
 Include `<graphics.h>` to draw in a canvas initialized for the active mode. Set its origin with `graphics_origin` and its screen clip with `graphics_clip`. Use `graphics_fill`, `graphics_line` and `graphics_blit` to draw local rectangles, lines and indexed bitmaps. An image can contain row padding and one transparent palette index.
 
 Use `graphics_text` and `graphics_measure_text` with `graphics_default_font` to draw or measure fixed-cell labels. The default font covers printable ASCII. Other bytes use its question mark, and LF starts a new line.
