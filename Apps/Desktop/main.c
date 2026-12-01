@@ -1925,10 +1925,16 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
     }
 }
 
-/** @brief Open the desktop and restore the console when the session ends. */
+/**
+ * @brief Open the desktop and restore text mode when the session ends.
+ * @param[in] argc Argument count including the program name.
+ * @param[in] argv Program name and optional starting directory.
+ * @return Zero on exit, one on a display failure or two for an invalid argument count.
+ */
 int main(int argc, char **argv) {
     struct video_event event;
     uint16_t last_check = 0;
+    int first_frame = 1;
     if (argc > 2) {
         static const char usage[] = "usage: desktop [directory]\n";
         write(STDERR_FILENO, usage, sizeof usage - 1u);
@@ -1945,20 +1951,25 @@ int main(int argc, char **argv) {
     windows[WINDOW_CLOCK].open = 1;
     windows[WINDOW_FILES].open = 1;
     shown = 2;
-    clock_stamp = time(0);
-    redraw(0);
     while (!failed && !exit_requested) {
         struct video_key key;
 
         enum { CLOCK_CHECK_TICKS = 9 };
 
         int ticking = windows[WINDOW_CLOCK].open && !windows[WINDOW_CLOCK].minimized;
-        if (video_wait_event(&event, ticking ? CLOCK_CHECK_TICKS : 0) < 0) {
+        uint16_t ticks = ticking ? CLOCK_CHECK_TICKS : 0;
+        // The first mixed wait initializes the shared keyboard and mouse controller.
+        if (video_wait_event(&event, first_frame ? 1 : ticks) < 0) {
             failed = 1;
             break;
         }
-        if (ticking && (event.type == VIDEO_EVENT_TIMEOUT ||
-                        (uint16_t)(event.tick - last_check) >= CLOCK_CHECK_TICKS)) {
+        if (first_frame) {
+            first_frame = 0;
+            last_check = event.tick;
+            clock_stamp = time(0);
+            redraw(0);
+        } else if (ticking && (event.type == VIDEO_EVENT_TIMEOUT ||
+                               (uint16_t)(event.tick - last_check) >= CLOCK_CHECK_TICKS)) {
             last_check = event.tick;
             refresh_clock();
         }
