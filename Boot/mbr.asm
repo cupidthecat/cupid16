@@ -13,6 +13,7 @@ org 0x0600
 %define PARTITION_COUNT 4
 %define MINIX_PARTITION 0x81
 
+    ; Relocate the whole MBR so the partition boot sector can reuse 0000:7C00h.
     cli
     xor ax, ax
     mov ss, ax
@@ -70,6 +71,7 @@ relocated:
     jc invalid
     cld
     record_disk_geometry track_sectors, cylinder_sectors, last_cylinder, invalid
+    ; Check that the last partition sector also fits the BIOS geometry.
     mov ax, [di + 12]
     dec ax
     xor dx, dx
@@ -100,12 +102,14 @@ relocated:
     mov dl, [drive]
     jmp 0:BIOS_BOOT_ADDRESS
 
-; Convert the absolute sector in DX:AX using the recorded BIOS geometry.
+; Convert the disk LBA in DX:AX to the BIOS coordinates in CH, CL and DH.
+; Jump to the partition diagnostic if the sector is out of range.
 sector_chs:
     hard_disk_chs track_sectors, cylinder_sectors, last_cylinder, invalid
     ret
 
-; Preserve registers across INT 13h while returning the BIOS carry flag.
+; Invoke INT 13h with registers preserved. Carry reports BIOS failure
+; and DF is clear.
 bios_disk:
     pusha
     push ds
@@ -150,5 +154,6 @@ partition_error: db "Cupid16: invalid boot partition", 0
 read_error: db "Cupid16: partition read failed", 0
 
 times 446 - ($ - $$) db 0
+; Reserve four partition entries starting at byte offset 446.
 partition_table: times PARTITION_COUNT * PARTITION_BYTES db 0
 dw 0xaa55

@@ -69,8 +69,8 @@ ssize_t write(int fd, const void *buffer, size_t count);
  * @brief Move an open description's shared file position.
  *
  * @param[in] fd Seekable descriptor.
- * @param[in] offset Signed displacement in bytes for files or directory slots
- *     for directories.
+ * @param[in] offset Signed byte displacement. Seek to a record boundary
+ *     before resuming directory reads.
  * @param[in] origin SEEK_SET, SEEK_CUR or SEEK_END.
  * @return New offset, or -1 with errno set.
  */
@@ -200,8 +200,9 @@ int brk(const void *address);
 void *sbrk(int increment);
 
 /**
- * @brief Request completion of pending filesystem writes. Floppy writes
- * complete synchronously.
+ * @brief Request completion of pending filesystem writes.
+ *
+ * The current BIOS disk driver completes writes before returning.
  */
 void sync(void);
 

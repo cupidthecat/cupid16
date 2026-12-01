@@ -14,10 +14,16 @@ extern _Noreturn void power_reboot(void);
 /** @brief Release the monitor volume and stop the CPU. */
 extern _Noreturn void power_halt(void);
 
-/** @brief Release the monitor volume and request firmware power-off. */
+/**
+ * @brief Release the monitor volume and request APM power-off.
+ *
+ * Halt for manual power-off if the APM request returns.
+ */
 extern _Noreturn void power_shutdown(void);
 
-/** @brief Action to start when the foreground session has been collected. */
+/**
+ * @brief Pending firmware action, or null until a power request is accepted.
+ */
 static void (*pending_action)(void);
 
 int16_t power_request(uint16_t first, uint16_t second, uint16_t action) {

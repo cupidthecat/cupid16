@@ -87,7 +87,7 @@ entry:
     int 0x16
     pop es
     pop ds
-    test al, 3                     ; The BIOS reports left and right Shift here.
+    test al, 3                     ; Bits 0 and 1 indicate right and left Shift.
     jz .configured_start
     mov si, recovery_override
     call console_print
@@ -121,6 +121,7 @@ debug_banner: db "Debug build. Boot drive 0x", 0
 section .bss
 boot_drive: resb 1
 volume_drive: resb 1
+; Floppy mounts use only the sector count. Hard disk mounts use the full record.
 volume_disk: resb boot_disk_size
 volume_sectors equ volume_disk + boot_disk.sectors
 boot_flags: resb 1

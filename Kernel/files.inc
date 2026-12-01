@@ -56,7 +56,8 @@ file_monitor_command read_file, filesystem_read
 file_monitor_command seek_file, filesystem_seek
 file_monitor_command close_file, filesystem_close
 
-; Open a temporary mount with the access selected by run or runw.
+; Run the program named by the text at DS:DI. On a temporary mount, run
+; opens the volume read-only and runw requests write access.
 run_file:
     xor ax, ax
     jmp launch_file
