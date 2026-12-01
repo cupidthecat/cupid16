@@ -42,7 +42,9 @@ Each foreground application starts with its own descriptor table. Its read-only 
 
 The foreground loader reads a 32-byte split-I/D a.out header, loads code and data into separate conventional-memory allocations, zeros BSS, and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls run on the kernel stack. Exit restores the console and releases both allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
 
-Foreground applications currently share real-mode memory access with the kernel and must exit to return control to the console. Application scheduling, recovery from application faults, terminal input, relocations, and compression are pending. The native libc starts with static linking.
+Foreground applications currently share real-mode memory access with the kernel and must exit to return control to the console. Application scheduling, recovery from application faults, relocations, and compression are pending. The native libc starts with static linking.
+
+The foreground terminal collects an edited line from the BIOS keyboard and COM1 on the kernel stack. A short read leaves the rest of that line queued for the same program. Each launch starts with an empty terminal buffer. Echo and application output use the same newline handling. The current terminal uses a fixed line discipline.
 
 The small-model C startup calls `main` with the loader's argument and environment vectors and returns its status through `exit`. The linker gives code and data separate offsets starting at zero. Read-only constants live in the data segment so near C pointers can reach them. The static library supplies file syscall wrappers, and the native `cat` executable uses those wrappers to copy files to standard output.
 

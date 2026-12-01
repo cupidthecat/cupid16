@@ -1,3 +1,5 @@
+global console_getc
+
 screen_clear:
     pusha
     push ds
@@ -107,9 +109,10 @@ console_newline:
 ;                               console_getc
 ; SYNOPSIS:     Wait for a character from the BIOS keyboard or COM1.
 ; PASS:         DS = kernel data segment, interrupts enabled
-; RETURN:       AL = input byte
-; DESTROYED:    AH, flags
-; STRATEGY:     Check the keyboard first. Sleep between polls when idle.
+; RETURN:       AX = input byte. Enter, CR, and LF return LF.
+; DESTROYED:    Flags.
+; STRATEGY:     Check the keyboard first. Coalesce serial CRLF and sleep
+;               between polls when idle.
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 console_getc:
     push dx
@@ -126,16 +129,34 @@ console_getc:
     jz .sleep
     sub dx, 5
     in al, dx
+    cmp al, 13
+    je .serial_cr
+    cmp al, 10
+    jne .serial_other
+    cmp byte [serial_saw_cr], 0
+    je .done
+    mov byte [serial_saw_cr], 0
+    jmp .poll
+.serial_other:
+    mov byte [serial_saw_cr], 0
+    jmp .done
+.serial_cr:
+    mov byte [serial_saw_cr], 1
+    mov al, 10
     jmp .done
 .keyboard:
     xor ah, ah
     int 0x16
+    cmp al, 13
+    jne .done
+    mov al, 10
     jmp .done
 .sleep:
     hlt
     jmp .poll
 .done:
     pop dx
+    xor ah, ah
     ret
 
 console_hex_word:
@@ -182,5 +203,6 @@ console_decimal:
 
 section .bss
 serial_port: resw 1
+serial_saw_cr: resb 1
 
 section .text
