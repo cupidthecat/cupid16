@@ -19,6 +19,10 @@ enum vfs_status {
     VFS_CORRUPT,
     VFS_IO,
     VFS_BAD_SEEK,
+    VFS_READ_ONLY,
+    VFS_NO_SPACE,
+    VFS_FILE_LIMIT,
+    VFS_EXISTS,
 };
 
 enum vfs_origin {
@@ -27,24 +31,36 @@ enum vfs_origin {
     VFS_FROM_END,
 };
 
-struct vfs_node {
-    uint16_t number;
-    uint32_t size;
+/** Open flags shared with the native file ABI. */
+enum vfs_open_flags {
+    VFS_READ = 0,
+    VFS_WRITE = 0001,
+    VFS_RDWR = 0002,
+    VFS_ACCESS = 0003,
+    VFS_CREATE = 0100,
+    VFS_EXCLUSIVE = 0200,
+    VFS_TRUNCATE = 01000,
+    VFS_APPEND = 02000,
 };
 
 /**
- * Driver methods for a read-only mount. Keep inode numbers and sizes stable
- * across opens and reads. A read lends bytes until the next driver call.
+ * Driver methods for regular files. A read lends bytes until the next
+ * driver call. A successful write returns the next file position.
  */
 struct vfs_driver {
-    enum vfs_status (*lookup)(void *volume, const char *path, struct vfs_node *node);
+    enum vfs_status (*open)(void *volume, const char *path, uint16_t flags,
+                            uint16_t mode, uint16_t *number);
     enum vfs_status (*read)(void *volume, uint16_t number, uint32_t position,
                             const uint8_t **data, uint16_t *count);
+    enum vfs_status (*size)(void *volume, uint16_t number, uint32_t *size);
+    enum vfs_status (*write)(void *volume, uint16_t number, uint32_t *position,
+                             uint16_t append, const uint8_t *data, uint16_t count);
 };
 
 struct vfs_descriptor {
-    struct vfs_node node;
     uint32_t position;
+    uint16_t number;
+    uint16_t flags;
     uint16_t used;
 };
 
@@ -67,6 +83,14 @@ enum vfs_status vfs_unmount(struct vfs_table *table);
 /** Open a regular file with its own position, initially zero. */
 enum vfs_status vfs_open(struct vfs_table *table, const char *path, uint16_t *descriptor);
 
+/** Open or create a regular file with the requested access and attributes. */
+enum vfs_status vfs_open_mode(struct vfs_table *table, const char *path, uint16_t flags,
+                              uint16_t mode, uint16_t *descriptor);
+
+/** Check the descriptor's access mode before inspecting a caller's buffer. */
+int vfs_can_read(struct vfs_table *table, uint16_t descriptor);
+int vfs_can_write(struct vfs_table *table, uint16_t descriptor);
+
 /**
  * Copy up to the requested number of bytes and advance the descriptor.
  * @param buffer Caller storage outside the mounted volume.
@@ -76,6 +100,10 @@ enum vfs_status vfs_open(struct vfs_table *table, const char *path, uint16_t *de
  */
 enum vfs_status vfs_read(struct vfs_table *table, uint16_t descriptor, uint8_t *buffer,
                          uint16_t requested, uint16_t *count);
+
+/** Write a chunk, advancing the shared position after a successful write. */
+enum vfs_status vfs_write(struct vfs_table *table, uint16_t descriptor,
+                          const uint8_t *buffer, uint16_t count);
 
 /**
  * Set the descriptor position relative to the start, current position, or EOF.

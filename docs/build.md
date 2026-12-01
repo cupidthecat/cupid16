@@ -41,7 +41,7 @@ To write to a data image in QEMU, use `make run DATA_FLOPPY=out/minix.img DATA_F
 
 Use `mount` to start a read-only session. `open /etc/welcome` prints a descriptor. For descriptor zero, `read 0 7` prints seven raw bytes, and `seek 0 -7 end` moves seven bytes back from the end of the file. The seek origin can be `set`, `cur`, or `end`. Each read takes up to 512 bytes. Close the descriptors and run `umount` before swapping the data floppy or using `append`. The console has eight descriptor slots.
 
-Use `run /program [arguments]` to launch a supported 16-bit a.out file from the data floppy. The console splits arguments on spaces, allows seven arguments after the path, and prints the program's exit status. To try the regression program, run these commands and enter `run /hello Cupid16` in the guest.
+Use `run /program [arguments]` to launch a supported 16-bit a.out file with read-only access to the data floppy. Use `runw /program [arguments]` to permit writes on a writable drive B. Run `umount` first if the monitor has a volume mounted. The console splits arguments on spaces, allows seven arguments after the path, and prints the program's exit status. To try the regression program, run these commands and enter `run /hello Cupid16` in the guest.
 
 ```sh
 make out/host/app.aout
@@ -49,11 +49,13 @@ python3 Tests/minix_image.py --app out/host/app.aout out/minix-app.img
 make run DATA_FLOPPY=out/minix-app.img
 ```
 
-Programs can open regular files for reading and use `read`, `lseek`, and `close`. Relative paths start at the volume root. Programs start with descriptors 0 through 2 reserved for standard streams and can open eight regular files. Standard output and error go to the console.
+Programs can open regular files and use `read`, `write`, `lseek`, and `close`. Relative paths start at the volume root. Programs start with descriptors 0 through 2 reserved for standard streams and can open eight regular files. Standard output and error go to the console until the program redirects them.
 
 ## Build and run a C program
 
-Compile for an 80286 using the small memory model and near cdecl calls. The SDK supplies `open`, `read`, `write`, `lseek`, `close`, `sync`, `exit`, `_exit`, and `errno`. `main` receives arguments and an empty environment from the loader. Programs can read regular files and terminal input and write to console output.
+Compile for an 80286 using the small memory model and near cdecl calls. The SDK supplies `open`, `read`, `write`, `lseek`, `close`, `sync`, `exit`, `_exit`, and `errno`. `main` receives arguments and an empty environment from a monitor launch.
+
+On a writable mount, `open` accepts `O_WRONLY` or `O_RDWR` with `O_CREAT`, `O_EXCL`, `O_TRUNC`, and `O_APPEND`. Pass a mode argument with `O_CREAT`. Writes after a seek can overwrite a range or extend the file through a zero-filled gap. Append mode takes the current length on each write, including writes through inherited or duplicated descriptors. The driver completes floppy writes synchronously. An overwrite may need free zones for replacement blocks before it can release the old ones.
 
 Use `malloc`, `calloc`, `realloc`, and `free` for dynamic memory in the program's data segment. A standard SDK build reserves about 4 KiB for the heap. `free` makes memory available for reuse in the same program, and exit reclaims the entire segment. Programs that manage their own heap can call `brk` and `sbrk` directly. Keep the break under one allocator's control while its allocations are live.
 
@@ -79,7 +81,9 @@ Enter `run /bin/sh` at the monitor to start an interactive shell. Enter `run /bi
 
 Use `;`, `&&`, and `||` to combine commands on a line. The shell supports simple assignments, `export`, `unset`, single and double quotes, backslash escapes, `$name`, `${name}`, `$?`, `$$`, and positional arguments `$0` through `$9`. A bare command is looked up in `PATH`, which defaults to `/bin`. Relative paths start at the volume root. Use `exit` to return to the monitor, optionally passing a status from 0 to 255.
 
-Use `<` to read from a file and `|` to connect up to three commands, subject to the available process slots. A pipeline returns the status of its last command. The parser handles one line at a time. Field splitting, globbing, command substitution, control structures, file output redirection, and job control are pending.
+Use `<` to read from a file and `|` to connect up to three commands, subject to the available process slots. A pipeline returns the status of its last command. Start with `make run DATA_FLOPPY=out/native.img DATA_FLOPPY_WRITE=1` and enter `runw /bin/sh` to use `>` and `>>`. For example, `cat /etc/welcome > /etc/notes` creates or replaces the destination and `echo done >> /etc/notes` adds a line. Redirections on the same command run in the order they appear.
+
+The parser handles one line at a time. Field splitting, globbing, command substitution, control structures, and job control are pending.
 
 ## Link another C program
 

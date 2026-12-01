@@ -87,7 +87,12 @@ int shell_tokenize(const char *line, struct token tokens[SHELL_TOKENS])
             token->kind = TOKEN_INPUT;
             break;
         case '>':
-            return 0;
+            token->kind = TOKEN_OUTPUT;
+            if (*end == '>') {
+                token->kind = TOKEN_APPEND;
+                ++end;
+            }
+            break;
         default:
             token->kind = TOKEN_WORD;
             end = word_end(line);
@@ -107,7 +112,7 @@ const struct token *shell_pipeline(const struct token *token, struct pipeline *p
 {
     struct stage *stage;
     unsigned args;
-    int redirected;
+    unsigned redirects;
 
     pipeline->count = 0;
     do {
@@ -117,19 +122,18 @@ const struct token *shell_pipeline(const struct token *token, struct pipeline *p
         stage = &pipeline->stages[pipeline->count++];
         stage->first = token;
         args = 0;
-        redirected = 0;
-        while (token->kind == TOKEN_WORD || token->kind == TOKEN_INPUT) {
-            if (token->kind == TOKEN_INPUT) {
-                if (redirected || (++token)->kind != TOKEN_WORD) {
+        redirects = 0;
+        while (token->kind == TOKEN_WORD || shell_redirect(token->kind)) {
+            if (shell_redirect(token->kind)) {
+                if (++redirects > SHELL_REDIRECTS || (++token)->kind != TOKEN_WORD) {
                     return 0;
                 }
-                redirected = 1;
             } else if (++args > SHELL_ARGS) {
                 return 0;
             }
             ++token;
         }
-        if (args == 0) {
+        if (args == 0 && redirects == 0) {
             return 0;
         }
         stage->end = token;

@@ -382,6 +382,48 @@ static void check_descriptors(void)
     assert(vfs_unmount(&table) == VFS_UNMOUNTED);
 }
 
+static void check_truncate(void)
+{
+    static const uint16_t zones[] = {30, 31, 32, 33, 34, 35};
+    struct vfs_table table = {0};
+    struct minix_inode inode;
+    uint16_t descriptor, reader;
+    uint32_t position;
+    unsigned index, stop, total;
+
+    copy_fixture();
+    open_writable();
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_open(&table, "/etc/sparse", &reader) == VFS_OK);
+    assert(vfs_open_mode(&table, "/etc/sparse", VFS_WRITE | VFS_TRUNCATE, 0, &descriptor) == VFS_OK);
+    total = writes;
+    assert(vfs_close(&table, descriptor) == VFS_OK);
+    assert(vfs_seek(&table, reader, 0, VFS_FROM_END, &position) == VFS_OK && position == 0);
+    open_writable();
+    assert(volume.state == 1);
+    assert(minix_lookup(&volume, "/etc/sparse", &inode) == MINIX_OK && inode.size == 0);
+    for (index = 0; index < sizeof zones / sizeof zones[0]; ++index) {
+        expect_free_zone(zones[index]);
+    }
+    assert(fclose(disk) == 0);
+    for (stop = 1; stop <= total; ++stop) {
+        copy_fixture();
+        open_writable();
+        fail_write = stop;
+        assert(vfs_open_mode(&table, "/etc/sparse", VFS_WRITE | VFS_TRUNCATE, 0, &descriptor) == VFS_IO);
+        assert(writes == stop);
+        open_writable();
+        assert(volume.state == (stop == 1 ? 1 : 0));
+        assert(minix_lookup(&volume, "/etc/sparse", &inode) == MINIX_OK);
+        assert(inode.size == (stop <= 2 ? (7ul + 512ul) * MINIX_BLOCK_SIZE + 6 : 0));
+        assert(minix_lookup(&volume, "/etc/welcome", &inode) == MINIX_OK);
+        expect_bytes(&inode, 0, "Welcome", 7, 36);
+        assert(fclose(disk) == 0);
+    }
+    assert(vfs_close(&table, reader) == VFS_OK);
+    assert(vfs_unmount(&table) == VFS_OK);
+}
+
 int main(int argc, char **argv)
 {
     struct minix_inode inode;
@@ -423,6 +465,7 @@ int main(int argc, char **argv)
     check_indirect_directory();
     check_interrupted_indirect();
     check_descriptors();
+    check_truncate();
     puts("VFS independent positions, seek limits, and partial reads passed");
     check_write_refusals();
     assert(fclose(fixture) == 0);

@@ -28,20 +28,20 @@ To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS 
 | --- | --- | --- |
 | Raw 1.44 MB floppy layout | Verified | QEMU covers deterministic packing, multi-track reads, and payload corruption. |
 | MINIX V1 with 30-byte names | Partially verified | QEMU verifies file creation, appends past the direct blocks, and persistence after reboot. Host tests cover directory growth and interrupted updates through indirect blocks. |
-| VFS and file descriptors | Partially verified | Console mounts and foreground applications have separate read-only descriptor tables. QEMU checks independent positions, file limits, and cleanup after exit. |
+| VFS and file descriptors | Partially verified | Console mounts and foreground applications have separate descriptor tables. QEMU checks independent positions, file limits, cleanup after exit, and live file sizes across writable and read-only handles. |
 | MBR, FAT12 and FAT16 | Not started | Test fixtures, format limits, malformed metadata, and persistence across reboot. |
 | 32-byte split-I/D a.out | Partially verified | QEMU loads versions 0 and 1. The guest tests validate both split-I/D type words, entry offset, zeroed BSS, the initial stack, malformed input, and reclaimed memory. |
 | Extended a.out headers, far text, relocations, compression | Not started | Verify each layout and its loader requirements. |
 | Kernel C startup and runtime | Partially verified | The real-mode boot initializes BSS, calls freestanding GCC-IA16 code, and exercises a near `memcpy` while shifting allocator entries. |
 | Real-mode kernel scheduler | Partially verified | The debug suite passed in QEMU and on the 6 MHz 80286 in 86Box. It checks IRQ0 preemption, register preservation, timed sleep, idle wakeup, and worker slot reuse. |
 | Foreground `INT 80h` | Partially verified | Call 1 exits with the low byte of BX. Call 4 writes from DS:CX to descriptor BX, with a byte count in DX. Call 36 acknowledges synchronous disk writes. QEMU checks stdout, stderr, bad descriptors, bad pointers, and unsupported calls. |
-| Foreground file syscalls | Partially verified | Call 5 opens a read-only regular file. Calls 3 and 6 read and close it. Call 19 reads a signed 32-bit offset from DS:CX and writes the new position back there on success. |
+| Foreground file syscalls | Partially verified | QEMU checks creation, overwrites, append, truncation, sparse growth, and read-only access. Call 19 reads a signed 32-bit offset from DS:CX and writes the new position back there on success. |
 | Foreground terminal input | Partially verified | Call 3 reads edited lines from the keyboard and COM1 through descriptor 0. QEMU checks short reads, erase keys, Ctrl+D, and the line limit. |
 | Application libc | Partially verified | The static C startup and near file wrappers run under QEMU. The tests check arguments, environment, static storage, `errno`, a seek past 64 KiB, and native `cat` output. |
 | Application heap | Partially verified | Calls 17 and 69 manage the program break. QEMU checks the stack limits, `sbrk` writeback, allocation overflow, block reuse, and a 36 KiB allocation in an image with a larger heap. |
 | Foreground `execve` | Partially verified | Call 11 takes a packed argument and environment block. QEMU checks failed loads, repeated replacement, and preservation of open descriptors, including when all file slots are in use. |
 | Foreground processes and descriptor inheritance | Partially verified | QEMU checks IRQ0 preemption, private data, shared file positions, fork/exec/wait, slot reuse, and a child that outlives the original program. |
 | Anonymous pipes and descriptor duplication | Partially verified | QEMU checks blocking, wraparound, atomic small writes, EOF, `EPIPE`, `dup`, `dup2`, and native `cat` reading through a pipe after `execve`. |
-| Native shell | Partially verified | QEMU covers interactive input, script files, `sh -c`, `sh -s`, variables, conditional lists, input redirection, and three-stage pipelines. |
+| Native shell | Partially verified | QEMU covers interactive input, script files, `sh -c`, `sh -s`, variables, conditional lists, file redirection, and three-stage pipelines. |
 | Signals and terminal sessions | Not started | Add signal delivery and independent terminal ownership. |
 | Graphical toolkit, desktop, apps, networking, packages and game port | Not started | Each phase has its own acceptance criteria in the [roadmap](roadmap.md). |

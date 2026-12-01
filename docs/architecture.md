@@ -58,6 +58,8 @@ The program break starts at an even offset after data and BSS. The kernel keeps 
 
 The native shell parses console and script input in user space. It runs external commands through `fork`, `execve`, and `waitpid`, and connects pipeline stages through ordinary file descriptors. A builtin that changes shell state runs in the shell process when used as a standalone command. Pipeline stages run in separate processes and close unused descriptors before executing.
 
+The file table holds access flags and positions on open descriptions. Duplicated descriptors share a position, and independent opens share the current on-disk file length. MINIX writes publish replacement zones through the inode before freeing the old zones. Truncation publishes the empty inode before freeing its direct and indirect zones. An interrupted mutation leaves the volume marked for checking.
+
 The installed hierarchy uses `/boot`, `/bin`, `/sbin`, `/dev`, `/etc`, `/home`, `/lib`, `/mnt`, `/root`, `/tmp`, `/usr`, `/var`, and `/opt`. Add `/proc` when process reporting has a filesystem interface.
 
 ## Graphics and the desktop

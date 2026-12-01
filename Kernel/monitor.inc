@@ -161,6 +161,7 @@ path_commands:
     dw seek_command, seek_file
     dw close_command, close_file
     dw run_command, run_file
+    dw run_writable_command, run_writable_file
     dw 0
 
 help_command: db "help", 0
@@ -178,6 +179,7 @@ read_command: db "read", 0
 seek_command: db "seek", 0
 close_command: db "close", 0
 run_command: db "run", 0
+run_writable_command: db "runw", 0
 prompt: db "cupid16> ", 0
 help_text: db "help    List commands", 13, 10
            db "memory  Show BIOS conventional memory", 13, 10
@@ -194,6 +196,7 @@ help_text: db "help    List commands", 13, 10
            db "seek    Set a descriptor position", 13, 10
            db "close   Release a descriptor", 13, 10
            db "run     Run an a.out program from the data floppy", 13, 10
+           db "runw    Run a program with writable data floppy access", 13, 10
 %if DEBUG_BUILD
            db "memtest Run the paragraph allocator tests", 13, 10
            db "schedtest Run the scheduler tests", 13, 10

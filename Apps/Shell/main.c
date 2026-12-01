@@ -9,10 +9,15 @@
 
 enum builtin { EXTERNAL, ASSIGN, ECHO, TRUE, FALSE, EXIT, EXPORT, UNSET };
 
+struct redirect {
+    const char *path;
+    enum token_kind kind;
+};
+
 struct command {
     char *words[SHELL_ARGS + 1u];
-    const char *input;
-    unsigned count, assignments;
+    struct redirect redirects[SHELL_REDIRECTS];
+    unsigned count, assignments, redirect_count;
 };
 
 struct reader {
@@ -119,17 +124,20 @@ static int expand(const struct pipeline *pipeline, const struct shell *shell)
     const char *limit = words + sizeof words;
     const struct token *token;
     struct command *command;
+    struct redirect *redirect;
     size_t name;
     unsigned stage;
 
     for (stage = 0; stage < pipeline->count; ++stage) {
         command = &commands[stage];
-        command->input = 0;
+        command->redirect_count = 0;
         command->count = 0;
         command->assignments = 0;
         for (token = pipeline->stages[stage].first; token != pipeline->stages[stage].end; ++token) {
-            if (token->kind == TOKEN_INPUT) {
-                command->input = out;
+            if (shell_redirect(token->kind)) {
+                redirect = &command->redirects[command->redirect_count++];
+                redirect->path = out;
+                redirect->kind = token->kind;
                 ++token;
             } else {
                 name = shell_name(token->text);
@@ -279,47 +287,96 @@ static unsigned execute(const char *name, char *const args[], char *const enviro
     return failed ? error(name, "cannot execute", 126) : error(name, "command not found", 127);
 }
 
-static int redirect_input(const char *path)
+static int redirect_target(enum token_kind kind)
 {
-    int file = open(path, O_RDONLY);
-    int result;
-
-    if (file == STDIN_FILENO) {
-        return 1;
-    }
-    if (file < 0) {
-        return 0;
-    }
-    result = dup2(file, STDIN_FILENO);
-    close(file);
-    return result >= 0;
+    return kind == TOKEN_INPUT ? STDIN_FILENO : STDOUT_FILENO;
 }
 
-/** Temporarily redirect a builtin so the shell keeps its original stdin. */
+/** Apply redirections in command order after connecting any pipelines. */
+static int apply_redirects(const struct command *command)
+{
+    const struct redirect *entry = command->redirects;
+    const struct redirect *end = entry + command->redirect_count;
+    int target, flags, file, result;
+
+    for (; entry != end; ++entry) {
+        target = redirect_target(entry->kind);
+        flags = target == STDIN_FILENO ? O_RDONLY : O_WRONLY | O_CREAT |
+                (entry->kind == TOKEN_APPEND ? O_APPEND : O_TRUNC);
+        file = open(entry->path, flags, 0666);
+        if (file < 0) {
+            error(entry->path, target == STDIN_FILENO ? "cannot open stdin" : "cannot open stdout", 1);
+            return 0;
+        }
+        if (file != target) {
+            result = dup2(file, target);
+            close(file);
+            if (result < 0) {
+                error(entry->path, "cannot redirect descriptor", 1);
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+#define STREAM_CLOSED (-1)
+#define STREAM_UNUSED (-2)
+#define STREAM_ERROR (-3)
+
+/** Save a stream above the standard descriptors even if another stream is closed. */
+static int save_stream(int target)
+{
+    int copies[3];
+    unsigned count = 0;
+    int fd = dup(target);
+
+    if (fd < 0) {
+        return errno == EBADF ? STREAM_CLOSED : STREAM_ERROR;
+    }
+    while (fd >= 0 && fd <= STDERR_FILENO) {
+        copies[count++] = fd;
+        fd = dup(target);
+    }
+    while (count != 0) {
+        close(copies[--count]);
+    }
+    return fd >= 0 ? fd : STREAM_ERROR;
+}
+
+/** Restore the shell's descriptors after running a builtin in its own process. */
 static unsigned run_builtin(struct shell *shell, const struct command *command, enum builtin kind)
 {
-    int saved;
+    int saved[2] = {STREAM_UNUSED, STREAM_UNUSED};
+    unsigned index;
+    int target;
     unsigned status;
 
-    if (command->input == 0) {
+    if (command->redirect_count == 0) {
         return builtin(shell, command, kind);
     }
-    saved = dup(STDIN_FILENO);
-    if (saved < 0 && errno != EBADF) {
-        return error(0, "cannot save stdin", 1);
-    }
-    if (!redirect_input(command->input)) {
-        if (saved >= 0) {
-            close(saved);
+    for (index = 0; index < command->redirect_count; ++index) {
+        target = redirect_target(command->redirects[index].kind);
+        if (saved[target] == STREAM_UNUSED) {
+            saved[target] = save_stream(target);
+            if (saved[target] == STREAM_ERROR) {
+                for (target = STDIN_FILENO; target <= STDOUT_FILENO; ++target) {
+                    if (saved[target] >= 0) {
+                        close(saved[target]);
+                    }
+                }
+                return error(0, "cannot save standard descriptors", 1);
+            }
         }
-        return error(command->input, "cannot open stdin", 1);
     }
-    status = builtin(shell, command, kind);
-    if (saved >= 0) {
-        dup2(saved, STDIN_FILENO);
-        close(saved);
-    } else {
-        close(STDIN_FILENO);
+    status = apply_redirects(command) ? builtin(shell, command, kind) : 1;
+    for (target = STDIN_FILENO; target <= STDOUT_FILENO; ++target) {
+        if (saved[target] >= 0) {
+            dup2(saved[target], target);
+            close(saved[target]);
+        } else if (saved[target] == STREAM_CLOSED) {
+            close(target);
+        }
     }
     return status;
 }
@@ -354,8 +411,8 @@ static _Noreturn void run_stage(struct shell *shell, unsigned stage, unsigned co
         _exit(error(0, "cannot connect pipeline", 1));
     }
     close_pipes(pipes, count - 1u, upstream, downstream);
-    if (command->input != 0 && !redirect_input(command->input)) {
-        _exit(error(command->input, "cannot open stdin", 1));
+    if (!apply_redirects(command)) {
+        _exit(1);
     }
     if (args[0] != 0 && !assign(command, 1)) {
         _exit(error(0, "cannot set variable", 1));

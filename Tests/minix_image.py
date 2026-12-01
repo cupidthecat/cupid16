@@ -22,7 +22,7 @@ exit 7"""
 
 
 def image(application=None, file_application=None, native_cat=None, libc_application=None,
-          pipe_application=None, native_sh=None):
+          pipe_application=None, native_sh=None, write_application=None):
     disk = bytearray(ZONES * BLOCK)
     struct.pack_into("<6HI2H", disk, BLOCK, 32, ZONES, 1, 1, FIRST_DATA, 0,
                      (7 + 512 + 512 * 512) * BLOCK, 0x138F, 1)
@@ -50,11 +50,15 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
         inode(number, 0o40755, len(data), links, [block])
         zone(block, data)
 
-    def regular_file(number, first_block, mode, data):
+    def regular_file(number, first_block, mode, data, indirect=None):
         blocks = list(range(first_block, first_block + (len(data) + BLOCK - 1) // BLOCK))
+        pointers = blocks
         if len(blocks) > 7:
-            raise ValueError("Fixture file exceeds seven direct blocks")
-        inode(number, mode, len(data), 1, blocks)
+            if indirect is None or blocks[-1] >= indirect or len(blocks) > 7 + 512:
+                raise ValueError("Fixture file exceeds its reserved blocks")
+            zone(indirect, struct.pack(f"<{len(blocks) - 7}H", *blocks[7:]))
+            pointers = blocks[:7] + [indirect]
+        inode(number, mode, len(data), 1, pointers)
         for index, block in enumerate(blocks):
             zone(block, data[index * BLOCK:(index + 1) * BLOCK])
 
@@ -90,9 +94,9 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
         regular_file(24, 82, 0o100644, STREAM)
         etc.append((24, "stream"))
     if native_sh is not None:
-        regular_file(29, 116, 0o100755, native_sh)
+        regular_file(29, 116, 0o100755, native_sh, indirect=148)
         binaries.append((29, "sh"))
-        regular_file(30, 123, 0o100644, SCRIPT)
+        regular_file(30, 149, 0o100644, SCRIPT)
         etc.append((30, "demo"))
     has_bin = len(binaries) > 2
     if has_bin:
@@ -115,6 +119,9 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
     if pipe_application is not None:
         regular_file(28, 109, 0o100755, pipe_application)
         root.append((28, "pipe-check"))
+    if write_application is not None:
+        regular_file(31, 156, 0o100755, write_application)
+        root.append((31, "write-check"))
     directory(1, 5, 5 + has_bin, root)
     directory(2, 18, 2, etc)
     inode(3, 0o100644, len(WELCOME), 1, [1439])
@@ -162,7 +169,8 @@ if __name__ == "__main__":
     parser.add_argument("--libc-app", type=Path)
     parser.add_argument("--pipe-app", type=Path)
     parser.add_argument("--sh", type=Path)
+    parser.add_argument("--write-app", type=Path)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    sources = (args.app, args.file_app, args.cat, args.libc_app, args.pipe_app, args.sh)
+    sources = (args.app, args.file_app, args.cat, args.libc_app, args.pipe_app, args.sh, args.write_app)
     args.output.write_bytes(image(*(path.read_bytes() if path is not None else None for path in sources)))

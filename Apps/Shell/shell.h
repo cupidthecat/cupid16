@@ -8,8 +8,17 @@
 #define SHELL_TOKENS 64u
 #define SHELL_ARGS 16u
 #define SHELL_STAGES 3u
+#define SHELL_REDIRECTS 4u
 
-enum token_kind { TOKEN_END, TOKEN_WORD, TOKEN_INPUT, TOKEN_PIPE, TOKEN_AND, TOKEN_OR, TOKEN_SEMI };
+enum token_kind {
+    TOKEN_END, TOKEN_WORD, TOKEN_INPUT, TOKEN_OUTPUT, TOKEN_APPEND,
+    TOKEN_PIPE, TOKEN_AND, TOKEN_OR, TOKEN_SEMI
+};
+
+static inline int shell_redirect(enum token_kind kind)
+{
+    return kind >= TOKEN_INPUT && kind <= TOKEN_APPEND;
+}
 
 struct token {
     const char *text;
