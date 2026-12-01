@@ -12,6 +12,8 @@ make test
 
 The image is `out/release/cupid16.img`. Use `make debug` to build an image with a boot drive diagnostic, `memtest` for the paragraph allocator, and `schedtest` for the kernel scheduler.
 
+Use `make run-system` to attach the writable root floppy. Enter `runw /bin/sh` at the Cupid16 prompt to start the native shell.
+
 - [Build and test instructions](docs/build.md)
 - [Architecture](docs/architecture.md)
 - [Hardware and compatibility status](docs/support.md)

@@ -82,6 +82,17 @@ For terminal input, press Enter to submit a line and use Backspace or Delete to 
 
 ## Use the native shell
 
+Build the standard root floppy and open it in QEMU with `make run-system`. Enter `runw /bin/sh` at the monitor. The root contains the native commands in `/bin`, a welcome file at `/etc/motd`, and the initial system directories.
+
+`make system` builds `out/release/cupid16.img` and the base root floppy at `out/system/root.img`. The emulator uses a separate writable copy at `out/system/session.img`. Subsequent launches reuse that copy, so rebuilding the base image preserves changes made in the guest. To start again from the base image, move the session image aside before launching QEMU.
+
+To pack files and programs into another root image, pass each host file and absolute guest path to the image builder.
+
+```sh
+python3 Tools/build_minix.py --file Installed/etc/motd /etc/motd \
+  --program out/apps/sh /bin/sh out/custom-root.img
+```
+
 Enter `run /bin/sh` at the monitor to start an interactive shell. Enter `run /bin/sh /etc/demo` to run the script included on the sample floppy. From within the shell, `sh -c 'echo hello | cat'` runs an inline command, and `echo 'echo hello' | sh -s` supplies a command on standard input.
 
 Use `;`, `&&`, and `||` to combine commands on a line. The shell supports simple assignments, `export`, `unset`, single and double quotes, backslash escapes, `$name`, `${name}`, `$?`, `$$`, and positional arguments `$0` through `$9`. A bare command is looked up in `PATH`, which defaults to `/bin`. Use `exit` to return to the monitor, optionally passing a status from 0 to 255.

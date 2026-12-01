@@ -7,6 +7,7 @@ import struct
 from pathlib import Path
 import re
 from select import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -564,6 +565,76 @@ def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, nati
         assert command(serial, "run /bin/ls -d /project").endswith(b"Exit 1\r\n" + PROMPT)
 
 
+def check_system_root(qemu, boot_image, work, root):
+    session = work / "system-session.img"
+    shutil.copyfile(root, session)
+    with boot(qemu, boot_image, session, data_writable=True) as (serial, _):
+        read_prompt(serial)
+        welcome = b"Welcome to Cupid16.\r\n"
+        assert command(serial, "run /bin/cat /etc/motd") == (
+            b"run /bin/cat /etc/motd\r\n" + welcome + b"Exit 0\r\n" + PROMPT
+        )
+        assert command(serial, "run /bin/ls /") == (
+            b"run /bin/ls /\r\nbin\r\nboot\r\ndev\r\netc\r\nhome\r\nlib\r\n"
+            b"mnt\r\nopt\r\nroot\r\nsbin\r\ntmp\r\nusr\r\nvar\r\nExit 0\r\n" + PROMPT
+        )
+        serial.sendall(b"runw /bin/sh\r")
+        shell_prompt = b"sh$ "
+        assert read_console(serial, shell_prompt) == b"runw /bin/sh\r\n" + shell_prompt
+        for line in (b"cd /var", b"mkdir -p state/tmp", b"rmdir state/tmp", b"echo saved > state/run"):
+            serial.sendall(line + b"\r")
+            assert read_console(serial, shell_prompt) == line + b"\r\n" + shell_prompt
+        serial.sendall(b"exit\r")
+        assert read_prompt(serial) == b"exit\r\nExit 0\r\n" + PROMPT
+    with boot(qemu, boot_image, session) as (serial, _):
+        read_prompt(serial)
+        assert command(serial, "cat /var/state/run") == b"cat /var/state/run\r\nsaved\r\n" + PROMPT
+    with boot(qemu, boot_image, root) as (serial, _):
+        read_prompt(serial)
+        assert command(serial, "ls /var") == b"ls /var\r\n.\r\n..\r\n" + PROMPT
+
+
+def check_root_builder(qemu, boot_image, work):
+    builder = [sys.executable, "Tools/build_minix.py"]
+    packed = work / "packed-root.img"
+    source = work / "file"
+    empty = work / "empty"
+    single = 7 * 1024
+    double = (7 + 512) * 1024
+    source.write_bytes(b"D" * single + b"S" * (double - single) + b"double")
+    empty.touch()
+    regular = ["--file", str(source), "/home/data/large"]
+    zero = ["--file", str(empty), "/home/data/empty"]
+    subprocess.run([*builder, *regular, *zero, str(packed)], check=True)
+    expected = packed.read_bytes()
+    subprocess.run([*builder, *zero, *regular, str(packed)], check=True)
+    assert packed.read_bytes() == expected
+
+    for extra, error in (
+        (regular, b"already in use"),
+        (["--file", str(empty), "/home/" + "a" * 31], b"Invalid MINIX path"),
+        (["--file", str(empty), "/home/data/large/child"], b"occupies a parent"),
+    ):
+        result = subprocess.run([*builder, *regular, *extra, str(packed)], capture_output=True)
+        assert result.returncode == 1 and error in result.stderr, result.stderr
+        assert packed.read_bytes() == expected
+
+    source.write_bytes(b"x" * (1440 * 1024))
+    result = subprocess.run([*builder, *regular, str(packed)], capture_output=True)
+    assert result.returncode == 1 and b"no free data zones" in result.stderr, result.stderr
+    assert packed.read_bytes() == expected
+
+    with boot(qemu, boot_image, packed) as (serial, _):
+        read_prompt(serial)
+        assert command(serial, "cat /home/data/empty") == b"cat /home/data/empty\r\n" + PROMPT
+        assert command(serial, "mount") == b"mount\r\n" + PROMPT
+        assert command(serial, "open /home/data/large") == b"open /home/data/large\r\n0\r\n" + PROMPT
+        for offset, data in ((single - 1, b"DS"), (double - 1, b"Sd")):
+            seek = f"seek 0 {offset}"
+            assert command(serial, seek) == seek.encode("ascii") + b"\r\n" + PROMPT
+            assert command(serial, "read 0 2") == b"read 0 2\r\n" + data + PROMPT
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nasm", required=True)
@@ -580,6 +651,7 @@ def main():
     parser.add_argument("--dir-app", type=Path, required=True)
     parser.add_argument("--mkdir", type=Path, required=True)
     parser.add_argument("--rmdir", type=Path, required=True)
+    parser.add_argument("--system-root", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -612,6 +684,10 @@ def main():
                                       args.ls.read_bytes(), args.mkdir.read_bytes(), args.rmdir.read_bytes(),
                                       args.dir_app.read_bytes())
         print("Native mkdir, rmdir, in-use directory checks, and reboot persistence passed in both builds")
+        check_system_root(args.qemu, args.release, work, args.system_root)
+        print("Installed root hierarchy, native commands, and writable session persistence passed")
+        check_root_builder(args.qemu, args.release, work)
+        print("Root image reproducibility, failure handling, and indirect data passed")
 
 
 if __name__ == "__main__":
