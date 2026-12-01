@@ -15,8 +15,8 @@ extern task_init, task_dispatch, task_finish
 extern arena_test, task_test
 %endif
 
-; DL holds the BIOS boot drive at offset zero. Mask interrupts while setting
-; up the kernel stack, clearing BSS and installing the interrupt handlers.
+; DL holds the BIOS boot drive and DH holds the boot flags. Mask interrupts
+; while setting up the stack, clearing BSS and installing interrupt handlers.
 ; The console starts after the kernel has initialized the arena.
 entry:
     cli
@@ -31,6 +31,13 @@ entry:
     mov cx, __bss_size
     rep stosb
     mov [boot_drive], dl
+    mov [volume_drive], dl
+    test dh, BOOT_SYSTEM_VOLUME
+    jnz .system_drive
+    xor byte [volume_drive], 1
+.system_drive:
+    and dh, BOOT_SYSTEM_VOLUME
+    mov [boot_flags], dh
     call task_init
     call timer_install
     call exec_install
@@ -57,6 +64,9 @@ entry:
     call console_hex_byte
     call console_newline
 %endif
+    test byte [boot_flags], BOOT_SYSTEM_VOLUME
+    jz monitor
+    call filesystem_start
     jmp monitor
 
 section .text
@@ -81,6 +91,8 @@ debug_banner: db "Debug build. Boot drive 0x", 0
 
 section .bss
 boot_drive: resb 1
+volume_drive: resb 1
+boot_flags: resb 1
 conventional_kib: resw 1
 
 section .note.GNU-stack noalloc

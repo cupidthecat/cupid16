@@ -45,12 +45,13 @@ def qmp(stream, execute, **arguments):
 
 
 @contextmanager
-def boot(qemu, image, data_image=None, data_writable=False):
+def boot(qemu, image, data_image=None, data_writable=False, system_writable=False):
     with listen() as serial, listen() as monitor, TemporaryFile() as errors:
+        system_read_only = "off" if system_writable else "on"
         args = [
             qemu, "-machine", "pc", "-m", "4", "-display", "none", "-no-reboot",
             "-boot", "order=a", "-drive",
-            f"file={image},if=floppy,format=raw,readonly=on",
+            f"file={image},if=floppy,format=raw,readonly={system_read_only}",
             "-serial", qemu_address(serial), "-qmp", qemu_address(monitor),
         ]
         if data_image is not None:
@@ -172,14 +173,18 @@ def check_corruption(qemu, good_image, work):
     data[512] ^= 1
     corrupt = work / "corrupt.img"
     corrupt.write_bytes(data)
-    with boot(qemu, corrupt) as (_, monitor):
+    check_boot_message(qemu, corrupt, work, b"Cupid16: kernel checksum failed")
+
+
+def check_boot_message(qemu, image, work, message):
+    with boot(qemu, image) as (_, monitor):
         deadline = time.monotonic() + TIMEOUT
         while time.monotonic() < deadline:
             screen = display_memory(monitor, work / "vga.bin")
-            if b"Cupid16: kernel checksum failed" in screen:
+            if message in screen:
                 return
             time.sleep(0.1)
-    raise AssertionError("The loader did not display the checksum error")
+    raise AssertionError(f"The loader did not display {message!r}")
 
 
 def build_image(nasm, kernel, image, check=True):
@@ -595,6 +600,112 @@ def check_system_root(qemu, boot_image, work, root):
         assert command(serial, "ls /var") == b"ls /var\r\n.\r\n..\r\n" + PROMPT
 
 
+def check_system_boot(qemu, image, work, debug=False):
+    session = work / "boot-session.img"
+    shutil.copyfile(image, session)
+    shell_prompt = b"sh$ "
+    with boot(qemu, session, system_writable=True) as (serial, _):
+        banner = read_console(serial, shell_prompt)
+        assert (b"Debug build. Boot drive 0x00" in banner) == debug, banner
+        serial.sendall(b"cat /etc/motd\r")
+        assert read_console(serial, shell_prompt) == (
+            b"cat /etc/motd\r\nWelcome to Cupid16.\r\n" + shell_prompt
+        )
+        serial.sendall(b"echo stored > /var/saved\r")
+        assert read_console(serial, shell_prompt) == b"echo stored > /var/saved\r\n" + shell_prompt
+        serial.sendall(b"exit 12\r")
+        assert read_prompt(serial) == b"exit 12\r\nExit 12\r\n" + PROMPT
+        assert command(serial, "cat /var/saved") == b"cat /var/saved\r\nstored\r\n" + PROMPT
+    with boot(qemu, session) as (serial, _):
+        read_console(serial, shell_prompt)
+        serial.sendall(b"cat /var/saved\r")
+        assert read_console(serial, shell_prompt) == b"cat /var/saved\r\nstored\r\n" + shell_prompt
+
+
+def system_inode(data, number):
+    imap, zmap = struct.unpack_from("<HH", data, 1028)
+    return (2 + imap + zmap) * 1024 + (number - 1) * 32
+
+
+def system_pointers(data, inode):
+    size = struct.unpack_from("<I", data, inode + 4)[0]
+    blocks = (size + 1023) // 1024
+    direct = [inode + 14 + index * 2 for index in range(min(blocks, 7))]
+    if blocks <= 7:
+        return direct
+    table = struct.unpack_from("<H", data, inode + 28)[0] * 1024
+    return direct + [table + index * 2 for index in range(blocks - 7)]
+
+
+def system_entry(data, directory, name):
+    for pointer in system_pointers(data, directory):
+        start = struct.unpack_from("<H", data, pointer)[0] * 1024
+        for offset in range(start, start + 1024, 32):
+            number, component = struct.unpack_from("<H30s", data, offset)
+            if number and component.rstrip(b"\0") == name:
+                return number, offset
+    raise AssertionError(f"Missing fixture entry {name!r}")
+
+
+def check_system_layout(qemu, nasm, image, shell, work):
+    fixture = work / "fragmented.img"
+    core = work / "large-system-kernel.bin"
+    core.write_bytes(image.with_name("kernel.bin").read_bytes().ljust(96 * 512 - 1, b"\x01"))
+    empty = work / "empty"
+    empty.touch()
+    args = [sys.executable, "Tools/build_minix.py", "--nasm", nasm, "--kernel", str(core),
+            "--program", str(shell), "/bin/sh"]
+    for index in range(224):
+        args.extend(("--file", str(empty), f"/boot/a{index:03}"))
+    subprocess.run([*args, str(fixture)], check=True)
+    data = bytearray(fixture.read_bytes())
+    assert len(data) == 1440 * 1024 and data[510:512] == b"\x55\xaa"
+
+    boot_directory, _ = system_entry(data, system_inode(data, 1), b"boot")
+    boot_inode = system_inode(data, boot_directory)
+    kernel, name_offset = system_entry(data, boot_inode, b"kernel")
+    pointers = system_pointers(data, boot_inode)
+    assert len(pointers) == 8 and name_offset // 1024 == struct.unpack_from("<H", data, pointers[-1])[0]
+    offsets = system_pointers(data, system_inode(data, kernel))
+    assert len(offsets) == 48
+    first_zone = struct.unpack_from("<H", data, 1032)[0]
+    zone_map = (2 + struct.unpack_from("<H", data, 1028)[0]) * 1024
+
+    # Move every kernel block across tracks in reverse sector order.
+    for index, pointer in enumerate(offsets):
+        source = struct.unpack_from("<H", data, pointer)[0]
+        target = 1400 - 3 * index
+        old_bit, new_bit = source - first_zone + 1, target - first_zone + 1
+        assert not data[zone_map + new_bit // 8] & (1 << (new_bit % 8))
+        data[target * 1024:(target + 1) * 1024] = data[source * 1024:(source + 1) * 1024]
+        data[source * 1024:(source + 1) * 1024] = bytes(1024)
+        data[zone_map + old_bit // 8] &= ~(1 << (old_bit % 8))
+        data[zone_map + new_bit // 8] |= 1 << (new_bit % 8)
+        struct.pack_into("<H", data, pointer, target)
+    fixture.write_bytes(data)
+    with boot(qemu, fixture) as (serial, _):
+        read_console(serial, b"sh$ ")
+
+    bin_directory, _ = system_entry(data, system_inode(data, 1), b"bin")
+    _, shell_name = system_entry(data, system_inode(data, bin_directory), b"sh")
+    data[shell_name + 2] = ord("x")
+    fixture.write_bytes(data)
+    with boot(qemu, fixture) as (serial, _):
+        assert b"Path not found.\r\n" in read_prompt(serial)
+        assert b"xh\r\n" in command(serial, "ls /bin")
+        assert b"Free paragraphs:" in command(serial, "arena")
+
+    data[1400 * 1024] ^= 1
+    fixture.write_bytes(data)
+    check_boot_message(qemu, fixture, work, b"Cupid16: kernel checksum failed")
+    data[name_offset + 2] = ord("x")
+    fixture.write_bytes(data)
+    check_boot_message(qemu, fixture, work, b"Cupid16: /boot/kernel missing")
+    data[520] ^= 1
+    fixture.write_bytes(data)
+    check_boot_message(qemu, fixture, work, b"Cupid16: boot block checksum failed")
+
+
 def check_root_builder(qemu, boot_image, work):
     builder = [sys.executable, "Tools/build_minix.py"]
     packed = work / "packed-root.img"
@@ -749,6 +860,8 @@ def main():
     parser.add_argument("--mkdir", type=Path, required=True)
     parser.add_argument("--rmdir", type=Path, required=True)
     parser.add_argument("--system-root", type=Path, required=True)
+    parser.add_argument("--system-release", type=Path, required=True)
+    parser.add_argument("--system-debug", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -758,6 +871,10 @@ def main():
     print("Debug console, paragraph allocator, and scheduler tests passed")
     with TemporaryDirectory(prefix="cupid16-") as temporary:
         work = Path(temporary)
+        check_system_boot(args.qemu, args.system_release, work)
+        check_system_boot(args.qemu, args.system_debug, work, debug=True)
+        check_system_layout(args.qemu, args.nasm, args.system_release, args.sh, work)
+        print("Single-floppy shell, recovery, fragmented boot and reboot persistence passed")
         check_layout(args.nasm, args.qemu, args.release, work)
         print("Image layout, reproducibility, and multi-track loading passed")
         check_corruption(args.qemu, args.release, work)

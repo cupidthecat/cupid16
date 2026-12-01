@@ -1,10 +1,10 @@
 ; Near cdecl adapters between the monitor command table and the filesystem.
 
-global boot_drive, console_file_byte, console_file_number
+global volume_drive, console_file_byte, console_file_number
 extern filesystem_command, filesystem_append
 extern filesystem_mount, filesystem_unmount, filesystem_open
 extern filesystem_read, filesystem_seek, filesystem_close
-extern filesystem_run
+extern filesystem_run, filesystem_start
 
 ; Write the low byte of the stack argument with DS addressing kernel data.
 ; The console routine may change AX and the flags.

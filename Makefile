@@ -18,7 +18,7 @@ TARGET_CFLAGS := -march=i286 -mtune=i286 -mcmodel=small -mcdecl \
 KERNEL_CFLAGS := $(TARGET_CFLAGS) -I Kernel -I FileSystems
 APP_CFLAGS := $(TARGET_CFLAGS) -I LibC/include
 
-.PHONY: all image release debug sdk apps system test run run-system
+.PHONY: all image release debug sdk apps system test run run-system run-system-legacy
 
 all: release
 image: release
@@ -26,11 +26,18 @@ release: out/release/cupid16.img
 debug: out/debug/cupid16.img
 sdk: out/sdk/crt0.o out/sdk/libc.a
 apps: $(NATIVE_BINARIES)
-system: release out/system/root.img
+system: release out/release/system.img out/system/root.img
 
 out/system/root.img: Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) Makefile
 	$(PYTHON) Tools/build_minix.py --file Installed/etc/motd /etc/motd \
 		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
+
+out/%/system.img: out/%/kernel.bin Boot/minix.asm Include/boot.inc Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) Makefile
+	$(PYTHON) Tools/build_minix.py --nasm "$(NASM)" --kernel $< --file Installed/etc/motd /etc/motd \
+		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
+
+out/system/boot-session.img: | out/release/system.img
+	$(PYTHON) -c "from pathlib import Path; from shutil import copyfile; Path('$(@D)').mkdir(parents=True, exist_ok=True); copyfile('$|', '$@')"
 
 out/system/session.img: | out/system/root.img
 	$(PYTHON) -c "from shutil import copyfile; copyfile('$|', '$@')"
@@ -174,16 +181,20 @@ out/host/file-app.aout: Tests/file_app.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(NASM) -f bin -o $@ $<
 
-test: system debug out/host/minix-test out/host/app.aout out/host/file-app.aout out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout
+test: system debug out/debug/system.img out/host/minix-test out/host/app.aout out/host/file-app.aout out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
 		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat --sh out/apps/sh --ls out/apps/ls \
 		--libc-app out/host/libc-app.aout --pipe-app out/host/pipe-app.aout --write-app out/host/write-app.aout \
 		--dir-app out/host/dir-app.aout --mkdir out/apps/mkdir --rmdir out/apps/rmdir --system-root out/system/root.img \
+		--system-release out/release/system.img --system-debug out/debug/system.img \
 		out/release/cupid16.img out/debug/cupid16.img
 
 run: release
 	$(QEMU) -boot order=a -drive file=out/release/cupid16.img,if=floppy,format=raw,readonly=on \
 		$(if $(DATA_FLOPPY),$(DATA_FLOPPY_DRIVE)) -serial stdio
 
-run-system: system out/system/session.img
+run-system: out/system/boot-session.img
+	$(QEMU) -boot order=a -drive file=$<,if=floppy,format=raw -serial stdio
+
+run-system-legacy: release out/system/session.img
 	$(MAKE) run DATA_FLOPPY=out/system/session.img DATA_FLOPPY_WRITE=1

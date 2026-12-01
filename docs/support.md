@@ -27,7 +27,7 @@ To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS 
 | Area | Status | Evidence or next check |
 | --- | --- | --- |
 | Raw 1.44 MB floppy layout | Verified | QEMU covers deterministic packing, multi-track reads, and payload corruption. |
-| Installed MINIX root floppy | Partially verified | QEMU runs the installed commands and reads changes after reboot from a separate writable image. Booting directly from the root filesystem and hard disk installation are pending. |
+| Bootable MINIX system floppy | Verified in QEMU | Both builds load `/boot/kernel`, start the shell and keep its writes across reboot. Tests cover fragmented kernel zones, indirect directory blocks and recovery after a failed shell launch. |
 | MINIX V1 with 30-byte names | Partially verified | QEMU verifies file creation, appends past the direct blocks, and persistence after reboot. Host tests cover directory growth and interrupted updates through indirect blocks. |
 | VFS and file descriptors | Partially verified | Console mounts and foreground applications have separate descriptor tables. QEMU checks independent positions, file limits, cleanup after exit, and live file sizes across writable and read-only handles. |
 | MBR, FAT12 and FAT16 | Not started | Test fixtures, format limits, malformed metadata, and persistence across reboot. |
