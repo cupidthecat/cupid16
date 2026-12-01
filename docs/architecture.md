@@ -10,6 +10,8 @@ The entry code clears the linker's BSS range before calling C. The small memory 
 
 The kernel installs an IRQ0 handler through the real-mode interrupt vector table. It increments a 32-bit counter and calls the BIOS handler for clock maintenance and the PIC acknowledgment. After the BIOS returns, the handler dispatches a saved kernel frame or a saved application frame according to the interrupted code and stack segments. The diagnostic console uses BIOS keyboard and text video services and a polled COM1 UART if the BIOS reports a serial base address.
 
+Before opening the native shell, startup reads the BIOS Shift state and checks `/etc/boot.conf`. A held Shift key enters the recovery monitor before the first mount. Startup reads the configuration through a temporary read-only mount. The monitor remains available when the configuration is invalid, recovery is selected, or the shell exits.
+
 ## Kernel and drivers
 
 The planned kernel is modular and monolithic. Keep interrupt entry, context switching, port I/O, and segment manipulation in architecture code. Use freestanding C for subsystem policy where the toolchain and memory model permit it. Compile every baseline component for the 80286. Treat bus addresses, segment values, near pointers, and far pointers as distinct values, and use explicit byte layouts for disk and ABI structures.
@@ -70,7 +72,7 @@ The installed hierarchy uses `/boot`, `/bin`, `/sbin`, `/dev`, `/etc`, `/home`, 
 
 ## Graphics and the desktop
 
-Split VGA access, drawing, window management, controls, and desktop applications. Use clipped graphics regions and invalidate exposed areas on window changes. Draw incremental updates so ordinary desktop operation can fit without a full-screen back buffer. Start with 640Ãƒâ€”480 planar graphics for the desktop and add 320Ãƒâ€”200 indexed graphics for applications.
+Split VGA access, drawing, window management, controls, and desktop applications. Use clipped graphics regions and invalidate exposed areas on window changes. Draw incremental updates so ordinary desktop operation can fit without a full-screen back buffer. Start with 640×480 planar graphics for the desktop and add 320×200 indexed graphics for applications.
 
 Route input through event queues and give windows explicit focus and capture. Use class metadata and message dispatch for controls. Let several programs share read-only fonts and load their interface and bitmap resources on demand. Test keyboard navigation and overlapping windows before integrating the launcher, file manager, settings, editor, and other desktop applications.
 

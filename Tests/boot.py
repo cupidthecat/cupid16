@@ -1,4 +1,4 @@
-"""Boot floppy images and check the console, IRQ0, and loader errors."""
+"""Boot floppy and hard disk images and check the kernel and native programs."""
 
 import argparse
 from contextlib import contextmanager
@@ -47,20 +47,25 @@ def qmp(stream, execute, **arguments):
 
 @contextmanager
 def boot(qemu, image, data_image=None, data_writable=False, system_writable=False,
-         disk_geometry=None):
+         disk_geometry=None, first_floppy=None):
     with listen() as serial, listen() as monitor, TemporaryFile() as errors:
         system_read_only = "off" if system_writable else "on"
         args = [
             qemu, "-machine", "pc", "-m", "4", "-display", "none", "-no-reboot",
             "-serial", qemu_address(serial), "-qmp", qemu_address(monitor),
         ]
+        boot_order = "a" if first_floppy or disk_geometry is None else "c"
+        args.extend(["-boot", f"order={boot_order}"])
+        if first_floppy:
+            args.extend(["-drive", f"file={first_floppy},if=floppy,index=0,format=raw,readonly=on"])
         if disk_geometry is None:
-            args.extend(["-boot", "order=a", "-drive",
-                         f"file={image},if=floppy,format=raw,readonly={system_read_only}"])
+            index = 1 if first_floppy else 0
+            args.extend(["-drive",
+                         f"file={image},if=floppy,index={index},format=raw,readonly={system_read_only}"])
         else:
             cylinders, heads, track = disk_geometry
             snapshot = "" if system_writable else ",snapshot=on"
-            args.extend(["-boot", "order=c", "-drive",
+            args.extend(["-drive",
                          f"file={image},if=none,id=system,format=raw{snapshot}",
                          "-device", f"ide-hd,drive=system,cyls={cylinders},heads={heads},secs={track},"
                                     "bios-chs-trans=none"])
@@ -112,12 +117,12 @@ def read_prompt(serial):
     return read_console(serial, PROMPT)
 
 
+def key_event(key, down):
+    return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}
+
+
 def type_keys(monitor, *keys):
-    events = [
-        {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}
-        for key in keys
-        for down in (True, False)
-    ]
+    events = [key_event(key, down) for key in keys for down in (True, False)]
     qmp(monitor, "input-send-event", events=events)
 
 
@@ -186,15 +191,18 @@ def check_corruption(qemu, good_image, work):
     check_boot_message(qemu, corrupt, work, b"Cupid16: kernel checksum failed")
 
 
+def wait_for_video(monitor, work, message):
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        if message in display_memory(monitor, work / "vga.bin"):
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"The loader did not display {message!r}")
+
+
 def check_boot_message(qemu, image, work, message, disk_geometry=None):
     with boot(qemu, image, disk_geometry=disk_geometry) as (_, monitor):
-        deadline = time.monotonic() + TIMEOUT
-        while time.monotonic() < deadline:
-            screen = display_memory(monitor, work / "vga.bin")
-            if message in screen:
-                return
-            time.sleep(0.1)
-    raise AssertionError(f"The loader did not display {message!r}")
+        wait_for_video(monitor, work, message)
 
 
 def build_image(nasm, kernel, image, check=True):
@@ -634,6 +642,60 @@ def check_system_boot(qemu, image, work, debug=False, disk_geometry=None):
 
     return session
 
+def check_startup_modes(qemu, nasm, work, image, shell, disk_geometry=None):
+    settings = work / "boot.conf"
+    fixture = work / "startup.img"
+    shell_prompt = b"sh$ "
+    invalid = b"Use mode=console or mode=recovery in /etc/boot.conf.\r\n"
+    builder = [sys.executable, "Tools/build_minix.py", "--nasm", nasm,
+               "--kernel", str(image.with_name("kernel.bin")), "--program", str(shell), "/bin/sh"]
+    if disk_geometry:
+        builder.append("--hard-disk")
+    boot_sector = work / "shift-loader.bin"
+    drive = "0x80" if disk_geometry else "1"
+    subprocess.run([nasm, "-f", "bin", f"-DTARGET_DRIVE={drive}", "-o", str(boot_sector),
+                    "Tests/recovery_boot.asm"], check=True)
+    first_floppy = work / "shift-loader.img"
+    first_floppy.write_bytes(boot_sector.read_bytes().ljust(1440 * 1024, b"\0"))
+
+    subprocess.run([*builder, str(fixture)], check=True)
+    with boot(qemu, fixture, disk_geometry=disk_geometry) as (serial, _):
+        assert read_console(serial, shell_prompt).endswith(shell_prompt)
+    settings.touch()
+    subprocess.run([*builder, "--file", str(settings), "/etc/boot.conf/entry", str(fixture)], check=True)
+    with boot(qemu, fixture, disk_geometry=disk_geometry) as (serial, _):
+        assert read_prompt(serial).endswith(b"Not a regular file.\r\n" + PROMPT)
+
+    for content, message in (
+        (b"", invalid),
+        (b"mode=recovery\r\n", b"Recovery selected in /etc/boot.conf.\r\n"),
+        (b"mode=bad\n", invalid),
+        (b"mode=console\0", invalid),
+        (b"mode=console" + b" " * 20 + b"x", invalid),
+    ):
+        settings.write_bytes(content)
+        subprocess.run([*builder, "--file", str(settings), "/etc/boot.conf", str(fixture)], check=True)
+        with boot(qemu, fixture, disk_geometry=disk_geometry) as (serial, _):
+            assert read_prompt(serial).endswith(message + PROMPT)
+
+    with boot(qemu, fixture, disk_geometry=disk_geometry, first_floppy=first_floppy,
+              system_writable=True) as (serial, monitor):
+        wait_for_video(monitor, work, b"Waiting for Shift")
+        key = "shift_r" if disk_geometry else "shift"
+        qmp(monitor, "input-send-event", events=[key_event(key, True)])
+        try:
+            assert read_prompt(serial).endswith(b"Recovery selected at the keyboard.\r\n" + PROMPT)
+        finally:
+            qmp(monitor, "input-send-event", events=[key_event(key, False)])
+        serial.sendall(b"runw /bin/sh\r")
+        assert read_console(serial, shell_prompt).endswith(shell_prompt)
+        serial.sendall(b"echo mode=console > /etc/boot.conf\r")
+        assert read_console(serial, shell_prompt) == b"echo mode=console > /etc/boot.conf\r\n" + shell_prompt
+        assert command(serial, "exit").endswith(b"Exit 0\r\n" + PROMPT)
+    with boot(qemu, fixture, disk_geometry=disk_geometry) as (serial, _):
+        assert read_console(serial, shell_prompt).endswith(shell_prompt)
+
+
 def system_inode(data, number):
     imap, zmap = struct.unpack_from("<HH", data, 1028)
     return (2 + imap + zmap) * 1024 + (number - 1) * 32
@@ -953,6 +1015,10 @@ def main():
                           disk_geometry=HARD_DISK_GEOMETRY)
         check_hard_disk_layout(args.qemu, args.hard_disk_release, work)
         print("Hard disk boot, BIOS geometry, partition bounds and reboot persistence passed")
+        check_startup_modes(args.qemu, args.nasm, work, args.system_release, args.sh)
+        check_startup_modes(args.qemu, args.nasm, work, args.hard_disk_release, args.sh,
+                            disk_geometry=HARD_DISK_GEOMETRY)
+        print("Startup configuration, keyboard recovery and boot-volume repair passed")
         check_layout(args.nasm, args.qemu, args.release, work)
         print("Image layout, reproducibility, and multi-track loading passed")
         check_corruption(args.qemu, args.release, work)

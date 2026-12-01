@@ -79,6 +79,20 @@ entry:
 %endif
     test byte [boot_flags], BOOT_SYSTEM_VOLUME
     jz monitor
+
+    ; A held Shift key opens the monitor without reading the startup file.
+    mov ah, 2
+    push ds
+    push es
+    int 0x16
+    pop es
+    pop ds
+    test al, 3                     ; The BIOS reports left and right Shift here.
+    jz .configured_start
+    mov si, recovery_override
+    call console_print
+    jmp monitor
+.configured_start:
     call filesystem_start
     jmp monitor
 
@@ -98,6 +112,7 @@ section .text
 
 section .rodata
 banner: db "Cupid16 real-mode console", 13, 10, "Type help for commands.", 13, 10, 0
+recovery_override: db "Recovery selected at the keyboard.", 13, 10, 0
 %if DEBUG_BUILD
 debug_banner: db "Debug build. Boot drive 0x", 0
 %endif

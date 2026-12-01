@@ -611,6 +611,60 @@ void filesystem_run(char *text, uint16_t writable) {
 }
 
 /**
+ * @brief Read the optional startup mode from the boot volume.
+ *
+ * @return One to start the shell, or zero to remain at the monitor.
+ */
+static uint16_t start_console(void) {
+    static const char startup[] = "/etc/boot.conf";
+    static const char console[] = "mode=console";
+    static const char recovery[] = "mode=recovery";
+    uint16_t descriptor;
+    uint16_t count;
+    enum minix_status mounted = mount_data(0);
+    enum vfs_status status;
+
+    if (mounted != MINIX_OK) {
+        report_status(mounted);
+        return 0;
+    }
+    status = vfs_open(&open_files, startup, &descriptor);
+    if (status == VFS_NOT_FOUND) {
+        vfs_unmount(&open_files);
+        return 1;
+    }
+    if (status == VFS_OK) {
+        status = vfs_read(&open_files, descriptor, file_buffer, sizeof recovery + 2u, &count);
+        vfs_close(&open_files, descriptor);
+    }
+    vfs_unmount(&open_files);
+    if (status != VFS_OK && status != VFS_END) {
+        report_vfs_status(status);
+        return 0;
+    }
+
+    if (status == VFS_OK) {
+        if (count != 0 && file_buffer[count - 1] == '\n') {
+            --count;
+            if (count != 0 && file_buffer[count - 1] == '\r') {
+                --count;
+            }
+        }
+        // Check the length so a truncated line or embedded NUL cannot match.
+        file_buffer[count] = 0;
+        if (count == sizeof console - 1u && same_word((const char *)file_buffer, console)) {
+            return 1;
+        }
+        if (count == sizeof recovery - 1u && same_word((const char *)file_buffer, recovery)) {
+            print("Recovery selected in /etc/boot.conf.\r\n");
+            return 0;
+        }
+    }
+    print("Use mode=console or mode=recovery in /etc/boot.conf.\r\n");
+    return 0;
+}
+
+/**
  * @brief Start the interactive shell with writable access to the boot volume.
  *
  * The caller resumes the monitor after an exit or any launch failure.
@@ -618,5 +672,7 @@ void filesystem_run(char *text, uint16_t writable) {
 void filesystem_start(void) {
     const char *const argv[] = {"/bin/sh"};
 
-    run_program(argv, 1, 1);
+    if (start_console()) {
+        run_program(argv, 1, 1);
+    }
 }
