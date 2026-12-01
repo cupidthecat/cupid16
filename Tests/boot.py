@@ -322,9 +322,10 @@ def check_terminal_input(serial, monitor):
     assert read_prompt(serial) == line + b"\r\nExit 0\r\n" + PROMPT
 
 
-def check_native_apps(qemu, boot_image, work, native_cat, libc_application):
+def check_native_apps(qemu, boot_image, work, native_cat, libc_application, application):
     data_disk = work / "native-apps.img"
-    contents = minix_image.image(native_cat=native_cat, libc_application=libc_application)
+    contents = minix_image.image(application=application, native_cat=native_cat,
+                                 libc_application=libc_application)
     data_disk.write_bytes(contents)
     with boot(qemu, boot_image, data_disk) as (serial, monitor):
         read_prompt(serial)
@@ -362,6 +363,25 @@ def check_native_apps(qemu, boot_image, work, native_cat, libc_application):
         assert command(serial, "run /heap-wide wide") == (
             b"run /heap-wide wide\r\nWide heap passed\r\nNative heap passed\r\nExit 0\r\n" + PROMPT
         )
+        assert command(serial, "mount") == b"mount\r\n" + PROMPT
+        assert command(serial, "open /etc/welcome") == b"open /etc/welcome\r\n0\r\n" + PROMPT
+        assert command(serial, "read 0 2") == b"read 0 2\r\nWe" + PROMPT
+        assert command(serial, "run /libc-check exec") == (
+            b"run /libc-check exec\r\nExec failure checks passed\r\nExec replacement passed\r\nExit 41\r\n"
+            + PROMPT
+        )
+        assert command(serial, "read 0 2") == b"read 0 2\r\nlc" + PROMPT
+        assert command(serial, "close 0") == b"close 0\r\n" + PROMPT
+        assert command(serial, "umount") == b"umount\r\n" + PROMPT
+        assert command(serial, "run /libc-check exec-distinct") == (
+            b"run /libc-check exec-distinct\r\nHello, Cupid16\r\nExit 37\r\n" + PROMPT
+        )
+        serial.sendall(b"run /libc-check exec-empty\r")
+        assert read_console(serial, b"Exec input ready\r\n") == (
+            b"run /libc-check exec-empty\r\nExec input ready\r\n"
+        )
+        serial.sendall(b"abcd\r")
+        assert read_prompt(serial) == b"abcd\r\nEmpty startup vectors passed\r\nExit 0\r\n" + PROMPT
         check_terminal_input(serial, monitor)
         serial.sendall(b"arena\n")
         assert read_prompt(serial) == arena
@@ -393,8 +413,9 @@ def main():
         check_files(args.qemu, args.release, work, args.minix_check, args.app.read_bytes(),
                     args.file_app.read_bytes())
         print("MINIX file commands, a.out execution, native file syscalls, and reboot persistence passed")
-        check_native_apps(args.qemu, args.release, work, args.cat.read_bytes(), args.libc_app.read_bytes())
-        print("Native C startup, heap, file and terminal reads, and cat passed")
+        check_native_apps(args.qemu, args.release, work, args.cat.read_bytes(),
+                          args.libc_app.read_bytes(), args.app.read_bytes())
+        print("Native C startup, heap, exec replacement, file and terminal reads, and cat passed")
 
 
 if __name__ == "__main__":

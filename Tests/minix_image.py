@@ -93,6 +93,8 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
         struct.pack_into("<H", wide, 24, 0xFFF0)
         regular_file(26, 95, 0o100755, wide)
         root.append((26, "heap-wide"))
+        regular_file(27, 102, 0o100755, libc_application[:-1])
+        root.append((27, "exec-short"))
     directory(1, 5, 5 + (native_cat is not None), root)
     directory(2, 18, 2, etc)
     inode(3, 0o100644, len(WELCOME), 1, [1439])

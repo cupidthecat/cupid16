@@ -1,4 +1,4 @@
-global exec_copy_to, exec_copy_from, exec_clear, exec_enter
+global exec_copy_to, exec_copy_from, exec_copy_between, exec_clear, exec_enter, exec_restart
 extern exec_syscall
 
 struc app_frame
@@ -70,6 +70,30 @@ exec_copy_from:
     pop bp
     ret
 
+; Copy bytes between two disjoint program segments.
+; Stack arguments are destination segment and offset, source segment and
+; offset, then the byte count.
+exec_copy_between:
+    push bp
+    mov bp, sp
+    push si
+    push di
+    push ds
+    push es
+    mov es, [bp + 4]
+    mov di, [bp + 6]
+    mov ds, [bp + 8]
+    mov si, [bp + 10]
+    mov cx, [bp + 12]
+    cld
+    rep movsb
+    pop es
+    pop ds
+    pop di
+    pop si
+    pop bp
+    ret
+
 ; Clear the program's data, BSS, heap and stack before loading its image.
 exec_clear:
     push bp
@@ -100,6 +124,15 @@ exec_enter:
     push si
     push di
     mov [exec_kernel_sp], sp
+    jmp enter_image
+
+; Enter a replacement from the kernel stack. Keep the original console frame
+; so the replacement's eventual exit returns to the same caller.
+exec_restart:
+    cli
+    push bp
+    mov bp, sp
+enter_image:
     mov bx, [bp + 4]
     mov ax, [bp + 6]
     mov si, [bp + 8]

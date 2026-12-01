@@ -89,15 +89,17 @@ out/%/cupid16.img: out/%/kernel.bin Boot/floppy.asm Include/boot.inc Tools/build
 .DELETE_ON_ERROR:
 -include $(wildcard out/release/*.d out/debug/*.d out/sdk/*.d out/apps/*.d out/host/*.d)
 
-out/sdk/crt0.o out/sdk/syscalls.o: out/sdk/%.o: LibC/%.asm Makefile
+out/sdk/crt0.o out/sdk/syscalls.o out/sdk/memory.o: out/sdk/%.o: LibC/%.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(NASM) -f elf32 -o $@ $<
+	$(NASM) -I Include/ -f elf32 -o $@ $<
 
-out/sdk/seek.o out/sdk/break.o out/sdk/heap.o: out/sdk/%.o: LibC/%.c Makefile
+out/sdk/memory.o: Include/near_memory.inc
+
+out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o: out/sdk/%.o: LibC/%.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o out/sdk/break.o out/sdk/heap.o
+out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/memory.o
 	$(AR16) rcsD $@ $^
 
 out/apps/cat.o: Apps/cat.c Makefile
