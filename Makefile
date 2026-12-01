@@ -215,7 +215,7 @@ out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o: out/apps/fat-%.o: A
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
 DESKTOP_OBJECTS := out/apps/Desktop/main.o out/apps/Desktop/Files/files.o \
-                   out/apps/Desktop/Controls/text_field.o
+                   out/apps/Desktop/Controls/text_field.o out/apps/Desktop/Clock/dial.o
 
 $(DESKTOP_OBJECTS): out/apps/%.o: Apps/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"

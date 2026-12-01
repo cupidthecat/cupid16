@@ -20,8 +20,10 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | Arrow keys | Move among icons. Up and Down move through lists and scroll the preview. |
 | Page Up or Page Down | Move to the previous or next page in Files. |
 | Enter or Backspace | In Files, open the selection or go to the parent directory. |
-| R | Refresh the UTC reading in Clock. |
+| R | Read the hardware clock immediately when Clock has focus. |
 | Escape | Dismiss an open menu or return to the shell. |
+
+Clock shows an analog face beside the UTC time and date. The hands and the digital reading advance while you work or leave the desktop idle. Minimizing or closing Clock stops its timer.
 
 Files opens in Icons view, sorted by name. Click Display or press F7 to switch to Names Only or Names and Details. The details view shows file sizes in bytes and UTC modification dates. The view follows you between folders, and changing it keeps the same page and selection.
 

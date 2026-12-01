@@ -47,6 +47,42 @@ def expect_pixels(monitor, screenshot, expected):
         time.sleep(0.05)
 
 
+def check_clock(monitor, screenshot):
+    # The guest starts at 12:34 UTC. The hour hand should already be past twelve.
+    expect_pixels(monitor, screenshot, {
+        (465, 78): BLACK, (507, 120): BLACK, (470, 100): BLUE, (451, 152): BLACK,
+    })
+    metrics, glyphs = load_font(Path("Resources/Fonts/console.glyphs"))
+    width, _, advance = metrics[:3]
+    date = {}
+    for column, char in enumerate("2000-02-29"):
+        for dy, bits in enumerate(glyphs[ord(char)]):
+            for dx in range(width):
+                date[516 + advance * column + dx, 124 + dy] = (
+                    BLACK if bits & (0x80 >> dx) else PAPER)
+    expect_pixels(monitor, screenshot, date)
+
+    # Sample the second hand and the seconds field without sending any input.
+    previous = None
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        width, _, pixels = dump(monitor, screenshot)
+        hand = set()
+        for y in range(82, 159):
+            for x in range(427, 504):
+                offset = (width * y + x) * 3
+                if pixels[offset:offset + 3] == bytes(RED):
+                    hand.add((x, y))
+        digits = tuple(pixels[3 * (width * y + 552):3 * (width * y + 564)]
+                       for y in range(110, 117))
+        if 26 <= len(hand) <= 39 and (465, 120) in hand and any(bytes(BLACK) in row for row in digits):
+            if previous and hand != previous[0] and digits != previous[1]:
+                return
+            previous = hand, digits
+        time.sleep(0.1)
+    raise AssertionError("Clock hands and digital seconds did not advance together")
+
+
 def check(qemu, system, screenshot):
     with boot(qemu, system) as (serial, monitor):
         read_console(serial, PROMPT)
@@ -77,6 +113,7 @@ def check(qemu, system, screenshot):
         expect_pixels(monitor, screenshot, {(135, 34): DESK, (200, 86): ACTIVE, (159, 80): WHITE})
         type_keys(monitor, "f10", "down", "down", "ret")
         expect_pixels(monitor, screenshot, {(500, 55): ACTIVE, (200, 86): PAPER})
+        check_clock(monitor, screenshot)
         type_keys(monitor, "f1")
         expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (500, 55): PAPER})
         type_keys(monitor, "f5")
