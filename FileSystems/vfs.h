@@ -25,6 +25,9 @@ enum vfs_status {
     VFS_FILE_LIMIT,
     VFS_EXISTS,
     VFS_SHORT_BUFFER,
+    VFS_INVALID,
+    VFS_NOT_EMPTY,
+    VFS_TOO_MANY_LINKS,
 };
 
 enum vfs_origin {
@@ -54,6 +57,13 @@ struct vfs_dirent {
 };
 
 /**
+ * @brief Checks references outside the table performing a directory removal.
+ * @param[in] inode Directory inode on the mounted volume.
+ * @return Nonzero while an outside reference is live.
+ */
+typedef int (*vfs_inode_busy)(uint16_t inode);
+
+/**
  * Driver methods for files and directories. A read lends bytes until the next
  * driver call. A successful write returns the next file position.
  */
@@ -68,6 +78,10 @@ struct vfs_driver {
     enum vfs_status (*next)(void *volume, uint16_t number, uint32_t *position,
                             struct vfs_dirent *entry);
     enum vfs_status (*getcwd)(void *volume, uint16_t cwd, char *path, uint16_t size);
+    enum vfs_status (*mkdir)(void *volume, uint16_t cwd, const char *path, uint16_t mode);
+    enum vfs_status (*rmdir)(void *volume, uint16_t cwd, const char *path,
+                             int (*in_use)(const void *context, uint16_t inode),
+                             const void *context);
 };
 
 struct vfs_descriptor {
@@ -109,6 +123,36 @@ enum vfs_status vfs_chdir(struct vfs_table *table, uint16_t *cwd, const char *pa
 
 /** Return a working directory's physical path relative to the volume root. */
 enum vfs_status vfs_getcwd(struct vfs_table *table, uint16_t cwd, char *path, uint16_t size);
+
+/**
+ * @brief Creates a directory with entries for itself and its parent.
+ * @param[in,out] table Mounted filesystem and its open descriptions.
+ * @param[in] cwd Working inode for relative paths. Zero selects the root.
+ * @param[in] path Path of the new directory.
+ * @param[in] mode Access bits for the new directory.
+ * @return VFS_OK on success, or a filesystem error.
+ */
+enum vfs_status vfs_mkdir(struct vfs_table *table, uint16_t cwd, const char *path, uint16_t mode);
+
+/**
+ * @brief Removes an empty directory with no live references.
+ * @param[in,out] table Mounted filesystem and its open descriptions.
+ * @param[in] cwd Working inode for relative paths. Zero selects the root.
+ * @param[in] path Path of the directory to remove.
+ * @param[in] busy Optional callback to check other tables and working directories.
+ * @return VFS_OK on success, or a filesystem error.
+ * @retval VFS_BUSY The directory is open or in use as a working directory.
+ * @retval VFS_NOT_EMPTY The directory contains entries other than dot entries.
+ */
+enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *path, vfs_inode_busy busy);
+
+/**
+ * @brief Checks the table for an open description of the inode.
+ * @param[in] table Descriptor table for the volume.
+ * @param[in] inode Inode number on that volume.
+ * @return Nonzero while at least one description holds the inode.
+ */
+int vfs_is_open(const struct vfs_table *table, uint16_t inode);
 
 /** Return the next directory entry and advance the open description. */
 enum vfs_status vfs_next(struct vfs_table *table, uint16_t descriptor, struct vfs_dirent *entry);

@@ -7,5 +7,6 @@
 typedef int16_t ssize_t;
 typedef int32_t off_t;
 typedef int16_t pid_t;
+typedef uint16_t mode_t;
 
 #endif

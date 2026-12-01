@@ -24,7 +24,7 @@ Run `memtest` from the debug console while the arena is empty. It checks handle 
 | `make`, `make image`, `make release` | Build `out/release/cupid16.img`. |
 | `make debug` | Build `out/debug/cupid16.img` with the boot drive diagnostic, `memtest`, and `schedtest`. |
 | `make sdk` | Build `out/sdk/crt0.o` and `out/sdk/libc.a`. The C headers are in `LibC/include`. |
-| `make apps` | Build the native executables `out/apps/cat`, `out/apps/ls`, and `out/apps/sh`. |
+| `make apps` | Build the native `cat`, `ls`, `mkdir`, `rmdir`, and `sh` executables in `out/apps`. |
 | `make -j2 test` | Build both configurations and boot the regression images in QEMU. |
 | `make run` | Boot the release image in QEMU with COM1 connected to the host terminal. |
 
@@ -63,6 +63,8 @@ Use `execve(path, argv, envp)` to replace the current program with another split
 
 Use `chdir` and `getcwd` to change and read the working directory. Children inherit that directory when forked. Pass a buffer of `CUPID16_PATH_MAX + 1` bytes to hold the longest path, including its terminator. For directory traversal, use `opendir`, `readdir`, and `closedir` from `<dirent.h>`. Set `errno` to zero before reading if you need to distinguish end of directory from an error. Native streams return up to 30 bytes per name.
 
+On a writable volume, use `mkdir(path, mode)` from `<sys/stat.h>` and `rmdir(path)` from `<unistd.h>`. Removal requires an empty directory and fails with `EBUSY` while any foreground process has the directory open or uses it as its working directory.
+
 Use `fork` to start a child, then use `waitpid` from `<sys/wait.h>` to collect its exit status. The child receives its own copy of writable memory and inherits open descriptors with shared file positions. The foreground group has four process slots, including the original program and any unreaped children. `getpid` and `getppid` return the current and parent IDs.
 
 Use `pipe` to create read and write descriptors, and `dup2` to connect an endpoint to standard input or output before `execve`. Close unused copies in the parent and child. EOF reaches the reader after the last writer closes and the buffer drains. The foreground group can hold four pipes at once. Writes of up to 80 bytes enter the pipe together. A write with no readers returns `EPIPE` when it has transferred no bytes.
@@ -71,7 +73,8 @@ Build the native programs and put them under `/bin` on a data floppy. Enter `run
 
 ```sh
 make apps PYTHON=python3
-python3 Tests/minix_image.py --cat out/apps/cat --ls out/apps/ls --sh out/apps/sh out/native.img
+python3 Tests/minix_image.py --cat out/apps/cat --ls out/apps/ls --sh out/apps/sh \
+  --mkdir out/apps/mkdir --rmdir out/apps/rmdir out/native.img
 make run PYTHON=python3 DATA_FLOPPY=out/native.img
 ```
 
@@ -84,6 +87,8 @@ Enter `run /bin/sh` at the monitor to start an interactive shell. Enter `run /bi
 Use `;`, `&&`, and `||` to combine commands on a line. The shell supports simple assignments, `export`, `unset`, single and double quotes, backslash escapes, `$name`, `${name}`, `$?`, `$$`, and positional arguments `$0` through `$9`. A bare command is looked up in `PATH`, which defaults to `/bin`. Use `exit` to return to the monitor, optionally passing a status from 0 to 255.
 
 Use `cd /etc` to change the working directory, `pwd` to print it, and `ls` to list entries in disk order. `ls -a` includes dot entries and hidden names, and `ls -d` prints directory operands. Relative paths work in arguments, scripts, redirects, and `PATH` entries. `cd` by itself uses `HOME` and `cd -` returns to `OLDPWD`. The shell updates `PWD` and `OLDPWD` after changing directories.
+
+In a shell launched with `runw`, use `mkdir -p work/cache` to create missing directories and `mkdir -m 0750 work/private` to set a directory's access mode. `rmdir work/cache` removes an empty directory. With `-p`, it also removes its named parents as long as they are empty.
 
 Use `<` to read from a file and `|` to connect up to three commands, subject to the available process slots. A pipeline returns the status of its last command. Start with `make run DATA_FLOPPY=out/native.img DATA_FLOPPY_WRITE=1` and enter `runw /bin/sh` to use `>` and `>>`. For example, `cat /etc/welcome > /etc/notes` creates or replaces the destination and `echo done >> /etc/notes` adds a line. Redirections on the same command run in the order they appear.
 

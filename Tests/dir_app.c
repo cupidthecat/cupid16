@@ -1,6 +1,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -88,6 +89,50 @@ static int check_deep_path(void)
     return 0;
 }
 
+/** Try removal while an open descriptor or another process holds the directory. */
+static int check_directory_use(void)
+{
+    static const char name[] = "/etc/transient";
+    static const char passed[] = "Directory mutations passed\n";
+    int ready[2], release[2], fd, duplicate, status;
+    char byte;
+    pid_t child;
+
+    if (mkdir(name, 0700) < 0 || mkdir(name, 0700) != -1 || errno != EEXIST ||
+        rmdir("/etc/welcome") != -1 || errno != ENOTDIR ||
+        rmdir("/") != -1 || errno != EBUSY ||
+        rmdir("/etc/.") != -1 || errno != EINVAL) {
+        return 51;
+    }
+    fd = open(name, O_RDONLY | O_DIRECTORY);
+    duplicate = dup(fd);
+    if (fd < 0 || duplicate < 0 || close(fd) != 0 ||
+        rmdir(name) != -1 || errno != EBUSY || close(duplicate) != 0) {
+        return 52;
+    }
+    if (pipe(ready) < 0 || pipe(release) < 0) {
+        return 53;
+    }
+    child = fork();
+    if (child == 0) {
+        close(ready[0]);
+        close(release[1]);
+        return chdir(name) == 0 && write(ready[1], "x", 1) == 1 &&
+               read(release[0], &byte, 1) == 1 && byte == 'y' ? 0 : 54;
+    }
+    close(ready[1]);
+    close(release[0]);
+    if (child < 0 || read(ready[0], &byte, 1) != 1 || rmdir(name) != -1 || errno != EBUSY ||
+        write(release[1], "y", 1) != 1 ||
+        waitpid(child, &status, 0) != child || status != 0 ||
+        rmdir(name) < 0 || open(name, O_RDONLY) != -1 || errno != ENOENT) {
+        return 55;
+    }
+    close(ready[0]);
+    close(release[1]);
+    return write(STDOUT_FILENO, passed, sizeof passed - 1u) == sizeof passed - 1u ? 0 : 56;
+}
+
 int main(int argc, char **argv)
 {
     static const char passed[] = "Working directories and directory streams passed\n";
@@ -97,6 +142,9 @@ int main(int argc, char **argv)
     int fd, status;
 
     if (argc == 2) {
+        if (equal(argv[1], "mutate")) {
+            return check_directory_use();
+        }
         return getcwd(path, sizeof path) != 0 && equal(path, "/bin") ? 17 : 18;
     }
     if (getcwd(path, 2) != path || !equal(path, "/") || chdir("etc") < 0 ||

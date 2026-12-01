@@ -32,6 +32,15 @@ int close(int fd);
 /** Change the working directory of the calling process. */
 int chdir(const char *path);
 
+/**
+ * @brief Removes an empty directory.
+ * @param[in] path Absolute path or a path relative to the working directory.
+ * @return Zero on success, or -1 with errno set.
+ * @retval 0 The directory was removed.
+ * @retval -1 The directory is in use, contains entries, or cannot be removed.
+ */
+int rmdir(const char *path);
+
 /** Return the absolute working path in buffer, or null on error. */
 char *getcwd(char *buffer, size_t size);
 

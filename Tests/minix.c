@@ -424,6 +424,100 @@ static void check_truncate(void)
     assert(vfs_unmount(&table) == VFS_OK);
 }
 
+static void check_directory_changes(void)
+{
+    const char *name = "/etc/work/";
+    struct vfs_table table = {0};
+    struct minix_inode parent, child, reused;
+    struct vfs_dirent entry;
+    uint32_t position = 0;
+    uint16_t cwd = 0, old_links, descriptor;
+
+    copy_fixture();
+    open_writable();
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(minix_lookup(&volume, "/etc", &parent) == MINIX_OK);
+    old_links = parent.links;
+    assert(vfs_mkdir(&table, 0, name, 0751) == VFS_OK);
+    assert(vfs_mkdir(&table, 0, name, 0700) == VFS_EXISTS);
+    assert(vfs_mkdir(&table, 0, "/etc/welcome/next", 0700) == VFS_NOT_DIRECTORY);
+    assert(vfs_mkdir(&table, 0, "/missing/next", 0700) == VFS_NOT_FOUND);
+    assert(minix_lookup(&volume, name, &child) == MINIX_OK);
+    assert(child.mode == 0040751 && child.links == 2 && child.size == 64);
+    assert(minix_lookup(&volume, "/etc", &parent) == MINIX_OK && parent.links == old_links + 1u);
+    assert(minix_next(&volume, &child, &position, &entry) == MINIX_OK);
+    assert(entry.inode == child.number && strcmp(entry.name, ".") == 0);
+    assert(minix_next(&volume, &child, &position, &entry) == MINIX_OK);
+    assert(entry.inode == parent.number && strcmp(entry.name, "..") == 0);
+    assert(minix_next(&volume, &child, &position, &entry) == MINIX_END);
+    assert(vfs_open_at(&table, 0, name, VFS_DIRECTORY, 0, &descriptor) == VFS_OK);
+    assert(vfs_rmdir(&table, 0, name, 0) == VFS_BUSY);
+    assert(vfs_close(&table, descriptor) == VFS_OK);
+    assert(vfs_chdir(&table, &cwd, name) == VFS_OK);
+    assert(vfs_rmdir(&table, cwd, "/etc/work", 0) == VFS_BUSY);
+    assert(vfs_mkdir(&table, cwd, "sub", 0700) == VFS_OK);
+    assert(vfs_rmdir(&table, 0, name, 0) == VFS_NOT_EMPTY);
+    assert(vfs_rmdir(&table, cwd, "sub//", 0) == VFS_OK);
+    assert(vfs_rmdir(&table, 0, name, 0) == VFS_OK);
+    open_writable();
+    assert(volume.state == 1);
+    assert(minix_lookup(&volume, "/etc", &parent) == MINIX_OK && parent.links == old_links);
+    assert(minix_lookup(&volume, name, &reused) == MINIX_MISSING);
+    expect_free_zone(child.zones[0]);
+    assert(vfs_mkdir(&table, 0, name, 0700) == VFS_OK);
+    assert(minix_lookup(&volume, name, &reused) == MINIX_OK);
+    assert(reused.number == child.number && reused.zones[0] == child.zones[0]);
+    assert(vfs_unmount(&table) == VFS_OK);
+    assert(fclose(disk) == 0);
+}
+
+/** Simulate each sector-write failure while changing a directory past the direct blocks. */
+static void check_interrupted_directory(int remove)
+{
+    const char *name = "/large/work";
+    struct vfs_table table = {0};
+    struct minix_inode inode;
+    enum minix_status found;
+    enum vfs_status changed;
+    unsigned stop, total = 0;
+
+    for (stop = 0; stop <= total; ++stop) {
+        copy_fixture();
+        open_writable();
+        assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+        if (remove) {
+            assert(vfs_mkdir(&table, 0, name, 0755) == VFS_OK);
+        }
+        writes = 0;
+        fail_write = stop;
+        changed = remove ? vfs_rmdir(&table, 0, name, 0) : vfs_mkdir(&table, 0, name, 0755);
+        if (stop == 0) {
+            assert(changed == VFS_OK);
+            total = writes;
+        } else {
+            assert(changed == VFS_IO && writes == stop);
+        }
+        open_writable();
+        assert(volume.state == (stop <= 1 ? 1 : 0));
+        found = minix_lookup(&volume, name, &inode);
+        if (stop == 0) {
+            assert(found == (remove ? MINIX_MISSING : MINIX_OK));
+        } else if (stop == 1) {
+            assert(found == (remove ? MINIX_OK : MINIX_MISSING));
+        } else {
+            assert(found == MINIX_OK || found == MINIX_MISSING);
+        }
+        if (found == MINIX_OK) {
+            assert(inode.links == 2 && inode.size == 64);
+            assert(minix_lookup(&volume, "/large/work/../file221", &inode) == MINIX_OK);
+        }
+        assert(minix_lookup(&volume, "/large/file221", &inode) == MINIX_OK);
+        assert(vfs_unmount(&table) == VFS_OK);
+        assert(fclose(disk) == 0);
+    }
+    assert(total > 1);
+}
+
 int main(int argc, char **argv)
 {
     struct minix_inode inode;
@@ -466,6 +560,9 @@ int main(int argc, char **argv)
     check_interrupted_indirect();
     check_descriptors();
     check_truncate();
+    check_directory_changes();
+    check_interrupted_directory(0);
+    check_interrupted_directory(1);
     puts("VFS independent positions, seek limits, and partial reads passed");
     check_write_refusals();
     assert(fclose(fixture) == 0);
