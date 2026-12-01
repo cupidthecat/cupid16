@@ -376,6 +376,15 @@ def check_native_apps(qemu, boot_image, work, native_cat, libc_application, appl
         assert command(serial, "run /libc-check exec-distinct") == (
             b"run /libc-check exec-distinct\r\nHello, Cupid16\r\nExit 37\r\n" + PROMPT
         )
+        assert command(serial, "run /libc-check fork") == (
+            b"run /libc-check fork\r\nHello, child\r\nFork and wait passed\r\nExit 0\r\n" + PROMPT
+        )
+        assert command(serial, "run /libc-check slots") == (
+            b"run /libc-check slots\r\nProcess slots passed\r\nExit 0\r\n" + PROMPT
+        )
+        assert command(serial, "run /libc-check orphan") == (
+            b"run /libc-check orphan\r\nOrphan completed\r\nExit 29\r\n" + PROMPT
+        )
         serial.sendall(b"run /libc-check exec-empty\r")
         assert read_console(serial, b"Exec input ready\r\n") == (
             b"run /libc-check exec-empty\r\nExec input ready\r\n"
@@ -415,7 +424,7 @@ def main():
         print("MINIX file commands, a.out execution, native file syscalls, and reboot persistence passed")
         check_native_apps(args.qemu, args.release, work, args.cat.read_bytes(),
                           args.libc_app.read_bytes(), args.app.read_bytes())
-        print("Native C startup, heap, exec replacement, file and terminal reads, and cat passed")
+        print("Native C startup, heap, process, file and terminal reads, and cat passed")
 
 
 if __name__ == "__main__":

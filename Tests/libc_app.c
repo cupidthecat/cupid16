@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define PRINT_MARKER(text) write(STDOUT_FILENO, text, sizeof(text) - 1u)
@@ -220,6 +221,115 @@ static int check_replacement(char **argv, char **envp)
     return 41;
 }
 
+/** Wait for clock interrupts without giving the kernel a syscall to schedule on. */
+static void ticks(unsigned count)
+{
+    while (count-- != 0) {
+        __asm__ volatile ("hlt");
+    }
+}
+
+/** Check the timer, private memory and shared file positions across a fork. */
+static int check_fork(void)
+{
+    pid_t parent = getpid();
+    pid_t child;
+    int status = -1;
+    char bytes[2];
+    uint8_t *heap = malloc(32);
+    void *limit;
+
+    if (parent <= 0 || getppid() != 0 || heap == 0 ||
+        waitpid(-1, &status, WNOHANG) != -1 || errno != ECHILD ||
+        open("/etc/welcome", O_RDONLY) != 3 || read(3, bytes, 2) != 2 ||
+        bytes[0] != 'W' || bytes[1] != 'e') {
+        return 46;
+    }
+    heap[31] = 'p';
+    startup_bss = 'b';
+    limit = sbrk(0);
+    child = fork();
+    if (child == 0) {
+        if (getpid() == parent || getppid() != parent || heap[31] != 'p' ||
+            startup_bss != 'b' || sbrk(24) != limit) {
+            return 47;
+        }
+        ticks(2);
+        heap[31] = 'c';
+        startup_bss = 'd';
+        if (read(3, bytes, 2) != 2 || bytes[0] != 'l' || bytes[1] != 'c' || close(3) != 0) {
+            return 48;
+        }
+        return 23;
+    }
+    if (child < 0 || waitpid(child, &status, WNOHANG) != 0 || status != -1 ||
+        waitpid(child, (int *)(uintptr_t)0xffffu, WNOHANG) != -1 || errno != EFAULT) {
+        return 49;
+    }
+    ticks(12);
+    if (waitpid(child, &status, WNOHANG) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 23 ||
+        heap[31] != 'p' || startup_bss != 'b' || sbrk(0) != limit ||
+        read(3, bytes, 2) != 2 || bytes[0] != 'o' || bytes[1] != 'm') {
+        return 50;
+    }
+    child = fork();
+    if (child == 0) {
+        char *args[] = {"hello", "child", 0};
+
+        execve("/hello", args, 0);
+        return 51;
+    }
+    if (child < 0 || waitpid(child, &status, 0) != child || WEXITSTATUS(status) != 37 ||
+        waitpid(child, &status, 0) != -1 || errno != ECHILD) {
+        return 52;
+    }
+    PRINT_MARKER("Fork and wait passed\n");
+    return 0;
+}
+
+/** Keep exited child slots until wait, then reuse them in later runs. */
+static int check_process_slots(void)
+{
+    pid_t children[3];
+    unsigned index;
+    int status;
+
+    for (index = 0; index < 3; ++index) {
+        children[index] = fork();
+        if (children[index] <= 0) {
+            return children[index] == 0 ? (int)(40 + index) : 53;
+        }
+    }
+    if (fork() != -1 || errno != EAGAIN) {
+        return 54;
+    }
+    for (index = 0; index < 3; ++index) {
+        if (waitpid(children[index], &status, 0) != children[index] || WEXITSTATUS(status) != (int)(40 + index)) {
+            return 55;
+        }
+    }
+    PRINT_MARKER("Process slots passed\n");
+    return 0;
+}
+
+/** Let the original program exit while its child is still runnable. */
+static int check_orphan(void)
+{
+    pid_t child = fork();
+
+    if (child < 0) {
+        return 56;
+    }
+    if (child == 0) {
+        ticks(3);
+        if (getppid() == 0) {
+            PRINT_MARKER("Orphan completed\n");
+        }
+        return 0;
+    }
+    return 29;
+}
+
 /** Check terminal read boundaries and report progress before blocking again. */
 static int check_terminal(void)
 {
@@ -282,6 +392,15 @@ int main(int argc, char **argv, char **envp)
     }
     if (argument_is(argv[1], "tty")) {
         return check_terminal();
+    }
+    if (argument_is(argv[1], "fork")) {
+        return check_fork();
+    }
+    if (argument_is(argv[1], "slots")) {
+        return check_process_slots();
+    }
+    if (argument_is(argv[1], "orphan")) {
+        return check_orphan();
     }
     if (argument_is(argv[1], "exec")) {
         return check_exec();

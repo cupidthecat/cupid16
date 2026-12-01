@@ -1,4 +1,5 @@
 global timer_read
+extern process_tick
 
 struc irq_frame
     .regs: resw 8
@@ -56,7 +57,7 @@ timer_irq:
     mov bx, sp
     mov ax, cs
     cmp [ss:bx + irq_frame.cs], ax
-    jne .restore
+    jne .application
     mov dx, ss
     cmp dx, ax
     jne .restore
@@ -66,6 +67,24 @@ timer_irq:
     push bx
     call task_dispatch
     mov sp, ax
+    jmp .restore
+.application:
+    mov dx, ss
+    test dx, dx
+    jz .restore
+    cmp dx, [cs:process_segment]
+    jne .restore
+    mov dx, [ss:bx + irq_frame.cs]
+    cmp dx, [cs:process_code]
+    jne .restore
+    mov ds, ax
+    mov es, ax
+    mov ss, ax
+    mov sp, [exec_kernel_sp]
+    cld
+    push bx
+    call process_tick
+    jmp exec_resume
 .restore:
     popa
     pop es

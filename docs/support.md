@@ -40,5 +40,6 @@ To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS 
 | Application libc | Partially verified | The static C startup and near file wrappers run under QEMU. The tests check arguments, environment, static storage, `errno`, a seek past 64 KiB, and native `cat` output. |
 | Application heap | Partially verified | Calls 17 and 69 manage the program break. QEMU checks the stack limits, `sbrk` writeback, allocation overflow, block reuse, and a 36 KiB allocation in an image with a larger heap. |
 | Foreground `execve` | Partially verified | Call 11 takes a packed argument and environment block. QEMU checks failed loads, repeated replacement, and preservation of open descriptors, including when all file slots are in use. |
-| Processes, descriptor inheritance, signals, pipes, terminal sessions | Not started | Add application contexts and VFS integration tests as these interfaces land. |
+| Foreground processes and descriptor inheritance | Partially verified | QEMU checks IRQ0 preemption, private data, shared file positions, fork/exec/wait, slot reuse, and a child that outlives the original program. |
+| Signals, pipes, and terminal sessions | Not started | Add signal delivery, pipe descriptors, and independent terminal ownership. |
 | Graphical toolkit, desktop, apps, networking, packages and game port | Not started | Each phase has its own acceptance criteria in the [roadmap](roadmap.md). |

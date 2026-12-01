@@ -4,6 +4,7 @@
 #include "vfs.h"
 
 #define EXEC_ARG_LIMIT 8u
+#define EXEC_OWNER 0x4558u
 
 enum exec_status {
     EXEC_OK,
@@ -36,8 +37,5 @@ enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor,
 /** Load a replacement and rebase its packed startup block without touching the live image. */
 enum exec_status exec_prepare(struct vfs_table *table, uint16_t descriptor, uint16_t segment,
                               uint16_t offset, uint16_t length, struct exec_image *image);
-
-/** Install the prepared image, retaining the caller's descriptors and console return point. */
-_Noreturn void exec_replace(const struct exec_image *image);
 
 #endif

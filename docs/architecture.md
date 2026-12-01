@@ -8,7 +8,7 @@ The loader transfers control to `1000:0000` with the BIOS drive in `DL`. The cur
 
 The entry code clears the linker's BSS range before calling C. The small memory model uses near cdecl calls with `CS`, `DS`, and `SS` in the same segment. The linker enforces entry at offset zero and keeps the loaded code and BSS within the kernel's 32 KiB reservation.
 
-The kernel installs an IRQ0 handler through the real-mode interrupt vector table. It increments a 32-bit counter and calls the BIOS handler for clock maintenance and the PIC acknowledgment. The scheduler runs after the BIOS returns, provided the interrupted frame belongs to kernel code and the kernel stack segment. The diagnostic console uses BIOS keyboard and text video services and a polled COM1 UART if the BIOS reports a serial base address.
+The kernel installs an IRQ0 handler through the real-mode interrupt vector table. It increments a 32-bit counter and calls the BIOS handler for clock maintenance and the PIC acknowledgment. After the BIOS returns, the handler dispatches a saved kernel frame or a saved application frame according to the interrupted code and stack segments. The diagnostic console uses BIOS keyboard and text video services and a polled COM1 UART if the BIOS reports a serial base address.
 
 ## Kernel and drivers
 
@@ -26,7 +26,9 @@ If a movable request fits in the total free space but has no contiguous gap, the
 
 The kernel scheduler saves the 16-bit general and segment registers on each task's stack. IRQ0 picks a runnable task in round-robin order and restores its frame with `iret`. The boot task keeps its initial stack. Three worker slots and the idle task each have a 1 KiB stack in the kernel segment. A worker can sleep until a tick deadline or return to release its slot. When no task is ready, the idle task halts until an interrupt. The console owns firmware calls. Worker entry routines use the kernel's near C calling convention.
 
-Application processes will need their own segment contexts and ownership of memory and descriptors. Give the console process model PIDs, parent-child relationships, wait statuses, signals, inherited descriptors, credentials, process groups, sessions, and terminal ownership. Add pipes and queued messages beyond the kernel scheduler.
+Each foreground group has four application process slots. `fork` shares executable code and copies the caller's data, heap, stack, and saved registers. It copies the descriptor table while retaining references to shared file positions. IRQ0 schedules runnable applications in round-robin order. A blocked `wait` keeps only the caller's application frame, so a child can run and deliver its exit status. Exited children release their memory and files immediately, and their slots remain until they are reaped. The console resumes when the last application in the group exits.
+
+Application syscalls currently use one kernel stack and serialize firmware access. An input read waiting on the BIOS keyboard or COM1 holds that stack. Signals, pipes, credentials, and independent terminal sessions are pending.
 
 Real-mode permissions are enforced by system software. The later protected-mode configuration will use descriptor tables, privilege transitions, segment limits, and separate kernel and user contexts. Preserve the real-mode boot path for existing binaries. Account for the processor's mode-transition constraints when defining reboot and recovery.
 
@@ -42,7 +44,7 @@ Each foreground application starts with its own descriptor table. Its read-only 
 
 The foreground loader reads a 32-byte split-I/D a.out header, loads code and data into separate conventional-memory allocations, zeros BSS, and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls run on the kernel stack. Exit restores the console and releases both allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
 
-Foreground applications currently share real-mode memory access with the kernel and must exit to return control to the console. Application scheduling, recovery from application faults, relocations, and compression are pending. The native libc starts with static linking.
+Foreground applications share real-mode memory access with the kernel. Recovery from application faults, relocations, and compression are pending. The native libc starts with static linking.
 
 The foreground terminal collects an edited line from the BIOS keyboard and COM1 on the kernel stack. A short read leaves the rest of that line queued for the same program. Each launch starts with an empty terminal buffer. Echo and application output use the same newline handling. The current terminal uses a fixed line discipline.
 

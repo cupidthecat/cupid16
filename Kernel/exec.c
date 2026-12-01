@@ -1,8 +1,7 @@
 #include "exec.h"
 #include "arena.h"
-#include "syscall.h"
+#include "process.h"
 
-#define EXEC_OWNER 0x4558u
 #define HEADER_SIZE 32u
 #define STARTUP_SIZE 112u
 #define MIN_STARTUP_SIZE 6u
@@ -32,13 +31,8 @@ extern void exec_copy_from(void *data, uint16_t segment, uint16_t offset, uint16
 extern void exec_copy_between(uint16_t destination, uint16_t destination_offset,
                               uint16_t source, uint16_t source_offset, uint16_t count);
 extern void exec_clear(uint16_t segment, uint16_t count);
-extern uint16_t exec_enter(uint16_t code, uint16_t data, uint16_t entry,
-                           uint16_t stack, uint16_t stack_hint);
-extern _Noreturn void exec_restart(uint16_t code, uint16_t data, uint16_t entry,
-                                   uint16_t stack, uint16_t stack_hint);
 
 static uint8_t transfer[512];
-static struct exec_image foreground;
 
 static uint16_t get_word(const uint8_t *field)
 {
@@ -319,36 +313,17 @@ enum exec_status exec_prepare(struct vfs_table *table, uint16_t descriptor, uint
     return load_image(table, descriptor, &source, image);
 }
 
-static void set_memory(const struct exec_image *image)
-{
-    syscall_set_memory(image->data_segment, image->extent, image->data_end,
-                       image->stack - image->stack_hint);
-}
-
-_Noreturn void exec_replace(const struct exec_image *image)
-{
-    release_image(&foreground);
-    foreground = *image;
-    set_memory(&foreground);
-    exec_restart(foreground.code_segment, foreground.data_segment, foreground.entry,
-                 foreground.stack, foreground.stack_hint);
-}
-
 enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor,
                                   uint16_t argc, const char *const *argv, uint16_t *exit_status)
 {
     uint8_t startup[STARTUP_SIZE];
+    struct exec_image image;
     const struct startup_source source = {startup, 0, 0, build_startup(argc, argv, startup)};
-    enum exec_status status = load_image(table, descriptor, &source, &foreground);
+    enum exec_status status = load_image(table, descriptor, &source, &image);
 
     if (status != EXEC_OK) {
         return status;
     }
-    syscall_begin(table, transfer);
-    set_memory(&foreground);
-    *exit_status = exec_enter(foreground.code_segment, foreground.data_segment, foreground.entry,
-                              foreground.stack, foreground.stack_hint);
-    syscall_end();
-    release_image(&foreground);
+    *exit_status = process_run(table, &image, transfer);
     return EXEC_OK;
 }

@@ -32,6 +32,15 @@ int execve(const char *path, char *const argv[], char *const envp[]);
 /** Replace the current program and carry its current environment forward. */
 int execv(const char *path, char *const argv[]);
 
+/** Clone the current process. The child receives zero and the parent receives its PID. */
+pid_t fork(void);
+
+/** Return the current process ID. */
+pid_t getpid(void);
+
+/** Return the parent process ID, or zero if the console owns this process. */
+pid_t getppid(void);
+
 /** Set the first byte beyond the heap. Return zero on success or -1 on error. */
 int brk(const void *address);
 

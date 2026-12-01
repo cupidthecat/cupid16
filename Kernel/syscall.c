@@ -1,10 +1,10 @@
 #include "syscall.h"
 #include "exec.h"
+#include "process.h"
 #include "tty.h"
 
 #define SCRATCH_BYTES 512u
 #define PATH_BYTES 128u
-#define APP_FD_COUNT (VFS_DESCRIPTOR_COUNT + 3u)
 
 #define ENOENT 2
 #define EIO 5
@@ -35,82 +35,99 @@ enum descriptor_kind {
     FD_FILE,
 };
 
-struct app_descriptor {
-    uint16_t kind;
-    uint16_t slot;
-};
-
 extern void exec_copy_to(uint16_t segment, uint16_t offset, const void *data, uint16_t count);
 extern void exec_copy_from(void *data, uint16_t segment, uint16_t offset, uint16_t count);
 
-static struct vfs_table files;
-static struct app_descriptor descriptors[APP_FD_COUNT];
-static uint16_t data_segment;
-static uint16_t data_extent;
-static uint16_t heap_floor;
-static uint16_t heap_ceiling;
-static uint16_t program_break;
+struct syscall_state *syscall_active;
+
+static struct vfs_table files[PROCESS_LIMIT];
+static uint8_t file_refs[PROCESS_LIMIT * VFS_DESCRIPTOR_COUNT];
 static uint8_t *transfer;
 
 void syscall_begin(const struct vfs_table *mount, uint8_t *scratch)
 {
-    vfs_mount(&files, mount->driver, mount->volume);
-    descriptors[0].kind = FD_INPUT;
-    descriptors[1].kind = FD_OUTPUT;
-    descriptors[2].kind = FD_OUTPUT;
+    unsigned index;
+
+    for (index = 0; index < PROCESS_LIMIT; ++index) {
+        vfs_mount(&files[index], mount->driver, mount->volume);
+    }
+    syscall_active->descriptors[0].kind = FD_INPUT;
+    syscall_active->descriptors[1].kind = FD_OUTPUT;
+    syscall_active->descriptors[2].kind = FD_OUTPUT;
     transfer = scratch;
     tty_reset();
 }
 
 void syscall_set_memory(uint16_t segment, uint16_t extent, uint16_t data_end, uint16_t heap_limit)
 {
-    data_segment = segment;
-    data_extent = extent;
-    heap_floor = data_end;
-    heap_ceiling = heap_limit;
-    program_break = (data_end + 1u) & 0xfffeu;
+    syscall_active->data_segment = segment;
+    syscall_active->data_extent = extent;
+    syscall_active->heap_floor = data_end;
+    syscall_active->heap_ceiling = heap_limit;
+    syscall_active->program_break = (data_end + 1u) & 0xfffeu;
 }
 
 static void close_file(struct app_descriptor *file)
 {
-    if (file->kind == FD_FILE) {
-        vfs_close(&files, file->slot);
+    if (file->kind == FD_FILE && --file_refs[file->slot] == 0) {
+        vfs_close(&files[file->slot / VFS_DESCRIPTOR_COUNT], file->slot % VFS_DESCRIPTOR_COUNT);
     }
     file->kind = FD_FREE;
 }
 
-void syscall_end(void)
+void syscall_clone(struct syscall_state *child, uint16_t segment)
+{
+    unsigned index;
+
+    *child = *syscall_active;
+    child->data_segment = segment;
+    for (index = 0; index < APP_FD_COUNT; ++index) {
+        if (child->descriptors[index].kind == FD_FILE) {
+            ++file_refs[child->descriptors[index].slot];
+        }
+    }
+}
+
+void syscall_close_all(void)
 {
     uint16_t index;
 
     for (index = 0; index < APP_FD_COUNT; ++index) {
-        close_file(&descriptors[index]);
+        close_file(&syscall_active->descriptors[index]);
     }
-    vfs_unmount(&files);
-    data_segment = 0;
+}
+
+void syscall_end(void)
+{
+    unsigned index;
+
+    for (index = 0; index < PROCESS_LIMIT; ++index) {
+        vfs_unmount(&files[index]);
+    }
     transfer = 0;
 }
 
 static struct app_descriptor *find_file(uint16_t descriptor)
 {
-    if (descriptor >= APP_FD_COUNT || descriptors[descriptor].kind == FD_FREE) {
+    if (descriptor >= APP_FD_COUNT || syscall_active->descriptors[descriptor].kind == FD_FREE) {
         return 0;
     }
-    return &descriptors[descriptor];
+    return &syscall_active->descriptors[descriptor];
 }
 
 static uint16_t user_range(uint16_t segment, uint16_t offset, uint16_t count)
 {
-    return segment == data_segment && offset < data_extent && count <= data_extent - offset;
+    return segment == syscall_active->data_segment && offset < syscall_active->data_extent &&
+           count <= syscall_active->data_extent - offset;
 }
 
 /** Move the heap end without entering static data, the stack, or its live frame. */
 static int16_t set_break(int32_t offset, uint16_t frame)
 {
-    if (offset < heap_floor || offset > heap_ceiling || offset > frame) {
+    if (offset < syscall_active->heap_floor || offset > syscall_active->heap_ceiling || offset > frame) {
         return -ENOMEM;
     }
-    program_break = (uint16_t)offset;
+    syscall_active->program_break = (uint16_t)offset;
     return 0;
 }
 
@@ -118,7 +135,7 @@ static int16_t set_break(int32_t offset, uint16_t frame)
 static int16_t change_break(int16_t increment, uint16_t pointer, uint16_t segment,
                             uint16_t frame)
 {
-    uint16_t previous = program_break;
+    uint16_t previous = syscall_active->program_break;
     int16_t result;
 
     if (!user_range(segment, pointer, sizeof previous)) {
@@ -163,7 +180,7 @@ static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
         return -EFAULT;
     }
 
-    limit = data_extent - offset;
+    limit = syscall_active->data_extent - offset;
     if (limit > PATH_BYTES) {
         limit = PATH_BYTES;
     }
@@ -188,6 +205,10 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
 {
     uint16_t descriptor;
     uint16_t slot;
+    uint16_t table;
+    uint16_t first_free = APP_FD_COUNT;
+    uint16_t opened = 0;
+    struct app_descriptor *entries = syscall_active->descriptors;
     const char *path;
     enum vfs_status status;
     int16_t result;
@@ -207,14 +228,27 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
     }
 
     for (descriptor = 0; descriptor < APP_FD_COUNT; ++descriptor) {
-        if (descriptors[descriptor].kind == FD_FREE) {
-            status = vfs_open(&files, path, &slot);
-            if (status != VFS_OK) {
-                return vfs_error(status);
-            }
-            descriptors[descriptor].slot = slot;
-            descriptors[descriptor].kind = FD_FILE;
-            return (int16_t)descriptor;
+        if (entries[descriptor].kind == FD_FREE && first_free == APP_FD_COUNT) {
+            first_free = descriptor;
+        }
+        if (entries[descriptor].kind == FD_FILE) {
+            ++opened;
+        }
+    }
+    if (first_free == APP_FD_COUNT || opened >= VFS_DESCRIPTOR_COUNT) {
+        return -EMFILE;
+    }
+    for (table = 0; table < PROCESS_LIMIT; ++table) {
+        status = vfs_open(&files[table], path, &slot);
+        if (status == VFS_OK) {
+            slot += table * VFS_DESCRIPTOR_COUNT;
+            file_refs[slot] = 1;
+            entries[first_free].slot = (uint8_t)slot;
+            entries[first_free].kind = FD_FILE;
+            return (int16_t)first_free;
+        }
+        if (status != VFS_TABLE_FULL) {
+            return vfs_error(status);
         }
     }
     return -EMFILE;
@@ -238,7 +272,7 @@ static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t len
     if (!user_range(segment, startup, length)) {
         return -EFAULT;
     }
-    vfs_mount(&loader, files.driver, files.volume);
+    vfs_mount(&loader, files[0].driver, files[0].volume);
     opened = vfs_open(&loader, path, &descriptor);
     if (opened != VFS_OK) {
         return vfs_error(opened);
@@ -247,7 +281,7 @@ static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t len
     vfs_close(&loader, descriptor);
     switch (status) {
     case EXEC_OK:
-        exec_replace(&image);
+        process_replace(&image);
     case EXEC_BAD_IMAGE:
         return -ENOEXEC;
     case EXEC_NO_MEMORY:
@@ -296,7 +330,8 @@ static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offse
         if (chunk > SCRATCH_BYTES) {
             chunk = SCRATCH_BYTES;
         }
-        status = vfs_read(&files, file->slot, transfer, chunk, &received);
+        status = vfs_read(&files[file->slot / VFS_DESCRIPTOR_COUNT], file->slot % VFS_DESCRIPTOR_COUNT,
+                          transfer, chunk, &received);
         if (status != VFS_OK) {
             return total != 0 || status == VFS_END ? (int16_t)total : vfs_error(status);
         }
@@ -367,7 +402,8 @@ static int16_t seek_file(const struct app_descriptor *file, uint16_t pointer,
         value = (value << 8) | bytes[index - 1u];
     }
     offset = value <= INT32_MAX ? (int32_t)value : -1 - (int32_t)(UINT32_MAX - value);
-    status = vfs_seek_bounded(&files, file->slot, offset, origin, INT32_MAX, &position);
+    status = vfs_seek_bounded(&files[file->slot / VFS_DESCRIPTOR_COUNT], file->slot % VFS_DESCRIPTOR_COUNT,
+                              offset, origin, INT32_MAX, &position);
     if (status != VFS_OK) {
         return vfs_error(status);
     }
@@ -384,22 +420,41 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
                      uint16_t frame)
 {
     struct app_descriptor *file;
+    uint16_t parent;
+    int16_t pid;
 
-    if (number == 5) {
+    switch (number) {
+    case 1:
+        process_exit(bx);
+    case 2:
+        return process_fork(frame);
+    case 5:
         return open_file(bx, cx, ds);
-    }
-    if (number == 11) {
+    case 7:
+        if (cx != 0 && !user_range(ds, cx, sizeof(uint16_t))) {
+            return -EFAULT;
+        }
+        return process_wait((int16_t)bx, cx, dx, frame);
+    case 11:
         return replace_program(bx, cx, dx, ds);
-    }
-    if (number == 17) {
+    case 17:
         return set_break(bx, frame);
-    }
-    if (number == 69) {
+    case 20:
+        if (bx != 0 && !user_range(ds, bx, sizeof parent)) {
+            return -EFAULT;
+        }
+        pid = process_id(&parent);
+        if (bx != 0) {
+            exec_copy_to(ds, bx, &parent, sizeof parent);
+        }
+        return pid;
+    case 69:
         return change_break((int16_t)bx, cx, ds, frame);
-    }
-    if (number == 36) {
+    case 36:
         /* Floppy writes complete synchronously. */
         return 0;
+    default:
+        break;
     }
     if (number != 3 && number != 4 && number != 6 && number != 19) {
         return -ENOSYS;
