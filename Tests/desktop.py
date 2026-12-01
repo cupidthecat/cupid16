@@ -1,6 +1,7 @@
 """Exercise desktop keyboard and mouse input through the visible VGA surface."""
 
 import argparse
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,9 +26,11 @@ WHITE = (255, 255, 255)
 RED = (168, 0, 0)
 
 
-def expect_pixels(monitor, screenshot, expected):
+def expect_pixels(monitor, screenshot, expected, before_sample=None):
     deadline = time.monotonic() + 15
     while True:
+        if before_sample:
+            before_sample()
         width, height, pixels = dump(monitor, screenshot)
         if (width, height) == (640, 480):
             captured = {}
@@ -45,6 +48,52 @@ def expect_pixels(monitor, screenshot, expected):
                 raise AssertionError(f"pixel, expected color, observed color: {mismatches[:8]}")
             raise AssertionError(f"wanted {expected!r}, observed {captured!r}")
         time.sleep(0.05)
+
+
+def check_clock(monitor, screenshot):
+    # The guest starts at 12:34 UTC. The hour hand should already be past twelve.
+    expect_pixels(monitor, screenshot, {
+        (465, 78): BLACK, (507, 120): BLACK, (470, 100): BLUE, (451, 152): BLACK,
+    })
+    metrics, glyphs = load_font(Path("Resources/Fonts/console.glyphs"))
+    width, _, advance = metrics[:3]
+    date = {}
+    for column, char in enumerate("2000-02-29"):
+        for dy, bits in enumerate(glyphs[ord(char)]):
+            for dx in range(width):
+                date[516 + advance * column + dx, 124 + dy] = (
+                    BLACK if bits & (0x80 >> dx) else PAPER)
+    expect_pixels(monitor, screenshot, date)
+
+    # Sample the second hand and the seconds field without sending any input.
+    previous = None
+    numerals = {tuple(glyphs[ord(str(n))]): n for n in range(10)}
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        stride, _, pixels = dump(monitor, screenshot)
+
+        def pixel(x, y):
+            start = (stride * y + x) * 3
+            return pixels[start:start + 3]
+
+        seconds = 0
+        for left in (552, 558):
+            glyph = tuple(sum(0x80 >> dx for dx in range(width)
+                              if pixel(left + dx, y) == bytes(BLACK)) for y in range(110, 117))
+            if glyph not in numerals:
+                break
+            seconds = seconds * 10 + numerals[glyph]
+        else:
+            angle = math.tau * seconds / 60
+            x = 465 + round(38 * math.sin(angle))
+            y = 120 - round(38 * math.cos(angle))
+            if any(pixel(x + dx, y + dy) == bytes(RED)
+                   for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+                if previous is not None and seconds != previous:
+                    return
+                previous = seconds
+        time.sleep(0.1)
+    raise AssertionError("Clock hands and digital seconds did not advance together")
 
 
 def check(qemu, system, screenshot):
@@ -77,6 +126,7 @@ def check(qemu, system, screenshot):
         expect_pixels(monitor, screenshot, {(135, 34): DESK, (200, 86): ACTIVE, (159, 80): WHITE})
         type_keys(monitor, "f10", "down", "down", "ret")
         expect_pixels(monitor, screenshot, {(500, 55): ACTIVE, (200, 86): PAPER})
+        check_clock(monitor, screenshot)
         type_keys(monitor, "f1")
         expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (500, 55): PAPER})
         type_keys(monitor, "f5")
@@ -191,6 +241,11 @@ class SerialPointer:
         self.channel = channel
         self.x, self.y = 320, 240
 
+    def wait_ready(self, monitor, screenshot):
+        # COM2 discards incoming bytes during reset and mouse identification.
+        expect_pixels(monitor, screenshot, {(self.x, self.y): BLACK, (self.x + 1, self.y + 3): WHITE},
+                      before_sample=lambda: self.send(0, 0, 0))
+
     def send(self, dx, dy, buttons):
         flags = 0x40 | ((dx >> 6) & 3) | ((dy >> 4) & 12)
         if buttons & 1:
@@ -266,7 +321,7 @@ def check_create_folder(qemu, system, screenshot):
             expect_file_names(monitor, screenshot, ["Cake", "taken"])
 
             cursor = SerialPointer(channel)
-            cursor.send(0, 0, 0)
+            cursor.wait_ready(monitor, screenshot)
             cursor.move(354, 112)
             cursor.click()
             expect_pixels(monitor, screenshot, {(480, 123): BLUE})
@@ -286,13 +341,32 @@ def check_create_folder(qemu, system, screenshot):
             expect_pixels(monitor, screenshot, {(145, 150): DESK})
             type_keys(monitor, "up", "up")
             expect_file_names(monitor, screenshot, ["Cake", "taken", "zoo 2"])
+
+            type_keys(monitor, "f8")
+            expect_pixels(monitor, screenshot, {(480, 123): BLUE})
+            type_keys(monitor, "down", "ret")
+            expect_pixels(monitor, screenshot, {(145, 150): ACTIVE, (250, 198): BLUE})
+            type_keys(monitor, "t", "a", "k", "e", "n", "ret")
+            expect_folder_error(monitor, screenshot, "That name is already in use.")
+            type_keys(monitor, "esc")
+            expect_file_names(monitor, screenshot, ["Cake", "taken", "zoo 2"])
+
+            type_keys(monitor, "f9")
+            expect_pixels(monitor, screenshot, {(145, 150): ACTIVE})
+            type_keys(monitor, "home", "delete")
+            qmp(monitor, "input-send-event", events=[
+                key_event("shift", True), key_event("b", True),
+                key_event("b", False), key_event("shift", False),
+            ])
+            type_keys(monitor, "ret")
+            expect_file_names(monitor, screenshot, ["Bake", "taken", "zoo 2"])
             type_keys(monitor, "esc")
             read_console(serial, PROMPT)
 
     with boot(qemu, session) as (serial, _):
         read_console(serial, PROMPT)
         serial.sendall(b"ls /tmp/dialog\r")
-        assert read_console(serial, PROMPT) == b"ls /tmp/dialog\r\ntaken\r\nCake\r\nzoo 2\r\n" + PROMPT
+        assert read_console(serial, PROMPT) == b"ls /tmp/dialog\r\ntaken\r\nBake\r\nzoo 2\r\n" + PROMPT
 
 
 def check_sort(qemu, system, screenshot):
@@ -338,7 +412,7 @@ def check_sort(qemu, system, screenshot):
             expect_file_names(monitor, screenshot, by_size[:12])
 
             cursor = SerialPointer(channel)
-            cursor.send(0, 0, 0)
+            cursor.wait_ready(monitor, screenshot)
             cursor.move(420, 113)
             cursor.click()
             cursor.move(315, 182)
@@ -359,10 +433,8 @@ def check_pointer(qemu, system, screenshot):
             debug = b"Debug build." in read_console(serial, PROMPT)
             serial.sendall(b"desktop /etc\r")
             expect_pixels(monitor, screenshot, {(200, 86): ACTIVE})
-            time.sleep(0.5)  # Allow the mouse's reset and identification intervals.
             cursor = SerialPointer(channel)
-            cursor.send(0, 0, 0)
-            expect_pixels(monitor, screenshot, {(320, 240): BLACK})
+            cursor.wait_ready(monitor, screenshot)
             cursor.move(65, 16)
             cursor.click()
             expect_pixels(monitor, screenshot, {(135, 34): BLUE})
@@ -468,9 +540,7 @@ def check_pointer(qemu, system, screenshot):
             read_console(serial, PROMPT)
             serial.sendall(b"desktop /etc\r")
             expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (320, 240): WHITE})
-            time.sleep(0.5)
-            SerialPointer(channel).send(0, 0, 0)
-            expect_pixels(monitor, screenshot, {(320, 240): BLACK})
+            SerialPointer(channel).wait_ready(monitor, screenshot)
             type_keys(monitor, "esc")
             read_console(serial, PROMPT)
             if debug:
@@ -537,7 +607,7 @@ def main():
             check_startup(args.qemu, args.nasm, image, screenshot.parent, HARD_DISK_GEOMETRY)
     if args.startup_floppy or args.startup_hard_disk:
         print("Desktop startup, console fallback and safe-mode restrictions passed.")
-    print("Desktop menus, file views, sorting, folder creation, window controls and preview passed.")
+    print("Desktop menus, file views, sorting, creation, rename, window controls and preview passed.")
 
 
 if __name__ == "__main__":

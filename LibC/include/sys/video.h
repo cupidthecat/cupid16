@@ -53,12 +53,13 @@ struct video_pointer {
 enum video_event_type {
     VIDEO_EVENT_KEY = 1,     ///< Keyboard character and scan code.
     VIDEO_EVENT_POINTER = 2, ///< Pointer movement or button levels.
+    VIDEO_EVENT_TIMEOUT = 3, ///< A timed wait expired with no input pending.
 };
 
-/** @brief One keyboard or pointer event, distinguished by type. */
+/** @brief Display input or timeout, distinguished by type. */
 struct video_event {
     uint16_t type; ///< A video_event_type value.
-    uint16_t tick; ///< Low word of the BIOS tick count at delivery.
+    uint16_t tick; ///< Low word of the system tick count at delivery.
 
     /** @brief Report corresponding to the event type. */
     union {
@@ -122,5 +123,15 @@ int video_read_key(struct video_key *key);
  * @return Zero on success or -1 with errno set.
  */
 int video_read_event(struct video_event *event);
+
+/**
+ * @brief Wait for display input for up to the given number of timer ticks.
+ *
+ * @param[out] event Key, pointer report or VIDEO_EVENT_TIMEOUT.
+ * @param[in] ticks Maximum wait in system ticks (about 18.2 per second).
+ *                  Zero waits indefinitely.
+ * @return Zero on delivery or -1 with errno set.
+ */
+int video_wait_event(struct video_event *event, uint16_t ticks);
 
 #endif

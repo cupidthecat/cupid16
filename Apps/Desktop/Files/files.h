@@ -91,6 +91,13 @@ void desktop_files_parent(struct desktop_files *files);
  * @return Null on success, otherwise a borrowed message that can be shown in the dialog.
  */
 const char *desktop_files_create_folder(struct desktop_files *files, const char *name);
+/**
+ * @brief Rename the selected entry and refresh the listing from its first page.
+ * @param[in,out] files Browser with an entry selected in the current working directory.
+ * @param[in] name NUL-terminated single path component of up to CUPID16_NAME_MAX bytes.
+ * @return Null on success or for an unchanged name, otherwise a borrowed error message.
+ */
+const char *desktop_files_rename(struct desktop_files *files, const char *name);
 /** @brief Navigate to the selected directory or return one with a file preview. */
 int desktop_files_open(struct desktop_files *files);
 

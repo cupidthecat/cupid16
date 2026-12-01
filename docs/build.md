@@ -87,6 +87,8 @@ Use `symlink(target, path)` to store a symbolic link, even if the target is abse
 
 Use `rename(source, destination)` from `<stdio.h>` to move a name on the same volume. A compatible destination can be replaced. An empty destination directory can be replaced as long as no process has it open or uses it as a working directory. Existing descriptors for replaced files keep their original inode.
 
+Use `rename_noreplace(source, destination)` to require an unused destination. It returns `-1` with `errno` set to `EEXIST` if another entry already has that name. The filesystem checks the name as part of the move.
+
 Use `unlink(path)` from `<unistd.h>` to remove a file name. Open descriptors remain usable until they close, and the filesystem reclaims storage after the last name and open description are gone.
 
 Use `touch path` to create an empty file or update an existing timestamp. `touch -c path` skips a missing name. `touch -r reference path` copies the reference timestamp. Programs can call `utime` from `<utime.h>`. A null timestamp pointer requests the current UTC time. MINIX V1 stores the modification time for all three fields returned by stat.
