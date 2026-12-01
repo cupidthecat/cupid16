@@ -25,8 +25,9 @@ memcpy:
     pop bp
     ret
 
-; Fill a near buffer and return its original address in AX.
-; Stack arguments are destination, fill byte as a word, and byte count.
+; Fill a buffer in DS. The near cdecl arguments are the destination offset,
+; the fill byte in the low byte of a word, and the byte count. AX holds the
+; original destination on return. CX ends at zero and DF is clear.
 memset:
     push bp
     mov bp, sp

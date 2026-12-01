@@ -12,10 +12,10 @@ global stat, lstat, fstat, reboot
 
 section .text
 
-; Define a near cdecl wrapper named by the first macro argument. The second
-; supplies the syscall number and the third the number of word arguments to
-; load into BX, CX and DX. INT 80h returns its result in AX. A negative result
-; sets errno and becomes -1. BX and BP survive the call.
+; The macro takes the exported name, syscall number and number of argument
+; words. Copy up to three words from the near cdecl stack to BX, CX and DX
+; with DS addressing application data. INT 80h returns its result in AX.
+; Convert negative results to errno and -1. Preserve BX and BP.
 %macro file_call 3
 %1:
     push bp
@@ -59,7 +59,9 @@ file_call _sbrk, 69, 2
 file_call _getcwd, 256, 2
 file_call _read_directory, 257, 2
 
-; The mode argument is present only when O_CREAT is set.
+; Open the path at the near offset in the first cdecl argument. The second
+; word holds the flags. Read the third word for the creation mode only if
+; O_CREAT is set. AX holds the descriptor or -1 with errno set.
 open:
     push bp
     mov bp, sp
@@ -74,6 +76,7 @@ open:
     mov ax, 5
     int 0x80
 
+; Translate the signed AX result and restore the wrapper frame.
 syscall_result:
     test ax, ax
     jns .done
@@ -85,7 +88,8 @@ syscall_result:
     pop bp
     ret
 
-; Terminate the program with the status from the caller's stack.
+; End the program with the status word from the near cdecl stack. A valid
+; exit syscall never returns to the caller.
 exit:
 _exit:
     mov bp, sp
@@ -95,4 +99,5 @@ _exit:
     jmp $
 
 section .bss
+; Writable process-wide error code used by libc.
 errno: resw 1

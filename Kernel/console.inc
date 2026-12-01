@@ -2,6 +2,7 @@
 
 global console_getc
 
+; Reset the BIOS display to 80-column color text mode, clearing the screen.
 screen_clear:
     pusha
     push ds
@@ -85,6 +86,8 @@ console_putc:
     popa
     ret
 
+; Print the NUL-terminated string at DS:SI with DF clear. SI ends one byte
+; beyond the terminator and AL ends at zero.
 console_print:
     lodsb
     test al, al
@@ -94,6 +97,7 @@ console_print:
 .done:
     ret
 
+; Print CR and LF with DS addressing kernel data. AL ends at LF.
 console_newline:
     mov al, 13
     call console_putc
@@ -148,11 +152,13 @@ console_getc:
     xor ah, ah
     ret
 
+; Print the four hexadecimal digits in AX from high to low. AX may change.
 console_hex_word:
     push ax
     mov al, ah
     call console_hex_byte
     pop ax
+; Print the two hexadecimal digits in AL. AL and flags change.
 console_hex_byte:
     push ax
     shr al, 4

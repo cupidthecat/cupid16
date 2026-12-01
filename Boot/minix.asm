@@ -17,6 +17,7 @@ org 0x7c00
     %error Kernel exceeds its real-mode reservation
 %endif
 
+; Segment-zero buffers sit above the two resident boot sectors.
 %define SUPER 0x8000
 %define INODES 0x8400
 %define INDIRECT 0x8800
@@ -75,7 +76,8 @@ start:
     mov si, loader_error
     jmp failure
 
-; Add CX little-endian words at DS:SI into BX and advance SI.
+; Sum CX little-endian words at DS:SI modulo 65536. BX holds the sum,
+; SI advances by two per word, and AX and CX are scratch. DF must be clear.
 sum_words:
     xor bx, bx
     jcxz .done
@@ -86,7 +88,8 @@ sum_words:
 .done:
     ret
 
-; Read volume sector AX to ES:DI, keeping the caller registers intact.
+; Read volume-relative sector AX to ES:DI and preserve all registers.
+; A bad sector address or three failed read attempts ends the boot.
 read_sector:
     pusha
     mov si, ax
@@ -120,6 +123,8 @@ read_sector:
     popa
     ret
 
+; Invoke INT 13h with registers preserved. Carry reports BIOS failure
+; and DF is clear.
 bios_disk:
     pusha
     push ds
@@ -132,7 +137,8 @@ bios_disk:
     cld
     ret
 
-; Read both sectors of block AX to ES:DI. All buffers are KiB aligned.
+; Read 1 KiB block AX into the aligned buffer at ES:DI. AX and DI retain
+; their original values. An invalid block or failed transfer halts.
 read_block:
 %if HARD_DISK
     test ax, 0x8000
@@ -189,6 +195,8 @@ dw 0xaa55
 
 second_sector:
     dw SECOND_STAGE_MAGIC
+; Find /boot/kernel on the volume using the drive saved by the first stage.
+; Jump to the kernel with the BIOS drive in DL and the boot flags in DH.
 second_stage:
     mov di, SUPER
     mov ax, 1
@@ -284,8 +292,9 @@ second_stage:
 .bad:
     jmp invalid
 
-; Find the NUL-terminated component DS:SI in directory inode AX.
-; Return the matching inode in AX. Search only entries within the inode size.
+; Search directory inode AX for the name at DS:SI, up to the inode's byte
+; length. The name is NUL-terminated and ES must address segment zero.
+; AX holds the matching inode. A missing entry or invalid directory halts.
 lookup:
     call get_inode
     mov cx, [bp]
@@ -340,7 +349,9 @@ lookup:
     mov si, missing_error
     jmp failure
 
-; Read inode AX. BP points at its 32-byte record until the next inode read.
+; Read inode number AX into segment-zero scratch space. SS:BP points to its
+; 32-byte record until the next inode read. AX and DI are scratch, and an
+; invalid inode halts the boot.
 get_inode:
     test ax, ax
     jz invalid

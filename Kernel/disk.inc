@@ -2,9 +2,10 @@
 
 global disk_read, disk_write
 
-; Near cdecl arguments are a sector relative to the selected volume and the
-; offset of a 512-byte kernel buffer. Enter with interrupts enabled. AX holds
-; one on success or zero on failure. CX, DX and the flags may change.
+; disk_read fills the 512-byte buffer and disk_write writes from it. Both
+; take a volume-relative sector and a near buffer offset in cdecl order.
+; DS must address kernel data and interrupts must be enabled. AX is one on
+; success or zero on failure. CX, DX and flags may change, and DF is clear.
 disk_read:
     mov ax, 0x0201
     jmp disk_transfer
@@ -69,6 +70,7 @@ disk_transfer:
     add sp, 2
     pop bp
     ret
+; Keep retry state and segment registers intact across the BIOS call.
 .bios:
     pusha
     push ds

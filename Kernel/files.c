@@ -521,7 +521,10 @@ void filesystem_close(const char *text)
 }
 
 /**
- * @brief Run a prepared command on the selected volume and report its exit.
+ * @brief Run a command on the selected volume and report its exit status.
+ *
+ * An existing monitor mount can serve a read-only request. A write request
+ * requires a temporary mount.
  *
  * @param[in] argv Array of argc argument strings. The first is an absolute
  *     program pathname.
@@ -582,7 +585,8 @@ static void run_program(const char *const *argv, uint16_t argc, uint16_t writabl
 /**
  * @brief Run a disk program in the foreground, splitting arguments at spaces.
  *
- * @param[in,out] text Writable path and arguments separated by spaces.
+ * @param[in,out] text Writable absolute pathname and arguments separated by
+ *     spaces. Separators are replaced with NUL bytes to delimit arguments.
  * @param[in] writable Nonzero to provide a sector writer.
  */
 void filesystem_run(char *text, uint16_t writable) {
@@ -613,9 +617,10 @@ void filesystem_run(char *text, uint16_t writable) {
 }
 
 /**
- * @brief Read the optional startup mode from the boot volume.
+ * @brief Decide whether to start the shell from /etc/boot.conf.
  *
- * @return One to start the shell, or zero to remain at the monitor.
+ * @return One for console mode or a missing file. Zero if recovery was
+ *     selected or the configuration could not be read or parsed.
  */
 static uint16_t start_console(void) {
     static const char startup[] = "/etc/boot.conf";

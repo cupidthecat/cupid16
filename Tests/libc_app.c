@@ -461,7 +461,7 @@ static int check_terminal(void)
 }
 
 /**
- * @brief Verify that a power request cannot end a busy foreground group.
+ * @brief Check power request validation, caller authority and live peers.
  *
  * @return Zero on success, or the number of the failed check.
  */

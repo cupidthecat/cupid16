@@ -3,8 +3,9 @@
 global power_reboot, power_shutdown, power_halt
 extern filesystem_release
 
-; Mark a warm restart for the BIOS and request a reset from the AT keyboard
-; controller. If the controller cannot reset the CPU, enter the BIOS vector.
+; With the console stack active, DS pointing at kernel data and interrupts
+; enabled, release the volume and mark a BIOS warm restart. Request a reset
+; from the AT keyboard controller, with the BIOS reset vector as fallback.
 power_reboot:
     call filesystem_release
     mov si, reboot_message
@@ -29,8 +30,9 @@ power_reboot:
 .bios:
     jmp 0xf000:0xfff0
 
-; Use the real-mode APM interface when the BIOS supplies it. The machines
-; without firmware power-off support can be switched off after the halt.
+; Release the volume on the console stack, then request power-off through
+; real-mode APM. If the BIOS returns, print the manual power-off message
+; and halt. Enter with DS pointing at kernel data and interrupts enabled.
 power_shutdown:
     call power_quiesce
     xor bx, bx
@@ -49,7 +51,8 @@ power_shutdown:
     call power_apm
     jmp power_stopped
 
-; Stop after releasing the mounted volume, without using firmware power-off.
+; Release the volume with BIOS interrupts still available. Print the manual
+; power-off message and halt with interrupts disabled.
 power_halt:
     call power_quiesce
 power_stopped:
@@ -66,8 +69,8 @@ power_quiesce:
     mov si, shutdown_message
     jmp console_print
 
-; Invoke APM while preserving the kernel data segments and direction flag
-; convention. The BIOS results, including carry, remain available.
+; Invoke INT 15h with the APM function in AX and its arguments in registers.
+; Preserve DS and ES, clear DF and leave carry as reported by the BIOS.
 power_apm:
     push ds
     push es

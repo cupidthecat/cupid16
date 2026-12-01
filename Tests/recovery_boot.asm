@@ -15,6 +15,7 @@ org 0x0600
     mov ds, ax
     mov es, ax
     cld
+    ; Free 0000:7C00h for the next boot sector.
     mov si, LOAD_ADDRESS
     mov di, $$
     mov cx, SECTOR_BYTES / 2
@@ -35,6 +36,7 @@ relocated:
     stosw
     jmp .marker
 .wait:
+    ; Read the Shift flags without consuming a keystroke.
     mov ah, 2
     int 0x16
     test al, 3
