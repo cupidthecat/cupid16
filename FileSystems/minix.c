@@ -266,6 +266,34 @@ static void store_entry(uint8_t *entry, uint16_t number, const char *name, uint1
 }
 
 /**
+ * @brief Commit changed inode contents with this transaction's clock sample.
+ *
+ * @param[in,out] volume Mounted volume during an update.
+ * @param[in,out] inode Record whose contents or directory entries changed.
+ * @param[in] created Nonzero to initialize a new disk record.
+ * @return MINIX_OK or the disk write error.
+ */
+static enum minix_status save_modified(struct minix_volume *volume, struct minix_inode *inode,
+                                       uint16_t created) {
+    if (volume->update_time >= 0)
+        inode->modified = (uint32_t)volume->update_time;
+    return minix_save_inode(volume, inode, created);
+}
+
+/**
+ * @brief Record a directory entry change when only its timestamp needs saving.
+ *
+ * @param[in,out] volume Mounted volume during an update.
+ * @param[in,out] inode Directory containing the changed entry.
+ * @return MINIX_OK or the disk write error.
+ */
+static enum minix_status stamp_directory(struct minix_volume *volume, struct minix_inode *inode) {
+    if (volume->update_time < 0 || inode->modified == (uint32_t)volume->update_time)
+        return MINIX_OK;
+    return save_modified(volume, inode, 0);
+}
+
+/**
  * @brief Publish a new inode in the directory after its data and allocation
  * bits.
  *
@@ -301,10 +329,12 @@ static enum minix_status publish_entry(struct minix_volume *volume,
     }
     store_entry(volume->buffer + offset, number, name->text, name->length);
     status = new_block ? minix_save_zone(volume, zone) : minix_flush_sector(volume, zone, offset);
-    if (status != MINIX_OK || (plan->slot < directory->size && !directory_link)) {
+    if (status != MINIX_OK) {
         return status;
     }
     updated = *directory;
+    if (plan->slot < directory->size && !directory_link)
+        return stamp_directory(volume, &updated);
     if (plan->slot == directory->size) {
         status = minix_publish_zones(volume, &updated, &plan->changes);
         if (status != MINIX_OK) {
@@ -313,7 +343,7 @@ static enum minix_status publish_entry(struct minix_volume *volume,
         updated.size += DIR_ENTRY_BYTES;
     }
     updated.links += directory_link;
-    return minix_save_inode(volume, &updated, 0);
+    return save_modified(volume, &updated, 0);
 }
 
 /**
@@ -382,7 +412,7 @@ static enum minix_status append_entry(struct minix_volume *volume,
             return status;
         }
     }
-    status = minix_save_inode(volume, &plan.file, plan.created);
+    status = save_modified(volume, &plan.file, plan.created);
     if (status == MINIX_OK && plan.created) {
         status = publish_entry(volume, directory, name, &plan.entry, plan.file.number, 0);
     }
@@ -486,7 +516,7 @@ static enum minix_status truncate_file(struct minix_volume *volume, struct minix
     }
     status = minix_begin_update(volume);
     if (status == MINIX_OK) {
-        status = minix_save_inode(volume, &empty, 0);
+        status = save_modified(volume, &empty, 0);
     }
     if (status == MINIX_OK) {
         status = release_inode_zones(volume, file);
@@ -563,7 +593,7 @@ static enum minix_status create_directory(struct minix_volume *volume, uint16_t 
         status = minix_change_bit(volume, INODE_MAP_BLOCK, child.number, 1);
     }
     if (status == MINIX_OK) {
-        status = minix_save_inode(volume, &child, 1);
+        status = save_modified(volume, &child, 1);
     }
     if (status == MINIX_OK) {
         status = publish_entry(volume, &parent, &buffer.leaf, &entry, child.number, 1);
@@ -824,7 +854,7 @@ static enum minix_status remove_directory(struct minix_volume *volume, uint16_t 
     }
     if (status == MINIX_OK) {
         --parent.links;
-        status = minix_save_inode(volume, &parent, 0);
+        status = save_modified(volume, &parent, 0);
     }
     if (status == MINIX_OK) {
         status = reclaim_inode(volume, &child);
@@ -921,7 +951,9 @@ static enum minix_status remove_file(struct minix_volume *volume, uint16_t cwd, 
         return status;
     }
 
-    status = drop_file_link(volume, &file);
+    status = stamp_directory(volume, &parent);
+    if (status == MINIX_OK)
+        status = drop_file_link(volume, &file);
     return status == MINIX_OK ? minix_finish_update(volume) : status;
 }
 
@@ -1123,6 +1155,8 @@ static enum minix_status rename_inode(struct minix_volume *volume, uint16_t cwd,
     }
     if (!cross && !replacing) {
         status = write_entry(volume, source.zone, source.slot, source.inode.number, &buffer.leaf);
+        if (status == MINIX_OK)
+            status = stamp_directory(volume, &source.parent);
         return status == MINIX_OK ? minix_finish_update(volume) : status;
     }
 
@@ -1139,8 +1173,14 @@ static enum minix_status rename_inode(struct minix_volume *volume, uint16_t cwd,
     }
     if (status == MINIX_OK && directory) {
         --source.parent.links;
-        status = minix_save_inode(volume, &source.parent, 0);
+        status = save_modified(volume, &source.parent, 0);
     }
+    if (status == MINIX_OK && !directory)
+        status = stamp_directory(volume, &source.parent);
+    if (status == MINIX_OK && cross && replacing)
+        status = stamp_directory(volume, &target.parent);
+    if (status == MINIX_OK && cross && directory)
+        status = stamp_directory(volume, &source.inode);
     if (status == MINIX_OK && !replacing) {
         status = minix_release_zones(volume, &entry.changes);
     }
@@ -1491,7 +1531,7 @@ static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t 
         status = save_write(volume, &file, &plan, data, count);
     }
     if (status == MINIX_OK) {
-        status = minix_save_inode(volume, &file, 0);
+        status = save_modified(volume, &file, 0);
     }
     if (status == MINIX_OK) {
         status = minix_release_zones(volume, &plan.changes);
@@ -1756,6 +1796,33 @@ static enum vfs_status move_name(void *context, uint16_t cwd, const char *source
     return vfs_status_from_minix(rename_inode(context, cwd, source, destination, in_use, check));
 }
 
+/**
+ * @brief Change the single timestamp stored by MINIX V1.
+ *
+ * @param[in,out] context Mounted volume.
+ * @param[in] cwd Starting directory for relative names.
+ * @param[in] path NUL-terminated pathname, following the final link.
+ * @param[in] seconds Requested timestamp in seconds since the Unix epoch.
+ * @return VFS_OK or the lookup, mount, or disk error.
+ */
+static enum vfs_status set_mtime(void *context, uint16_t cwd, const char *path, uint32_t seconds) {
+    struct minix_volume *volume = context;
+    struct minix_inode inode;
+    enum minix_status status = minix_lookup_path(volume, cwd, path, &inode, LOOKUP_FOLLOW);
+    if (status == MINIX_OK)
+        status = writable(volume);
+    if (status == MINIX_OK && inode.modified != seconds) {
+        status = minix_begin_update(volume);
+        if (status == MINIX_OK) {
+            inode.modified = seconds;
+            status = minix_save_inode(volume, &inode, 0);
+        }
+        if (status == MINIX_OK)
+            status = minix_finish_update(volume);
+    }
+    return vfs_status_from_minix(status);
+}
+
 const struct vfs_driver minix_vfs_driver = {
     .open = open_minix_file,
     .read = read_open_file,
@@ -1773,4 +1840,5 @@ const struct vfs_driver minix_vfs_driver = {
     .symlink = add_symbolic_link,
     .readlink = read_symbolic_link,
     .rename = move_name,
+    .mtime = set_mtime,
 };

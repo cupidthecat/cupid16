@@ -1163,6 +1163,38 @@ static void check_directory_renames(void) {
 }
 
 /**
+ * @brief Check the on-disk timestamp after each possible interrupted sector write.
+ */
+static void check_interrupted_mtime(void) {
+    struct vfs_table table = {0};
+    struct minix_inode before, after;
+    uint32_t requested = 0x89abcdefUL;
+    unsigned stop, total = 0;
+    for (stop = 0; stop <= total; ++stop) {
+        copy_fixture();
+        open_writable();
+        assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+        assert(minix_lookup(&volume, "/etc/welcome", &before) == MINIX_OK);
+        fail_write = stop;
+        if (stop == 0) {
+            assert(vfs_set_mtime(&table, 0, "/etc/welcome", requested) == VFS_OK);
+            total = writes;
+        } else {
+            assert(vfs_set_mtime(&table, 0, "/etc/welcome", requested) == VFS_IO);
+            assert(vfs_set_mtime(&table, 0, "/etc/welcome", requested) == VFS_IO);
+        }
+        assert(vfs_unmount(&table) == VFS_OK);
+        open_writable();
+        assert(volume.state == (stop <= 1 ? 1 : 0));
+        assert(minix_lookup(&volume, "/etc/welcome", &after) == MINIX_OK);
+        assert(after.modified == (stop == 0 || stop == total ? requested : before.modified));
+        assert(after.number == before.number && after.size == before.size);
+        assert(fclose(disk) == 0);
+    }
+    assert(total == 3);
+}
+
+/**
  * @brief Interrupt a directory move at every sector write and check reachability.
  */
 static void check_interrupted_rename(void) {
@@ -1283,6 +1315,7 @@ int main(int argc, char **argv)
     check_file_renames();
     check_directory_renames();
     check_interrupted_rename();
+    check_interrupted_mtime();
     puts("MINIX file and directory rename, open replacements, and recovery passed");
     check_write_refusals();
     assert(fclose(fixture) == 0);

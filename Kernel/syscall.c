@@ -1183,6 +1183,35 @@ static int16_t seek_file(const struct app_descriptor *file, uint16_t pointer,
 }
 
 /**
+ * @brief Set the timestamp on the file named by a user pathname.
+ *
+ * @param[in] segment Caller's data segment.
+ * @param[in] name Near pathname offset.
+ * @param[in] times Offset of two 32-bit timestamps, or zero for the RTC time.
+ * @return Zero on success or a negative errno.
+ */
+static int16_t change_file_time(uint16_t segment, uint16_t name, uint16_t times) {
+    const char *path;
+    uint32_t stamps[2];
+    int32_t now;
+    int16_t result = copy_path(segment, name, &path);
+    if (result < 0)
+        return result;
+    if (times) {
+        if (!user_range(segment, times, sizeof stamps))
+            return -EFAULT;
+        exec_copy_from(stamps, segment, times, sizeof stamps);
+    } else {
+        result = rtc_time(&now);
+        if (result < 0)
+            return result;
+        stamps[1] = (uint32_t)now;
+    }
+    enum vfs_status status = vfs_set_mtime(&files[0], syscall_active->cwd, path, stamps[1]);
+    return status == VFS_OK ? 0 : vfs_error(status);
+}
+
+/**
  * @brief Copy UTC time and timezone to optional near pointers.
  *
  * @param[in] segment Caller's data segment.
@@ -1263,6 +1292,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return pid;
     case 28:
         return stat_descriptor(bx, cx, ds);
+    case 30:
+        return change_file_time(ds, bx, cx);
     case 36:
         // Filesystem sector writes complete synchronously.
         return 0;

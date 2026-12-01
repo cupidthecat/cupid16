@@ -79,7 +79,9 @@ Use `rename(source, destination)` from `<stdio.h>` to move a name on the same vo
 
 Use `unlink(path)` from `<unistd.h>` to remove a file name. Open descriptors remain usable until they close, and the filesystem reclaims storage after the last name and open description are gone.
 
-Use `stat`, `lstat`, or `fstat` from `<sys/stat.h>` to read file metadata. `fstat` reports the current size through any open descriptor for the file. MINIX V1 provides one on-disk timestamp, which Cupid16 returns in the three time fields. `lstat` can report a link stored on disk. Resolving symbolic links is pending.
+Use `touch path` to create an empty file or update an existing timestamp. `touch -c path` skips a missing name. `touch -r reference path` copies the reference timestamp. Programs can call `utime` from `<utime.h>`. A null timestamp pointer requests the current UTC time. MINIX V1 stores the modification time for all three fields returned by stat.
+
+Use `stat`, `lstat`, or `fstat` from `<sys/stat.h>` to read file metadata. `fstat` reports the current size through any open descriptor for the file. MINIX V1 provides one on-disk timestamp, which Cupid16 returns in the three time fields. `lstat` can report a link stored on disk.
 
 Use `fork` to start a child, then use `waitpid` from `<sys/wait.h>` to collect its exit status. The child receives its own copy of writable memory and inherits open descriptors with shared file positions. The foreground group has four process slots, including the original program and any unreaped children. `getpid` and `getppid` return the current and parent IDs.
 

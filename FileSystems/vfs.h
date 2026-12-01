@@ -292,6 +292,16 @@ struct vfs_driver {
                               const char *destination,
                               int (*in_use)(const void *context, uint16_t inode),
                               const void *context);
+    /**
+     * @brief Set the modification time of a named inode.
+     *
+     * @param[in,out] volume Mounted driver context.
+     * @param[in] cwd Starting directory for relative names.
+     * @param[in] path NUL-terminated pathname, following symbolic links.
+     * @param[in] seconds UTC seconds since 1970.
+     * @return VFS_OK or a lookup or write error.
+     */
+    enum vfs_status (*mtime)(void *volume, uint16_t cwd, const char *path, uint32_t seconds);
 };
 
 /**
@@ -427,6 +437,18 @@ enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *pat
  */
 enum vfs_status vfs_rename(struct vfs_table *table, uint16_t cwd, const char *source,
                            const char *destination, vfs_inode_busy busy);
+
+/**
+ * @brief Set a file or directory's modification time.
+ *
+ * @param[in,out] table Descriptor table for the mount.
+ * @param[in] cwd Starting directory for relative paths.
+ * @param[in] path NUL-terminated pathname, following symbolic links.
+ * @param[in] seconds UTC seconds since 1970.
+ * @return VFS_OK, VFS_UNMOUNTED or the driver error.
+ */
+enum vfs_status vfs_set_mtime(struct vfs_table *table, uint16_t cwd, const char *path,
+                              uint32_t seconds);
 
 /**
  * @brief Remove a file name relative to the supplied working directory.

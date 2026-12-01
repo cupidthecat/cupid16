@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <utime.h>
 
 /**
  * @brief Full-length directory component used to test pathname limits.
@@ -361,6 +362,30 @@ static int check_symlink(void) {
 }
 
 /**
+ * @brief Check the timestamp syscall, the live inode and namespace changes.
+ *
+ * @return Zero on success, or the first failed check.
+ */
+static int check_time(void) {
+    struct utimbuf explicit = {123, 456};
+    struct stat info;
+    int fd = open("/clock-file", O_CREAT | O_RDWR, 0600);
+    if (fd < 0 || fstat(fd, &info) || info.st_mtime < 951827640L ||
+        symlink("/clock-file", "/clock-link") || utime("/clock-link", &explicit) ||
+        fstat(fd, &info) || info.st_mtime != 456 || info.st_atime != 456)
+        return 71;
+    if (utime("/clock-file", (void *)(uintptr_t)0xffff) != -1 || errno != EFAULT ||
+        utime((void *)(uintptr_t)0xffff, &explicit) != -1 || errno != EFAULT ||
+        write(fd, "x", 1) != 1 || fstat(fd, &info) || info.st_mtime < 951827640L || close(fd) ||
+        utime("/", &explicit) || rename("/clock-file", "/clock-moved") || stat("/", &info) ||
+        info.st_mtime < 951827640L)
+        return 72;
+    if (utime("/clock-moved", 0) || utime("/clock-moved", &explicit))
+        return 73;
+    return 0;
+}
+
+/**
  * @brief Verify the native rename call, descriptor identity, and moved cwd.
  *
  * @return Zero on success, or a code identifying the failed check.
@@ -420,6 +445,13 @@ int main(int argc, char **argv)
         }
         if (equal(argv[1], "symlink")) {
             return check_symlink();
+        }
+        if (equal(argv[1], "clock"))
+            return check_time();
+        if (equal(argv[1], "saved-time")) {
+            struct stat info;
+            return stat("/clock-moved", &info) || info.st_mtime != 456 ||
+                   utime("/clock-moved", 0) != -1 || errno != EROFS;
         }
         if (equal(argv[1], "rename")) {
             return check_rename();
