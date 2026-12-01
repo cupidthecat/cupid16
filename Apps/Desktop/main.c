@@ -21,7 +21,8 @@ enum desk_bounds {
     CURSOR_WIDTH = 7,
     CURSOR_HEIGHT = 10,
     FONT_CELL = 6,
-    LINE_HEIGHT = 12
+    LINE_HEIGHT = 12,
+    FILES_ROW_TOP = 44
 };
 
 /** @brief Native windows in the desktop's stacking list. */
@@ -152,11 +153,11 @@ static void paint_files(const struct graphics_canvas *canvas, const struct video
     const char *path = files.path + (len > limit ? len - limit : 0);
     filename(canvas, 12, 29, path, limit, 0);
     for (row = 0; row < files.count; ++row) {
-        int16_t y = 46 + row * LINE_HEIGHT;
+        int16_t y = FILES_ROW_TOP + row * LINE_HEIGHT;
         int selected = row == files.selected;
         if (selected)
-            fill(canvas, 10, y - 2, window->width - 20, LINE_HEIGHT, 1);
-        filename(canvas, 14, y, files.entries[row], limit, selected ? 15 : 0);
+            fill(canvas, 10, y, window->width - 20, LINE_HEIGHT, 1);
+        filename(canvas, 14, y + 2, files.entries[row], limit, selected ? 15 : 0);
     }
     if (files.message)
         label(canvas, 12, window->height - 30, files.message, 4);
@@ -461,12 +462,31 @@ static int16_t window_at_pointer(void) {
     return -1;
 }
 
+/** @brief Repaint the two file rows whose highlight changed. */
+static void redraw_selection(const struct video_rect *window, uint16_t previous, uint16_t row) {
+    struct video_rect before = {window->x + 10, window->y + FILES_ROW_TOP + previous * LINE_HEIGHT,
+                                window->width - 20, LINE_HEIGHT};
+    struct video_rect after = before;
+    after.y = window->y + FILES_ROW_TOP + row * LINE_HEIGHT;
+
+    if (previous + 1u == row || row + 1u == previous) {
+        struct video_rect both = enclosing(before, after);
+        if (intersect(both, *window, &both))
+            redraw(&both);
+        return;
+    }
+    if (intersect(before, *window, &before))
+        redraw(&before);
+    if (intersect(after, *window, &after))
+        redraw(&after);
+}
+
 /** @brief Apply a primary-button press to the launcher or top hit window. */
 static void click_pointer(uint16_t tick) {
     int16_t id = window_at_pointer();
     const struct video_rect *r;
     int16_t x, y;
-    uint16_t row;
+    uint16_t row, previous;
     if (id < 0) {
         if (pointer.x >= 10 && pointer.x < 122) {
             if (pointer.y >= 64 && pointer.y < 92)
@@ -493,15 +513,16 @@ static void click_pointer(uint16_t tick) {
         }
         return;
     }
-    if (id != WINDOW_FILES || x < 10 || x >= r->width - 10 || y < 44) {
+    if (id != WINDOW_FILES || x < 10 || x >= r->width - 10 || y < FILES_ROW_TOP) {
         pointer.click_ready = 0;
         return;
     }
-    row = (uint16_t)(y - 44) / LINE_HEIGHT;
+    row = (uint16_t)(y - FILES_ROW_TOP) / LINE_HEIGHT;
     if (row >= files.count) {
         pointer.click_ready = 0;
         return;
     }
+    previous = files.selected;
     files.selected = row;
     if (pointer.click_ready && row == pointer.click_row &&
         (uint16_t)(tick - pointer.click_tick) < 9) {
@@ -512,7 +533,8 @@ static void click_pointer(uint16_t tick) {
     pointer.click_ready = 1;
     pointer.click_row = row;
     pointer.click_tick = tick;
-    redraw(r);
+    if (previous != row)
+        redraw_selection(r, previous, row);
 }
 
 /** @brief Redraw the previous arrow and apply relative motion with title capture. */
