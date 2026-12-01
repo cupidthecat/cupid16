@@ -22,7 +22,7 @@ image: release
 release: out/release/cupid16.img
 debug: out/debug/cupid16.img
 sdk: out/sdk/crt0.o out/sdk/libc.a
-apps: out/apps/cat
+apps: out/apps/cat out/apps/sh
 
 out/release/entry.o: DEBUG_BUILD := 0
 out/debug/entry.o: DEBUG_BUILD := 1
@@ -114,6 +114,10 @@ out/apps/cat.o: Apps/cat.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
+out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o: out/apps/sh-%.o: Apps/Shell/%.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
 out/host/libc-app.o: Tests/libc_app.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
@@ -125,7 +129,10 @@ out/host/pipe-app.o: Tests/pipe_app.c Makefile
 out/apps/cat.elf out/host/libc-app.elf out/host/pipe-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
-out/apps/cat: out/apps/cat.elf Tools/build_aout.py
+out/apps/sh.elf: out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
+
+out/apps/cat out/apps/sh: %: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
 out/host/libc-app.aout out/host/pipe-app.aout: %.aout: %.elf Tools/build_aout.py
@@ -145,7 +152,7 @@ out/host/file-app.aout: Tests/file_app.asm Makefile
 
 test: release debug apps out/host/minix-test out/host/app.aout out/host/file-app.aout out/host/libc-app.aout out/host/pipe-app.aout
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
-		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat \
+		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat --sh out/apps/sh \
 		--libc-app out/host/libc-app.aout --pipe-app out/host/pipe-app.aout \
 		out/release/cupid16.img out/debug/cupid16.img
 

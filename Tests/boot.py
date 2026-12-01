@@ -413,6 +413,49 @@ def check_pipes(qemu, boot_image, work, native_cat, pipe_application):
     assert disk.read_bytes() == contents
 
 
+def check_shell(qemu, boot_image, work, native_cat, native_sh):
+    disk = work / "shell.img"
+    contents = minix_image.image(native_cat=native_cat, native_sh=native_sh)
+    disk.write_bytes(contents)
+    shell_prompt = b"sh$ "
+    welcome = minix_image.WELCOME.replace(b"\n", b"\r\n")
+    with boot(qemu, boot_image, disk) as (serial, _):
+        read_prompt(serial)
+        arena = command(serial, "arena")
+        serial.sendall(b"run /bin/sh\r")
+        assert read_console(serial, shell_prompt) == b"run /bin/sh\r\n" + shell_prompt
+        cases = (
+            (b"echo 'a | b' | cat | cat", b"a | b\r\n"),
+            (b"cat /etc/stream | cat | cat", minix_image.STREAM.replace(b"\n", b"\r\n")),
+            (b"false || echo $?; true && echo done", b"1\r\ndone\r\n"),
+            (b"cat < /etc/welcome", welcome),
+            (b": < /etc/welcome; echo still here", b"still here\r\n"),
+            (b"cat < /missing || echo $?", b"sh: /missing: cannot open stdin\r\n1\r\n"),
+            (b"""export COLOR='blue sky'; sh -c 'echo "${COLOR} $0 $1"' inner example""",
+             b"blue sky inner example\r\n"),
+            (b"""COLOR=orange sh -c 'echo "$COLOR"'; echo "$COLOR";""", b"orange\r\nblue sky\r\n"),
+            (b'unset COLOR; echo ">${COLOR}<"', b"><\r\n"),
+            (b"""echo 'echo stdin script' | sh -s""", b"stdin script\r\n"),
+            (b"""sh -c 'echo pressure | cat | cat' || echo $?""", b"sh: cannot start command\r\n1\r\n"),
+            (b"""echo skipped; | cat""", b"sh: syntax error\r\n"),
+            (b"""echo skipped &&""", b"sh: syntax error\r\n"),
+            (b"""missing || echo $?""", b"sh: missing: command not found\r\n127\r\n"),
+            (b"""false | true && echo $?""", b"0\r\n"),
+        )
+        for line, result in cases:
+            serial.sendall(line + b"\r")
+            actual = read_console(serial, shell_prompt)
+            assert actual == line + b"\r\n" + result + shell_prompt, actual
+        serial.sendall(b"exit 19\r")
+        assert read_prompt(serial) == b"exit 19\r\nExit 19\r\n" + PROMPT
+        assert command(serial, "run /bin/sh /etc/demo") == (
+            b"run /bin/sh /etc/demo\r\nCupid16 data\r\nprevious status: 1\r\nscript: /etc/demo\r\n"
+            + welcome + b"Exit 7\r\n" + PROMPT
+        )
+        assert command(serial, "arena") == arena
+    assert disk.read_bytes() == contents
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nasm", required=True)
@@ -423,6 +466,7 @@ def main():
     parser.add_argument("--cat", type=Path, required=True)
     parser.add_argument("--libc-app", type=Path, required=True)
     parser.add_argument("--pipe-app", type=Path, required=True)
+    parser.add_argument("--sh", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -444,6 +488,8 @@ def main():
         print("Native C startup, heap, process, file and terminal reads, and cat passed")
         check_pipes(args.qemu, args.release, work, args.cat.read_bytes(), args.pipe_app.read_bytes())
         print("Pipe blocking, byte order, descriptor copies, and native pipeline passed")
+        check_shell(args.qemu, args.release, work, args.cat.read_bytes(), args.sh.read_bytes())
+        print("Native shell commands, scripts, variables, input redirection, and pipelines passed")
 
 
 if __name__ == "__main__":

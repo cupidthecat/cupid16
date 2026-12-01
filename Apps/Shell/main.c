@@ -1,0 +1,516 @@
+#include "shell.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+
+#define PATH_BYTES 128u
+
+enum builtin { EXTERNAL, ASSIGN, ECHO, TRUE, FALSE, EXIT, EXPORT, UNSET };
+
+struct command {
+    char *words[SHELL_ARGS + 1u];
+    const char *input;
+    unsigned count, assignments;
+};
+
+struct reader {
+    const char *text;
+    int fd;
+    size_t next, length;
+    unsigned char block[128];
+};
+
+static struct token tokens[SHELL_TOKENS];
+static struct command commands[SHELL_STAGES];
+static char line[SHELL_LINE_BYTES + 1u];
+static char words[SHELL_WORD_BYTES];
+
+static int equal(const char *first, const char *second)
+{
+    while (*first != 0 && *first == *second) {
+        ++first;
+        ++second;
+    }
+    return *first == *second;
+}
+
+/** Write a complete string, even if a pipe accepts it in several writes. */
+static int output(int fd, const char *text)
+{
+    const char *end = text;
+    ssize_t count;
+
+    while (*end != 0) {
+        ++end;
+    }
+    while (text != end) {
+        count = write(fd, text, end - text);
+        if (count <= 0) {
+            return 0;
+        }
+        text += count;
+    }
+    return 1;
+}
+
+static unsigned error(const char *subject, const char *message, unsigned status)
+{
+    output(STDERR_FILENO, "sh: ");
+    if (subject != 0) {
+        output(STDERR_FILENO, subject);
+        output(STDERR_FILENO, ": ");
+    }
+    output(STDERR_FILENO, message);
+    output(STDERR_FILENO, "\n");
+    return status;
+}
+
+/** Return a byte, -1 at EOF, or -2 on a read error. */
+static int next_byte(struct reader *reader)
+{
+    ssize_t count;
+
+    if (reader->text != 0) {
+        return *reader->text != 0 ? (unsigned char)*reader->text++ : -1;
+    }
+    if (reader->next == reader->length) {
+        /* Leave later terminal input for commands that read stdin. */
+        count = read(reader->fd, reader->block,
+                     reader->fd == STDIN_FILENO ? 1u : sizeof reader->block);
+        if (count <= 0) {
+            return count == 0 ? -1 : -2;
+        }
+        reader->next = 0;
+        reader->length = (size_t)count;
+    }
+    return reader->block[reader->next++];
+}
+
+/** Read one complete line and drain an oversized or binary line before returning. */
+static int read_line(struct reader *reader)
+{
+    size_t length = 0;
+    int invalid = 0;
+    int ch;
+
+    while ((ch = next_byte(reader)) >= 0 && ch != '\n') {
+        if (length == SHELL_LINE_BYTES || ch == 0) {
+            invalid = 1;
+        } else {
+            line[length++] = (char)ch;
+        }
+    }
+    if (ch == -2 || (ch == -1 && length == 0 && !invalid)) {
+        return ch;
+    }
+    if (length != 0 && line[length - 1u] == '\r') {
+        --length;
+    }
+    line[length] = 0;
+    return !invalid;
+}
+
+/** Expand just the pipeline about to run, using its current environment and status. */
+static int expand(const struct pipeline *pipeline, const struct shell *shell)
+{
+    char *out = words;
+    const char *limit = words + sizeof words;
+    const struct token *token;
+    struct command *command;
+    size_t name;
+    unsigned stage;
+
+    for (stage = 0; stage < pipeline->count; ++stage) {
+        command = &commands[stage];
+        command->input = 0;
+        command->count = 0;
+        command->assignments = 0;
+        for (token = pipeline->stages[stage].first; token != pipeline->stages[stage].end; ++token) {
+            if (token->kind == TOKEN_INPUT) {
+                command->input = out;
+                ++token;
+            } else {
+                name = shell_name(token->text);
+                if (command->count == command->assignments && name != 0 &&
+                    name < token->length && token->text[name] == '=') {
+                    ++command->assignments;
+                }
+                command->words[command->count++] = out;
+            }
+            if (!shell_word(token, shell, &out, limit)) {
+                return 0;
+            }
+        }
+        command->words[command->count] = 0;
+    }
+    return 1;
+}
+
+static enum builtin identify(const struct command *command)
+{
+    static const char *const names[] = { "echo", "true", "false", "exit", "export", "unset" };
+    const char *name = command->words[command->assignments];
+    unsigned slot;
+
+    if (name == 0) {
+        return ASSIGN;
+    }
+    if (equal(name, ":")) {
+        return TRUE;
+    }
+    for (slot = 0; slot < sizeof names / sizeof names[0]; ++slot) {
+        if (equal(name, names[slot])) {
+            return ECHO + slot;
+        }
+    }
+    return EXTERNAL;
+}
+
+static unsigned exit_shell(struct shell *shell, char *const args[])
+{
+    const char *digit = args[1];
+    unsigned status = shell->status;
+
+    if (digit != 0) {
+        if (args[2] != 0 || *digit == 0) {
+            return error("exit", "expected one status from 0 to 255", 2);
+        }
+        status = 0;
+        do {
+            if (*digit < '0' || *digit > '9' || (status = status * 10u + (*digit - '0')) > 255u) {
+                return error("exit", "expected one status from 0 to 255", 2);
+            }
+        } while (*++digit != 0);
+    }
+    shell->quit = 1;
+    return status;
+}
+
+static int assign(const struct command *command, int exported)
+{
+    unsigned index;
+
+    for (index = 0; index < command->assignments; ++index) {
+        if (!shell_assign(command->words[index], exported)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/** Run a builtin in its current shell. Pipeline stages get their own copy. */
+static unsigned builtin(struct shell *shell, const struct command *command, enum builtin kind)
+{
+    char *const *args = command->words + command->assignments;
+    unsigned index;
+    int changed;
+
+    switch (kind) {
+    case ASSIGN:
+        return assign(command, 0) ? 0 : error(0, "cannot set variable", 1);
+    case ECHO:
+        for (index = 1; args[index] != 0; ++index) {
+            if ((index != 1 && !output(STDOUT_FILENO, " ")) || !output(STDOUT_FILENO, args[index])) {
+                return 1;
+            }
+        }
+        return output(STDOUT_FILENO, "\n") ? 0 : 1;
+    case TRUE:
+        return 0;
+    case FALSE:
+        return 1;
+    case EXIT:
+        return exit_shell(shell, args);
+    case EXPORT:
+    case UNSET:
+        for (index = 1; args[index] != 0; ++index) {
+            changed = kind == EXPORT ? shell_export(args[index]) : shell_unset(args[index]);
+            if (!changed) {
+                return error(args[0], errno == EINVAL ? "invalid variable" : "cannot set variable", 1);
+            }
+        }
+        return 0;
+    default:
+        return 127;
+    }
+}
+
+/** Search PATH for a bare command name. Explicit paths go straight to execve. */
+static unsigned execute(const char *name, char *const args[], char *const environment[])
+{
+    char pathname[PATH_BYTES];
+    const char *part = shell_value("PATH", 4);
+    const char *end = name;
+    size_t length, prefix, slash;
+    int failed = 0;
+
+    for (; *end != 0; ++end) {
+        if (*end == '/') {
+            execve(name, args, environment);
+            return errno == ENOENT || errno == ENOTDIR ?
+                   error(name, "command not found", 127) : error(name, "cannot execute", 126);
+        }
+    }
+    length = end - name;
+    if (length == 0) {
+        return error(name, "command not found", 127);
+    }
+    if (part == 0) {
+        part = "/bin";
+    }
+    do {
+        for (end = part; *end != 0 && *end != ':'; ++end) {
+        }
+        prefix = end - part;
+        slash = prefix != 0 && end[-1] != '/';
+        if (prefix < sizeof pathname && length < sizeof pathname - prefix - slash) {
+            memcpy(pathname, part, prefix);
+            if (slash) {
+                pathname[prefix++] = '/';
+            }
+            memcpy(pathname + prefix, name, length + 1u);
+            execve(pathname, args, environment);
+            failed |= errno != ENOENT && errno != ENOTDIR;
+        }
+        part = end + 1;
+    } while (*end != 0);
+    return failed ? error(name, "cannot execute", 126) : error(name, "command not found", 127);
+}
+
+static int redirect_input(const char *path)
+{
+    int file = open(path, O_RDONLY);
+    int result;
+
+    if (file == STDIN_FILENO) {
+        return 1;
+    }
+    if (file < 0) {
+        return 0;
+    }
+    result = dup2(file, STDIN_FILENO);
+    close(file);
+    return result >= 0;
+}
+
+/** Temporarily redirect a builtin so the shell keeps its original stdin. */
+static unsigned run_builtin(struct shell *shell, const struct command *command, enum builtin kind)
+{
+    int saved;
+    unsigned status;
+
+    if (command->input == 0) {
+        return builtin(shell, command, kind);
+    }
+    saved = dup(STDIN_FILENO);
+    if (saved < 0 && errno != EBADF) {
+        return error(0, "cannot save stdin", 1);
+    }
+    if (!redirect_input(command->input)) {
+        if (saved >= 0) {
+            close(saved);
+        }
+        return error(command->input, "cannot open stdin", 1);
+    }
+    status = builtin(shell, command, kind);
+    if (saved >= 0) {
+        dup2(saved, STDIN_FILENO);
+        close(saved);
+    } else {
+        close(STDIN_FILENO);
+    }
+    return status;
+}
+
+static void close_pipes(int pipes[][2], unsigned count, int keep_input, int keep_output)
+{
+    unsigned pipe_index, end;
+    int fd;
+
+    for (pipe_index = 0; pipe_index < count; ++pipe_index) {
+        for (end = 0; end < 2; ++end) {
+            fd = pipes[pipe_index][end];
+            if (!(keep_input && fd == STDIN_FILENO) && !(keep_output && fd == STDOUT_FILENO)) {
+                close(fd);
+            }
+        }
+    }
+}
+
+/** Close unused pipe ends before running a stage so readers can receive EOF. */
+static _Noreturn void run_stage(struct shell *shell, unsigned stage, unsigned count, int pipes[][2])
+{
+    const struct command *command = &commands[stage];
+    char *const *args = command->words + command->assignments;
+    const int upstream = stage != 0;
+    const int downstream = stage + 1u < count;
+    enum builtin kind;
+    char **environment;
+
+    if ((upstream && dup2(pipes[stage - 1u][0], STDIN_FILENO) < 0) ||
+        (downstream && dup2(pipes[stage][1], STDOUT_FILENO) < 0)) {
+        _exit(error(0, "cannot connect pipeline", 1));
+    }
+    close_pipes(pipes, count - 1u, upstream, downstream);
+    if (command->input != 0 && !redirect_input(command->input)) {
+        _exit(error(command->input, "cannot open stdin", 1));
+    }
+    if (args[0] != 0 && !assign(command, 1)) {
+        _exit(error(0, "cannot set variable", 1));
+    }
+    kind = identify(command);
+    if (kind != EXTERNAL) {
+        _exit(builtin(shell, command, kind));
+    }
+    environment = shell_exported();
+    if (environment == 0) {
+        _exit(error(0, "cannot build environment", 1));
+    }
+    _exit(execute(args[0], args, environment));
+}
+
+/** Start stages together, then reap every child and return the last stage's status. */
+static unsigned run_pipeline(struct shell *shell, unsigned count)
+{
+    int pipes[SHELL_STAGES - 1u][2];
+    pid_t children[SHELL_STAGES];
+    unsigned stage, first, status;
+    int raw;
+    enum builtin kind = identify(&commands[0]);
+
+    if (count == 1 && kind != EXTERNAL && (kind == ASSIGN || commands[0].assignments == 0)) {
+        return run_builtin(shell, &commands[0], kind);
+    }
+    for (stage = 0; stage + 1u < count; ++stage) {
+        if (pipe(pipes[stage]) < 0) {
+            close_pipes(pipes, stage, 0, 0);
+            return error(0, "cannot create pipe", 1);
+        }
+    }
+    /* Start readers first so a failed fork does not leave an upstream writer running. */
+    for (first = count; first != 0; --first) {
+        stage = first - 1u;
+        children[stage] = fork();
+        if (children[stage] == 0) {
+            run_stage(shell, stage, count, pipes);
+        }
+        if (children[stage] < 0) {
+            break;
+        }
+    }
+    close_pipes(pipes, count - 1u, 0, 0);
+    status = first == 0 ? 0 : error(0, "cannot start command", 1);
+    for (stage = first; stage < count; ++stage) {
+        if (waitpid(children[stage], &raw, 0) < 0) {
+            status = error(0, "cannot collect child status", 1);
+        } else if (status == 0 && stage + 1u == count) {
+            status = WIFEXITED(raw) ? (unsigned)WEXITSTATUS(raw) : 128u + (unsigned)(raw & 0x7f);
+        }
+    }
+    return status;
+}
+
+/** Check the entire list before starting a command with side effects. */
+static int valid_list(const struct token *token)
+{
+    struct pipeline pipeline;
+
+    while (token->kind != TOKEN_END) {
+        token = shell_pipeline(token, &pipeline);
+        if (token == 0) {
+            return 0;
+        }
+        if (token->kind == TOKEN_END) {
+            break;
+        }
+        if (token->kind != TOKEN_SEMI && token[1].kind == TOKEN_END) {
+            return 0;
+        }
+        ++token;
+    }
+    return 1;
+}
+
+static void execute_line(struct shell *shell)
+{
+    struct pipeline pipeline;
+    const struct token *token = tokens;
+    enum token_kind connector = TOKEN_SEMI;
+
+    if (!shell_tokenize(line, tokens) || !valid_list(tokens)) {
+        shell->status = error(0, "syntax error", 2);
+        return;
+    }
+    while (token->kind != TOKEN_END && !shell->quit) {
+        token = shell_pipeline(token, &pipeline);
+        if (connector == TOKEN_SEMI || (connector == TOKEN_AND && shell->status == 0) ||
+            (connector == TOKEN_OR && shell->status != 0)) {
+            shell->status = expand(&pipeline, shell) ?
+                            run_pipeline(shell, pipeline.count) : error(0, "invalid or oversized expansion", 2);
+        }
+        connector = token->kind;
+        if (connector != TOKEN_END) {
+            ++token;
+        }
+    }
+}
+
+int main(int argc, char **argv)
+{
+    struct shell shell = {0};
+    struct reader reader = {0};
+    int interactive = argc == 1;
+    int result;
+
+    shell.name = argv[0];
+    shell.pid = getpid();
+    if (argc > 1 && equal(argv[1], "-c") && argc >= 3) {
+        reader.text = argv[2];
+        if (argc > 3) {
+            shell.name = argv[3];
+            shell.args = argv + 4;
+            shell.argc = argc - 4;
+        }
+    } else if (argc > 1 && equal(argv[1], "-s")) {
+        shell.args = argv + 2;
+        shell.argc = argc - 2;
+    } else if (argc > 1 && argv[1][0] != '-') {
+        reader.fd = open(argv[1], O_RDONLY);
+        if (reader.fd < 0) {
+            return error(argv[1], "cannot open script", 127);
+        }
+        shell.name = argv[1];
+        shell.args = argv + 2;
+        shell.argc = argc - 2;
+    } else if (!interactive) {
+        return error(0, "usage: sh [-c command [name] | -s | script] [args]", 2);
+    }
+    if (!shell_import(environ)) {
+        return error(0, "cannot import environment", 1);
+    }
+    while (!shell.quit) {
+        if (interactive && !output(STDERR_FILENO, "sh$ ")) {
+            return 1;
+        }
+        result = read_line(&reader);
+        if (result < 0) {
+            if (result == -2) {
+                shell.status = error(shell.name, "cannot read input", 1);
+            } else if (interactive) {
+                output(STDERR_FILENO, "\n");
+            }
+            break;
+        }
+        if (result == 0) {
+            shell.status = error(0, "invalid or oversized input line", 2);
+        } else {
+            execute_line(&shell);
+        }
+    }
+    if (reader.fd != STDIN_FILENO) {
+        close(reader.fd);
+    }
+    return shell.status;
+}

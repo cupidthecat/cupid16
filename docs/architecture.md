@@ -56,7 +56,9 @@ The program break starts at an even offset after data and BSS. The kernel keeps 
 
 `execve` stages a second image while the foreground program is suspended. It loads code and data through a temporary file handle, checks the packed startup block, and rebases its argument and environment pointers in the new data segment. A failed load releases the staged image and resumes the caller. A successful load replaces its segments and heap while keeping its descriptor table, terminal state, and return point to the console.
 
-Keep shell features and utilities outside the kernel. The installed hierarchy uses `/boot`, `/bin`, `/sbin`, `/dev`, `/etc`, `/home`, `/lib`, `/mnt`, `/root`, `/tmp`, `/usr`, `/var`, and `/opt`. Add `/proc` when process reporting has a filesystem interface.
+The native shell parses console and script input in user space. It runs external commands through `fork`, `execve`, and `waitpid`, and connects pipeline stages through ordinary file descriptors. A builtin that changes shell state runs in the shell process when used as a standalone command. Pipeline stages run in separate processes and close unused descriptors before executing.
+
+The installed hierarchy uses `/boot`, `/bin`, `/sbin`, `/dev`, `/etc`, `/home`, `/lib`, `/mnt`, `/root`, `/tmp`, `/usr`, `/var`, and `/opt`. Add `/proc` when process reporting has a filesystem interface.
 
 ## Graphics and the desktop
 
