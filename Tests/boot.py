@@ -295,6 +295,32 @@ def check_files(qemu, boot_image, work, minix_check, application, file_applicati
         assert command(serial, "cat /etc/edge").endswith(b"edgeboundary\r\n" + PROMPT)
 
 
+def check_native_apps(qemu, boot_image, work, native_cat, libc_application):
+    data_disk = work / "native-apps.img"
+    contents = minix_image.image(native_cat=native_cat, libc_application=libc_application)
+    data_disk.write_bytes(contents)
+    with boot(qemu, boot_image, data_disk) as (serial, _):
+        read_prompt(serial)
+        arena = command(serial, "arena")
+        welcome = minix_image.WELCOME.replace(b"\n", b"\r\n")
+        stream = minix_image.STREAM.replace(b"\n", b"\r\n")
+        assert command(serial, "run /bin/cat etc/stream /etc/welcome") == (
+            b"run /bin/cat etc/stream /etc/welcome\r\n" + stream + welcome + b"Exit 0\r\n" + PROMPT
+        )
+        assert command(serial, "run /bin/cat /missing /etc/welcome") == (
+            b"run /bin/cat /missing /etc/welcome\r\ncat: /missing: cannot open\r\n"
+            + welcome + b"Exit 1\r\n" + PROMPT
+        )
+        assert command(serial, "run /bin/cat") == (
+            b"run /bin/cat\r\nusage: cat FILE...\r\nExit 1\r\n" + PROMPT
+        )
+        assert command(serial, "run /libc-check /etc/sparse") == (
+            b"run /libc-check /etc/sparse\r\nNative C runtime passed\r\nExit 23\r\n" + PROMPT
+        )
+        assert command(serial, "arena") == arena
+    assert data_disk.read_bytes() == contents
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nasm", required=True)
@@ -302,6 +328,8 @@ def main():
     parser.add_argument("--minix-check", type=Path, required=True)
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--file-app", type=Path, required=True)
+    parser.add_argument("--cat", type=Path, required=True)
+    parser.add_argument("--libc-app", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -318,6 +346,8 @@ def main():
         check_files(args.qemu, args.release, work, args.minix_check, args.app.read_bytes(),
                     args.file_app.read_bytes())
         print("MINIX file commands, a.out execution, native file syscalls, and reboot persistence passed")
+        check_native_apps(args.qemu, args.release, work, args.cat.read_bytes(), args.libc_app.read_bytes())
+        print("Native C startup, libc file calls, and cat passed")
 
 
 if __name__ == "__main__":

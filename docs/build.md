@@ -23,6 +23,8 @@ Run `memtest` from the debug console while the arena is empty. It checks handle 
 | --- | --- |
 | `make`, `make image`, `make release` | Build `out/release/cupid16.img`. |
 | `make debug` | Build `out/debug/cupid16.img` with the boot drive diagnostic, `memtest`, and `schedtest`. |
+| `make sdk` | Build `out/sdk/crt0.o` and `out/sdk/libc.a`. The C headers are in `LibC/include`. |
+| `make apps` | Build the native `cat` executable in `out/apps/cat`. |
 | `make -j2 test` | Build both configurations and boot the regression images in QEMU. |
 | `make run` | Boot the release image in QEMU with COM1 connected to the host terminal. |
 
@@ -48,6 +50,33 @@ make run DATA_FLOPPY=out/minix-app.img
 ```
 
 Programs can open regular files for reading and use `read`, `lseek`, and `close`. Relative paths start at the volume root. Programs start with descriptors 0 through 2 reserved for standard streams and can open eight regular files. Standard output and error go to the console.
+
+## Build and run a C program
+
+Compile for an 80286 using the small memory model and near cdecl calls. The SDK supplies `open`, `read`, `write`, `lseek`, `close`, `sync`, `exit`, `_exit`, and `errno`. `main` receives arguments and an empty environment from the loader. The current file interface reads regular files and writes to console output.
+
+Build the native `cat` and put it under `/bin` on a data floppy. Enter `run /bin/cat /etc/welcome` in the guest. Give `cat` one or more file paths.
+
+```sh
+make apps PYTHON=python3
+python3 Tests/minix_image.py --cat out/apps/cat out/native.img
+make run PYTHON=python3 DATA_FLOPPY=out/native.img
+```
+
+For a separate program with `main` in `app.c`, compile and link as follows. `Build/app.ld` places code and near data in separate segments. The packer uses the linked segment sizes to write the a.out header and omits zero-filled BSS from the executable.
+
+```sh
+make sdk PYTHON=python3
+ia16-elf-gcc -march=i286 -mcmodel=small -mcdecl -std=c11 -Os -ffreestanding \
+  -fno-pic -fno-stack-protector -I LibC/include -c app.c -o app.o
+ia16-elf-ld -m elf_i386 -z noexecstack -T Build/app.ld \
+  -o app.elf out/sdk/crt0.o app.o out/sdk/libc.a
+python3 Tools/build_aout.py app.elf app
+```
+
+The build accepts `AR16` to select the archive command.
+
+## Images and regression tests
 
 Each configuration produces a raw 1.44 MB image, flat kernel binary, ELF symbols, linker map, and NASM listing. Make tracks assembly and C includes and rebuilds dependent outputs. The image builder pads unused sectors with zeroes and writes the final image after validating the boot sector. The inputs contain no build timestamps.
 

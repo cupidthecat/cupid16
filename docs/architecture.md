@@ -44,6 +44,8 @@ The foreground loader reads a 32-byte split-I/D a.out header, loads code and dat
 
 Foreground applications currently share real-mode memory access with the kernel and must exit to return control to the console. Application scheduling, recovery from application faults, terminal input, relocations, and compression are pending. The native libc starts with static linking.
 
+The small-model C startup calls `main` with the loader's argument and environment vectors and returns its status through `exit`. The linker gives code and data separate offsets starting at zero. Read-only constants live in the data segment so near C pointers can reach them. The static library supplies file syscall wrappers, and the native `cat` executable uses those wrappers to copy files to standard output.
+
 Keep shell features and utilities outside the kernel. The installed hierarchy uses `/boot`, `/bin`, `/sbin`, `/dev`, `/etc`, `/home`, `/lib`, `/mnt`, `/root`, `/tmp`, `/usr`, `/var`, and `/opt`. Add `/proc` when process reporting has a filesystem interface.
 
 ## Graphics and the desktop
