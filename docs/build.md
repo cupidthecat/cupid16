@@ -100,6 +100,10 @@ Build the bootable MINIX floppy with `make system`. The image at `out/release/sy
 
 For the two-drive setup, use `make run-system-legacy` and enter `runw /bin/sh` at the monitor. This target still uses `out/system/session.img` and can open an existing session created before the system floppy was introduced. To start either setup from its current base image, move that setup's copy aside before launching QEMU.
 
+The bootable floppy and hard disk read `/etc/boot.conf` before starting the shell. The file accepts one line containing `mode=console` or `mode=recovery`. A missing file selects the shell. An unreadable or invalid file opens the recovery monitor with a diagnostic.
+
+Hold either Shift key while Cupid16 loads to reach the recovery monitor directly. From the monitor, enter `runw /bin/sh`, then run `echo mode=console > /etc/boot.conf` to restore the automatic shell at the next boot.
+
 To pack files and programs into another root image, pass each host file and absolute guest path to the image builder.
 
 ```sh

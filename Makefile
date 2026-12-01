@@ -34,12 +34,16 @@ out/system/root.img: Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) 
 	$(PYTHON) Tools/build_minix.py --file Installed/etc/motd /etc/motd \
 		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
 
-out/%/system.img: out/%/kernel.bin Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) Makefile
-	$(PYTHON) Tools/build_minix.py --nasm "$(NASM)" --kernel $< --file Installed/etc/motd /etc/motd \
+out/%/system.img: out/%/kernel.bin Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py \
+                  Installed/etc/motd Installed/etc/boot.conf $(NATIVE_BINARIES) Makefile
+	$(PYTHON) Tools/build_minix.py --nasm "$(NASM)" --kernel $< \
+		--file Installed/etc/motd /etc/motd --file Installed/etc/boot.conf /etc/boot.conf \
 		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
 
-out/%/hard-disk.img: out/%/kernel.bin Boot/mbr.asm Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) Makefile
-	$(PYTHON) Tools/build_minix.py --nasm "$(NASM)" --hard-disk --kernel $< --file Installed/etc/motd /etc/motd \
+out/%/hard-disk.img: out/%/kernel.bin Boot/mbr.asm Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py \
+                  Installed/etc/motd Installed/etc/boot.conf $(NATIVE_BINARIES) Makefile
+	$(PYTHON) Tools/build_minix.py --nasm "$(NASM)" --hard-disk --kernel $< \
+		--file Installed/etc/motd /etc/motd --file Installed/etc/boot.conf /etc/boot.conf \
 		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
 
 out/system/hard-disk-session.img: | out/release/hard-disk.img
