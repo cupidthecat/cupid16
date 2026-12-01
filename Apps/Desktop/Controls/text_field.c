@@ -4,9 +4,12 @@
  */
 #include "text_field.h"
 
-void desktop_text_reset(struct desktop_text_field *field, char *text, uint16_t capacity) {
-    *field = (struct desktop_text_field){.text = text, .capacity = capacity};
-    text[0] = '\0';
+#include <string.h>
+
+void desktop_text_begin(struct desktop_text_field *field, char *text, uint16_t capacity,
+                        int select_all) {
+    uint16_t length = strlen(text);
+    *field = (struct desktop_text_field){text, capacity, length, length, select_all && length};
 }
 
 /**
@@ -24,13 +27,25 @@ static enum desktop_text_change erase(struct desktop_text_field *field) {
 enum desktop_text_change desktop_text_edit(struct desktop_text_field *field,
                                            const struct video_key *key) {
     uint16_t cursor = field->cursor;
+    int printable = key->character >= ' ' && key->character < 0x7f;
+
+    if (field->selected &&
+        (printable || key->character == '\b' || (!key->character && key->scan == 0x53))) {
+        field->selected = 0;
+        field->cursor = field->length = cursor = 0;
+        field->text[0] = '\0';
+        if (!printable)
+            return TEXT_EDITED;
+    }
     if (!key->character) {
         switch (key->scan) {
             case 0x47:
                 cursor = 0;
                 break;
             case 0x4b:
-                if (cursor)
+                if (field->selected)
+                    cursor = 0;
+                else if (cursor)
                     --cursor;
                 break;
             case 0x4d:
@@ -43,10 +58,13 @@ enum desktop_text_change desktop_text_edit(struct desktop_text_field *field,
             case 0x53:
                 if (cursor < field->length)
                     return erase(field);
-                break;
+                return TEXT_UNCHANGED;
+            default:
+                return TEXT_UNCHANGED;
         }
-        if (cursor == field->cursor)
+        if (!field->selected && cursor == field->cursor)
             return TEXT_UNCHANGED;
+        field->selected = 0;
         field->cursor = cursor;
         return TEXT_MOVED;
     }
@@ -54,7 +72,7 @@ enum desktop_text_change desktop_text_edit(struct desktop_text_field *field,
         --field->cursor;
         return erase(field);
     }
-    if (key->character < ' ' || key->character >= 0x7f || field->length + 1u >= field->capacity)
+    if (!printable || field->length + 1u >= field->capacity)
         return TEXT_UNCHANGED;
     for (uint16_t i = field->length + 1u; i > cursor; --i)
         field->text[i] = field->text[i - 1u];

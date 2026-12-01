@@ -1,11 +1,12 @@
 /**
  * @file files.c
- * @brief Browse and create directories, and read regular files for preview.
+ * @brief Browse directories, change their entries and read files for preview.
  */
 #include "files.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -290,11 +291,35 @@ void desktop_files_parent(struct desktop_files *files) {
         files->message = "Cannot open parent directory.";
 }
 
-const char *desktop_files_create_folder(struct desktop_files *files, const char *name) {
+/**
+ * @brief Check whether the name identifies one ordinary child entry.
+ * @param[in] name NUL-terminated proposed name.
+ * @return Nonzero for a name with a non-space character, no slash and no dot component.
+ */
+static int is_child_name(const char *name) {
     const char *first = name;
     while (*first == ' ')
         ++first;
-    if (!*first || strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, ".."))
+    return *first && !strchr(name, '/') && strcmp(name, ".") && strcmp(name, "..");
+}
+
+/**
+ * @brief Reload the first page and select the new name if it is visible.
+ * @param[in,out] files Current folder listing.
+ * @param[in] name NUL-terminated new entry name outside the listing's storage.
+ */
+static void select_new_name(struct desktop_files *files, const char *name) {
+    list_directory(files);
+    for (uint16_t i = 0; i < files->count; ++i) {
+        if (!strcmp(files->entries[i].name, name)) {
+            files->selected = i;
+            break;
+        }
+    }
+}
+
+const char *desktop_files_create_folder(struct desktop_files *files, const char *name) {
+    if (!is_child_name(name))
         return "Enter a single folder name.";
     if (strlen(name) > CUPID16_NAME_MAX)
         return "That folder name is too long.";
@@ -311,13 +336,31 @@ const char *desktop_files_create_folder(struct desktop_files *files, const char 
         }
     }
 
-    list_directory(files);
-    for (uint16_t i = 0; i < files->count; ++i) {
-        if (!strcmp(files->entries[i].name, name)) {
-            files->selected = i;
-            break;
+    select_new_name(files, name);
+    return 0;
+}
+
+const char *desktop_files_rename(struct desktop_files *files, const char *name) {
+    const char *old = files->entries[files->selected].name;
+    if (!strcmp(old, name))
+        return 0;
+    if (!is_child_name(name))
+        return "Enter a single name.";
+    if (strlen(name) > CUPID16_NAME_MAX)
+        return "That name is too long.";
+    if (rename_noreplace(old, name) < 0) {
+        switch (errno) {
+            case EEXIST:
+                return "That name is already in use.";
+            case ENOENT:
+                return "The original name is gone.";
+            case EROFS:
+                return "This disk is read-only.";
+            default:
+                return "Cannot rename the selected entry.";
         }
     }
+    select_new_name(files, name);
     return 0;
 }
 

@@ -1033,7 +1033,7 @@ static void check_interrupted_symlink(void) {
 }
 
 /**
- * @brief Verify file identity, no-op renames and replacement of an open file.
+ * @brief Verify rename keeps inode identity and applies the requested replacement policy.
  */
 static void check_file_renames(void) {
     struct vfs_table table = {0};
@@ -1055,6 +1055,9 @@ static void check_file_renames(void) {
     assert(vfs_fstat(&table, reader, &source) == VFS_OK);
     assert(vfs_link(&table, 0, "/etc/welcome", "/etc/alias") == VFS_OK);
     before = writes;
+    assert(vfs_rename_noreplace(&table, 0, "/etc/welcome", "/etc/alias") == VFS_EXISTS);
+    assert(vfs_rename_noreplace(&table, 0, "/etc/welcome", "/etc/parent-link") == VFS_EXISTS);
+    assert(vfs_rename_noreplace(&table, 0, "/etc/welcome", "/etc/empty") == VFS_EXISTS);
     assert(vfs_rename(&table, 0, "/etc/welcome", "/etc/alias", 0) == VFS_OK);
     assert(vfs_rename(&table, 0, "/missing", "/else-name", 0) == VFS_NOT_FOUND);
     assert(vfs_rename(&table, 0, "/etc/welcome", "/etc/new/", 0) == VFS_NOT_DIRECTORY);
@@ -1065,7 +1068,7 @@ static void check_file_renames(void) {
     assert(writes == before);
     assert(vfs_unlink(&table, 0, "/etc/alias") == VFS_OK);
 
-    assert(vfs_rename(&table, 0, "/etc/welcome", "/etc/moved", 0) == VFS_OK);
+    assert(vfs_rename_noreplace(&table, 0, "/etc/welcome", "/etc/moved") == VFS_OK);
     assert(vfs_stat(&table, 0, "/etc/welcome", &target) == VFS_NOT_FOUND);
     assert(vfs_stat(&table, 0, "/etc/moved", &target) == VFS_OK && target.inode == source.inode);
     assert(vfs_rename(&table, 0, "/etc/moved", "/large/moved", 0) == VFS_OK);

@@ -149,16 +149,38 @@ enum vfs_status vfs_set_mtime(struct vfs_table *table, uint16_t cwd, const char 
     return table->driver ? table->driver->mtime(table->volume, cwd, path, seconds) : VFS_UNMOUNTED;
 }
 
-enum vfs_status vfs_rename(struct vfs_table *table, uint16_t cwd, const char *source,
-                           const char *destination, vfs_inode_busy busy) {
+/**
+ * @brief Apply the requested replacement policy within the mounted driver.
+ *
+ * @param[in,out] table Mounted filesystem and its local open descriptions.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] source NUL-terminated old pathname.
+ * @param[in] destination NUL-terminated new pathname.
+ * @param[in] replace Nonzero to allow replacing a compatible destination.
+ * @param[in] busy Optional check for directory references outside table.
+ * @return VFS_OK or a move error.
+ */
+static enum vfs_status rename_name(struct vfs_table *table, uint16_t cwd, const char *source,
+                                   const char *destination, int replace, vfs_inode_busy busy) {
     const struct directory_use use = {table, busy};
 
     if (table->driver == 0) {
         return VFS_UNMOUNTED;
     }
-    return table->driver->rename != 0 ? table->driver->rename(table->volume, cwd, source,
-                                                              destination, directory_in_use, &use)
-                                      : VFS_READ_ONLY;
+    return table->driver->rename != 0
+               ? table->driver->rename(table->volume, cwd, source, destination, replace,
+                                       directory_in_use, &use)
+               : VFS_READ_ONLY;
+}
+
+enum vfs_status vfs_rename(struct vfs_table *table, uint16_t cwd, const char *source,
+                           const char *destination, vfs_inode_busy busy) {
+    return rename_name(table, cwd, source, destination, 1, busy);
+}
+
+enum vfs_status vfs_rename_noreplace(struct vfs_table *table, uint16_t cwd, const char *source,
+                                     const char *destination) {
+    return rename_name(table, cwd, source, destination, 0, 0);
 }
 
 int vfs_is_open(const struct vfs_table *table, uint16_t inode)
