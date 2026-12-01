@@ -1,0 +1,88 @@
+"""Verify real framebuffers and console restoration through native VGA calls."""
+
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from boot import PROMPT, boot, command, qmp, read_console, read_prompt
+
+
+def dump(monitor, path):
+    qmp(monitor, "screendump", filename=str(path))
+    header, size, maximum, pixels = path.read_bytes().split(b"\n", 3)
+    assert header == b"P6" and maximum == b"255"
+    width, height = map(int, size.split())
+    assert len(pixels) == width * height * 3
+    return width, height, pixels
+
+
+def confirm_draw(monitor, path, mode):
+    width, height, pixels = dump(monitor, path)
+    if mode == "planar":
+        logical_width, logical_height = 640, 480
+    else:
+        logical_width, logical_height = 320, 200
+    assert width >= logical_width and width % logical_width == 0
+    assert height >= logical_height and height % logical_height == 0
+
+    def sample(x, y):
+        x *= width // logical_width
+        y *= height // logical_height
+        start = 3 * (y * width + x)
+        return tuple(pixels[start:start + 3])
+
+    background = sample(12, 21)
+    accent = sample(13, 21)
+    single = sample(15, 22)
+    assert background == sample(34, 21) == sample(13, 20) == sample(13, 41)
+    assert accent == sample(33, 21) == sample(16, 22) == sample(14, 22)
+    assert len({background, accent, single}) == 3
+    clipped_y = 200 if mode == "planar" else 150
+    assert sample(0, clipped_y) == sample(1, clipped_y) != sample(2, clipped_y)
+    assert sample(2, clipped_y) == background
+    assert sample(logical_width - 1, logical_height - 1) != background
+    assert sample(logical_width - 11, logical_height - 11) == background
+
+
+def check(qemu, image, fixture, screenshot):
+    with boot(qemu, image, data_image=fixture) as (serial, monitor):
+        read_prompt(serial)
+        width, height, original = dump(monitor, screenshot)
+        top = 28 * width * 3
+        assert any(original[:top])
+        serial.sendall(b"run /gfx\r")
+        read_console(serial, b"planar ready\r\n")
+        confirm_draw(monitor, screenshot, "planar")
+        serial.sendall(b"\r")
+        read_console(serial, b"indexed ready\r\n")
+        confirm_draw(monitor, screenshot, "indexed")
+        serial.sendall(b"\r")
+        assert b"Exit 0\r\n" in read_console(serial, PROMPT)
+        for action in (None, "restore", "exec"):
+            if action:
+                assert b"Exit 0\r\n" in command(serial, f"run /gfx {action}")
+            current_width, current_height, restored = dump(monitor, screenshot)
+            assert (current_width, current_height) == (width, height)
+            assert restored[:top] == original[:top]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--qemu", default="qemu-system-i386")
+    parser.add_argument("--program", type=Path, required=True)
+    parser.add_argument("images", type=Path, nargs="+")
+    args = parser.parse_args()
+    with TemporaryDirectory() as work:
+        directory = Path(work)
+        fixture = directory / "video.img"
+        subprocess.run([sys.executable, "Tools/build_minix.py", "--program", args.program, "/gfx",
+                        fixture], check=True)
+        for image in args.images:
+            check(args.qemu, image, fixture, directory / "vga.ppm")
+    print("Planar and indexed VGA frames and console restoration passed.")
+
+
+if __name__ == "__main__":
+    main()

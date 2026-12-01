@@ -1,0 +1,28 @@
+/**
+ * @file video.h
+ * @brief Screen lifetime and clipped drawing for foreground system calls.
+ */
+#ifndef CUPID16_KERNEL_VIDEO_H
+#define CUPID16_KERNEL_VIDEO_H
+
+#include "../LibC/include/sys/video.h"
+
+/**
+ * @brief Switch to a VGA mode and remember the display setting before acquisition.
+ * @param[in] mode VIDEO_PLANAR or VIDEO_INDEXED.
+ * @return Zero on success or a negative native error code.
+ */
+int16_t screen_mode(uint16_t mode);
+
+/** @brief Restore the mode saved at the beginning of the drawing session. */
+void screen_restore(void);
+
+/**
+ * @brief Clip and fill a rectangle in the active graphics mode.
+ * @param[in] area Rectangle copied into kernel memory.
+ * @param[in] color Palette index.
+ * @return Zero on success or a negative native error code.
+ */
+int16_t screen_fill(const struct video_rect *area, uint16_t color);
+
+#endif

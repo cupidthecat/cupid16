@@ -104,6 +104,7 @@ section .text
 %include "exec.inc"
 %include "console.inc"
 %include "disk.inc"
+%include "video.inc"
 %include "files.inc"
 %include "monitor.inc"
 %include "power.inc"

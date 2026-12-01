@@ -10,6 +10,7 @@
 #include "process.h"
 #include "rtc.h"
 #include "tty.h"
+#include "video.h"
 
 /**
  * @brief Capacity of the shared syscall transfer buffer in bytes.
@@ -219,6 +220,16 @@ static uint8_t *transfer;
 static struct syscall_state *media_owner[3];
 /** @brief A changed diskette stays inaccessible until the current lock ends. */
 static uint8_t diskette_changed;
+/** @brief Process holding the VGA display, or null when the console owns it. */
+static struct syscall_state *display_owner;
+
+/** @brief Restore the console if the running process owns the display. */
+static void close_display(void) {
+    if (display_owner == syscall_active) {
+        screen_restore();
+        display_owner = 0;
+    }
+}
 
 /** @brief Release external media when the current process exits or execs. */
 static void release_media(void) {
@@ -246,6 +257,7 @@ void syscall_begin(const struct vfs_table *mount, uint8_t *scratch)
 void syscall_set_memory(uint16_t segment, uint16_t extent, uint16_t data_end, uint16_t heap_limit)
 {
     release_media();
+    close_display();
     syscall_active->data_segment = segment;
     syscall_active->data_extent = extent;
     syscall_active->heap_floor = data_end;
@@ -329,6 +341,7 @@ void syscall_close_all(void)
     uint16_t index;
 
     release_media();
+    close_display();
     for (index = 0; index < APP_FD_COUNT; ++index) {
         close_file(&syscall_active->descriptors[index]);
     }
@@ -1380,6 +1393,44 @@ static int16_t transfer_media(uint16_t segment, uint16_t drive, uint16_t buffer,
 }
 
 /**
+ * @brief Acquire, change or release the current process's display.
+ *
+ * @param[in] mode Requested native video mode.
+ * @return Zero on success or a negative native error code.
+ */
+static int16_t change_display(uint16_t mode) {
+    int16_t status;
+    if (display_owner && display_owner != syscall_active)
+        return -EBUSY;
+    if (mode == VIDEO_RESTORE) {
+        close_display();
+        return 0;
+    }
+    status = screen_mode(mode);
+    if (status == 0)
+        display_owner = syscall_active;
+    return status;
+}
+
+/**
+ * @brief Fill a rectangle after validating its near pointer and display owner.
+ *
+ * @param[in] segment Caller's data segment.
+ * @param[in] offset Rectangle location in the data segment.
+ * @param[in] color Palette index in the active mode.
+ * @return Zero on success or a negative native error code.
+ */
+static int16_t fill_display(uint16_t segment, uint16_t offset, uint16_t color) {
+    struct video_rect area;
+    if (display_owner != syscall_active)
+        return -EPERM;
+    if (!offset || !user_range(segment, offset, sizeof area))
+        return -EFAULT;
+    exec_copy_from(&area, segment, offset, sizeof area);
+    return screen_fill(&area, color);
+}
+
+/**
  * @brief Dispatch INT 80h with the caller's registers and saved stack frame
  * offset.
  *
@@ -1471,6 +1522,10 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return lock_media(bx, cx);
     case 260:
         return transfer_media(ds, bx, cx, dx, 1);
+    case 261:
+        return change_display(bx);
+    case 262:
+        return fill_display(ds, bx, cx);
     default:
         break;
     }

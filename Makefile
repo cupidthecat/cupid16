@@ -87,6 +87,8 @@ out/debug/task_test.o: Tests/task.c Makefile SDK/target.mk
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
+out/release/kernel.elf: out/release/video.o
+out/debug/kernel.elf: out/debug/video.o
 out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
 
@@ -138,6 +140,10 @@ out/%/rtc.o: Kernel/rtc.c Makefile SDK/target.mk
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/power.o: Kernel/power.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/%/video.o: Kernel/video.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -197,6 +203,10 @@ out/host/dir-app.o: Tests/dir_app.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
+out/host/video-app.o: Tests/video_app.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
 out/apps/cat.elf out/apps/ls.elf out/apps/mkdir.elf out/apps/rmdir.elf out/apps/rm.elf out/apps/ln.elf out/apps/mv.elf out/apps/touch.elf out/apps/date.elf out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
@@ -206,10 +216,13 @@ out/apps/sh.elf: out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o out/s
 out/apps/fat.elf: out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
+out/host/video-app.elf: out/host/video-app.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
+
 $(NATIVE_BINARIES): %: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
-out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout: %.aout: %.elf Tools/build_aout.py
+out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout out/host/video-app.aout: %.aout: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
 out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix_disk.c FileSystems/minix_disk.h FileSystems/minix_path.c FileSystems/minix.h FileSystems/minix_internal.h FileSystems/vfs.c FileSystems/vfs.h Makefile
@@ -232,7 +245,7 @@ out/host/fat-write-test: Tests/fat_write.c Apps/Fat/fat.c Apps/Fat/write.c Apps/
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Apps/Fat -o $@ $(filter %.c,$^)
 
-AUDIT_PROBES := $(addprefix out/host/,app.aout file-app.aout libc-app.aout pipe-app.aout write-app.aout dir-app.aout)
+AUDIT_PROBES := $(addprefix out/host/,app.aout file-app.aout libc-app.aout pipe-app.aout write-app.aout dir-app.aout video-app.aout)
 
 .PHONY: audit
 audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUDIT_PROBES) sdk
@@ -242,6 +255,8 @@ audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUD
 
 test: audit out/host/rtc-test out/host/minix-test out/host/fat-write-test
 	out/host/rtc-test
+	$(PYTHON) Tests/video.py --qemu "$(QEMU)" --program out/host/video-app.aout \
+		out/release/cupid16.img out/debug/cupid16.img
 	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \
 		out/release/system.img out/debug/system.img
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
