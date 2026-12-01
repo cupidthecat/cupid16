@@ -1,6 +1,6 @@
 /**
  * @file fat.h
- * @brief Sector-backed FAT12 and FAT16 volume reader.
+ * @brief Sector-backed FAT12 and FAT16 volume operations.
  */
 #ifndef CUPID16_FAT_H
 #define CUPID16_FAT_H
@@ -21,10 +21,15 @@ enum fat_status {
     FAT_NOT_FOUND,     ///< Component is absent.
     FAT_NOT_DIRECTORY, ///< A pathname component is a regular file.
     FAT_NOT_FILE,      ///< A regular file was required.
+    FAT_EXISTS,        ///< Destination already has that short name.
+    FAT_FULL,          ///< The data area or fixed root is full.
+    FAT_NEEDS_CHECK,   ///< Metadata must be checked before another write.
 };
 
 /** @brief Read one absolute 512-byte device sector into the supplied buffer. */
 typedef int (*fat_reader)(void *context, uint32_t sector, uint8_t *buffer);
+/** @brief Write one absolute 512-byte device sector from the supplied buffer. */
+typedef int (*fat_writer)(void *context, uint32_t sector, const uint8_t *buffer);
 
 /** @brief FAT layout and two sector buffers for directory and chain traversal. */
 struct fat_volume {
@@ -38,8 +43,11 @@ struct fat_volume {
     uint32_t cached_table;               ///< Sector currently in fat_bytes, or zero.
     uint16_t clusters;                   ///< Number of clusters in the data region.
     uint16_t root_entries;               ///< Number of 32-byte entries in the root.
+    uint16_t table_sectors;              ///< Sector count in one FAT copy.
     uint8_t shift;                       ///< Base-two logarithm of sectors per cluster.
     uint8_t fat16;                       ///< Nonzero when each FAT link occupies 16 bits.
+    uint8_t copies;                      ///< Number of FAT copies.
+    uint8_t overlapping;                 ///< Selected partition overlaps another MBR entry.
     uint8_t bytes[FAT_SECTOR_BYTES];     ///< Boot, directory or payload sector.
     uint8_t fat_bytes[FAT_SECTOR_BYTES]; ///< Cached FAT sector.
 };
@@ -56,6 +64,14 @@ struct fat_entry {
 typedef enum fat_status (*fat_visitor)(void *context, const struct fat_entry *entry);
 /** @brief Consume one payload span. The buffer is valid during the callback. */
 typedef enum fat_status (*fat_sink)(void *context, const uint8_t *bytes, uint16_t count);
+/** @brief Supply exactly count source bytes or return the error that stopped the read. */
+typedef enum fat_status (*fat_source)(void *context, uint8_t *bytes, uint16_t count);
+
+/** @brief Packed DOS modification date and time for a new file. */
+struct fat_stamp {
+    uint16_t date; ///< Year since 1980, month and day.
+    uint16_t time; ///< Hour, minute and two-second units.
+};
 
 /**
  * @brief Open a raw volume or a primary FAT partition.
@@ -103,5 +119,22 @@ enum fat_status fat_list(struct fat_volume *volume, const struct fat_entry *dire
  */
 enum fat_status fat_copy(struct fat_volume *volume, const struct fat_entry *file, fat_sink sink,
                          void *context);
+
+/**
+ * @brief Write a new short-name file while holding exclusive access to the device.
+ *
+ * The application uses one allocation workspace for its export.
+ *
+ * @param[in,out] volume Mounted volume.
+ * @param[in] write Synchronous absolute-sector writer using the mount context.
+ * @param[in,out] path Mutable absolute destination path, restored before return.
+ * @param[in] size Exact number of bytes supplied by source.
+ * @param[in] stamp Packed DOS modification time and date.
+ * @param[in] source Supplies successive spans of the file.
+ * @param[in] context Argument passed to source.
+ * @return FAT_OK or an error. FAT_NEEDS_CHECK means the volume requires inspection.
+ */
+enum fat_status fat_create(struct fat_volume *volume, fat_writer write, char *path, uint32_t size,
+                           struct fat_stamp stamp, fat_source source, void *context);
 
 #endif

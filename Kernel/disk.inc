@@ -131,7 +131,8 @@ bios_media_size:
 ; Transfer one sector after probing the same drive. The near cdecl arguments
 ; are the BIOS drive, a 32-bit absolute LBA, a 512-byte buffer and a write flag.
 ; DS addresses kernel data and interrupts are enabled. Return one in AX on
-; success or zero on error. CX, DX and flags may change.
+; success, minus one on a media change or zero on another transfer failure.
+; CX, DX and flags may change.
 bios_media_transfer:
     push bp
     mov bp, sp
@@ -159,8 +160,21 @@ bios_media_transfer:
     je .transfer
     mov ah, 3
 .transfer:
-    call disk_bios_transfer
-    jc .failed
+    push ds
+    pusha
+    stc
+    int 0x13
+    mov bp, sp
+    mov [bp + 14], ax
+    popa
+    pop ds
+    cld
+    jnc .success
+    cmp ah, 6
+    jne .failed
+    mov ax, -1
+    jmp .done
+.success:
     mov ax, 1
     jmp .done
 .failed:

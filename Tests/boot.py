@@ -47,7 +47,7 @@ def qmp(stream, execute, **arguments):
 
 @contextmanager
 def boot(qemu, image, data_image=None, data_writable=False, system_writable=False,
-         disk_geometry=None, first_floppy=None, external_disk=None):
+         disk_geometry=None, first_floppy=None, external_disk=None, external_writable=False):
     with listen() as serial, listen() as monitor, TemporaryFile() as errors:
         system_read_only = "off" if system_writable else "on"
         args = [
@@ -75,8 +75,9 @@ def boot(qemu, image, data_image=None, data_writable=False, system_writable=Fals
             args.extend(["-drive", f"file={data_image},if=floppy,index=1,format=raw,readonly={read_only}"])
         if external_disk is not None:
             path, (cylinders, heads, track) = external_disk
+            cache = "cache=writethrough" if external_writable else "snapshot=on"
             args.extend([
-                "-drive", f"file={path},if=none,id=external,format=raw,snapshot=on",
+                "-drive", f"file={path},if=none,id=external,format=raw,{cache}",
                 "-device", f"ide-hd,drive=external,cyls={cylinders},heads={heads},secs={track},"
                            "bios-chs-trans=none",
             ])

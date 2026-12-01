@@ -177,7 +177,7 @@ out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o: out/apps/sh-%.o: Apps
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/apps/fat-main.o out/apps/fat-fat.o: out/apps/fat-%.o: Apps/Fat/%.c Makefile SDK/target.mk
+out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o: out/apps/fat-%.o: Apps/Fat/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -203,7 +203,7 @@ out/apps/cat.elf out/apps/ls.elf out/apps/mkdir.elf out/apps/rmdir.elf out/apps/
 out/apps/sh.elf: out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
-out/apps/fat.elf: out/apps/fat-main.o out/apps/fat-fat.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+out/apps/fat.elf: out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
 $(NATIVE_BINARIES): %: %.elf Tools/build_aout.py
@@ -228,6 +228,10 @@ out/host/rtc-test: Tests/rtc.c Kernel/rtc.c Kernel/rtc.h Include/calendar.h Make
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Kernel -o $@ $(filter %.c,$^)
 
+out/host/fat-write-test: Tests/fat_write.c Apps/Fat/fat.c Apps/Fat/write.c Apps/Fat/fat.h Apps/Fat/fat_internal.h Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Apps/Fat -o $@ $(filter %.c,$^)
+
 AUDIT_PROBES := $(addprefix out/host/,app.aout file-app.aout libc-app.aout pipe-app.aout write-app.aout dir-app.aout)
 
 .PHONY: audit
@@ -236,9 +240,9 @@ audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUD
 	$(PYTHON) Tools/audit_cpu.py --nasm "$(NASM)" --ar "$(AR16)" --build out/debug --build out/release \
 		--startup out/sdk/crt0.o --library out/sdk/libc.a $(NATIVE_BINARIES) $(AUDIT_PROBES)
 
-test: audit out/host/rtc-test out/host/minix-test
+test: audit out/host/rtc-test out/host/minix-test out/host/fat-write-test
 	out/host/rtc-test
-	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img \
+	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \
 		out/release/system.img out/debug/system.img
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
 		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat --sh out/apps/sh --ls out/apps/ls \

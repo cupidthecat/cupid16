@@ -194,9 +194,9 @@ extern uint32_t bios_media_size(uint16_t drive);
  * @param[in] sector Zero-based 512-byte sector.
  * @param[in,out] buffer Kernel buffer with room for one sector.
  * @param[in] write Nonzero for a write, zero for a read.
- * @return One on success or zero on transfer failure.
+ * @return One on success, zero on transfer failure or -1 after a media change.
  */
-extern uint16_t bios_media_transfer(uint16_t drive, uint32_t sector, void *buffer, uint16_t write);
+extern int16_t bios_media_transfer(uint16_t drive, uint32_t sector, void *buffer, uint16_t write);
 /** @brief Return one if the BIOS diskette change line confirms the same disk. */
 extern uint16_t bios_media_unchanged(uint16_t drive);
 
@@ -217,6 +217,8 @@ static uint8_t *transfer;
 
 /** @brief Exclusive owners of diskette B and the first two fixed drives. */
 static struct syscall_state *media_owner[3];
+/** @brief A changed diskette stays inaccessible until the current lock ends. */
+static uint8_t diskette_changed;
 
 /** @brief Release external media when the current process exits or execs. */
 static void release_media(void) {
@@ -1312,9 +1314,14 @@ static int16_t lock_media(uint16_t drive, uint16_t acquire) {
     if (media_owner[index])
         return -EBUSY;
     // Read the diskette once to acknowledge a change before opening the volume.
-    if (drive == 1 && (!bios_media_transfer(drive, 0, transfer, 0) ||
-                       !bios_media_unchanged(drive)))
-        return -EIO;
+    if (drive == 1) {
+        int16_t status = bios_media_transfer(drive, 0, transfer, 0);
+        if (status < 0)
+            status = bios_media_transfer(drive, 0, transfer, 0);
+        if (status != 1 || !bios_media_unchanged(drive))
+            return -EIO;
+        diskette_changed = 0;
+    }
     media_owner[index] = syscall_active;
     return 0;
 }
@@ -1333,6 +1340,7 @@ static int16_t transfer_media(uint16_t segment, uint16_t drive, uint16_t buffer,
                               uint16_t write) {
     uint32_t limit, sector;
     int16_t index = media_index(drive);
+    int16_t status;
 
     if (index < 0)
         return index;
@@ -1355,11 +1363,16 @@ static int16_t transfer_media(uint16_t segment, uint16_t drive, uint16_t buffer,
     exec_copy_from(&sector, segment, address, sizeof sector);
     if (sector >= limit)
         return -EINVAL;
-    if (drive == 1 && media_owner[index] && !bios_media_unchanged(drive))
+    if (drive == 1 && media_owner[index] && (diskette_changed || !bios_media_unchanged(drive))) {
+        diskette_changed = 1;
         return -EIO;
+    }
     if (write)
         exec_copy_from(transfer, segment, buffer, SCRATCH_BYTES);
-    if (!bios_media_transfer(drive, sector, transfer, write))
+    status = bios_media_transfer(drive, sector, transfer, write);
+    if (status < 0 && drive == 1 && media_owner[index])
+        diskette_changed = 1;
+    if (status != 1)
         return -EIO;
     if (!write)
         exec_copy_to(segment, buffer, transfer, SCRATCH_BYTES);

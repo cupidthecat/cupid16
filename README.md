@@ -16,7 +16,7 @@ The system image is `out/release/system.img`. `make run-system` boots a persiste
 
 Use `make run-hard-disk` to boot the shell from a writable hard disk image. `make hard-disk` builds the base image at `out/release/hard-disk.img`.
 
-Use `fat ls fd1` to list a FAT12 diskette in drive B, or `fat ls hd1:1` to list the first primary FAT16 partition on the second hard disk. Pass an absolute path with DOS short names to `fat cat` to stream a file or to `fat get` to import it into a new file on Cupid16. See the [FAT data exchange guide](docs/fat.md) for examples.
+Use `fat ls fd1` to list a FAT12 diskette in drive B, or `fat ls hd1:1` to list the first primary FAT16 partition on the second hard disk. Use `fat get` to copy a file to MINIX and `fat put` to create a new file on writable FAT media. See the [FAT data exchange guide](docs/fat.md) for commands and hardware requirements.
 
 - [Build and test instructions](docs/build.md)
 - [Console SDK](SDK/README.md)
