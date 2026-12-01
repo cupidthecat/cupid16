@@ -35,7 +35,7 @@ make run DATA_FLOPPY=out/minix.img
 
 At the console, `ls` lists the root directory, `ls /etc` lists a subdirectory, and `cat /etc/welcome` reads a file. Use MINIX V1 volumes with 30-byte names and 1 KiB zones.
 
-To write to a data image in QEMU, use `make run DATA_FLOPPY=out/minix.img DATA_FLOPPY_WRITE=1`. At the console, `append /etc/notes hello` creates the file or adds a line to it. To create an empty file, omit the text. Writes currently support regular files up to 7 KiB. If the volume needs a filesystem check, the console reports that before writing.
+To write to a data image in QEMU, use `make run DATA_FLOPPY=out/minix.img DATA_FLOPPY_WRITE=1`. At the console, `append /etc/notes hello` creates the file or adds a line to it. To create an empty file, omit the text. Appends can grow files past the first seven blocks. If the volume needs a filesystem check, the console reports that before writing.
 
 Each configuration produces a raw 1.44 MB image, flat kernel binary, ELF symbols, linker map, and NASM listing. Make tracks assembly and C includes and rebuilds dependent outputs. The image builder pads unused sectors with zeroes and writes the final image after validating the boot sector. The inputs contain no build timestamps.
 

@@ -246,11 +246,13 @@ def check_files(qemu, boot_image, work, minix_check):
         assert command(serial, "append /etc/notes first line") == b"append /etc/notes first line\r\n" + PROMPT
         assert command(serial, "append /etc/notes second line") == b"append /etc/notes second line\r\n" + PROMPT
         assert command(serial, "append /empty") == b"append /empty\r\n" + PROMPT
+        assert command(serial, "append /etc/edge boundary") == b"append /etc/edge boundary\r\n" + PROMPT
         assert b"first line\r\nsecond line\r\n" in command(serial, "cat /etc/notes")
     with boot(qemu, boot_image, data_disk) as (serial, _):
         read_prompt(serial)
         assert b"first line\r\nsecond line\r\n" in command(serial, "cat /etc/notes")
         assert command(serial, "cat /empty") == b"cat /empty\r\n" + PROMPT
+        assert command(serial, "cat /etc/edge").endswith(b"edgeboundary\r\n" + PROMPT)
 
 
 def main():
