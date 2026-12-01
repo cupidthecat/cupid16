@@ -1,4 +1,5 @@
 #include "minix.h"
+#include "exec.h"
 
 #define FLOPPY_SECTORS 2880u
 
@@ -6,6 +7,7 @@ extern uint8_t boot_drive;
 extern uint16_t floppy_read(uint16_t drive, uint16_t sector, void *destination);
 extern uint16_t floppy_write(uint16_t drive, uint16_t sector, const void *source);
 extern void console_file_byte(uint16_t byte);
+extern void console_file_number(uint16_t value);
 
 static struct minix_volume volume;
 static struct vfs_table open_files;
@@ -402,4 +404,74 @@ void filesystem_close(const char *text)
         return;
     }
     report_vfs_status(vfs_close(&open_files, (uint16_t)descriptor));
+}
+
+/** Run a disk program in the foreground, splitting arguments at spaces. */
+void filesystem_run(char *text)
+{
+    const char *argv[EXEC_ARG_LIMIT];
+    uint16_t argc = 0;
+    uint16_t descriptor;
+    uint16_t exit_status;
+    uint16_t temporary = open_files.driver == 0;
+    enum minix_status mount_status;
+    enum vfs_status open_status;
+    enum exec_status status;
+
+    if (*text != '/') {
+        print("Usage: run /program [arguments]\r\n");
+        return;
+    }
+    while (*text != 0) {
+        if (argc == EXEC_ARG_LIMIT) {
+            print("Too many program arguments.\r\n");
+            return;
+        }
+        argv[argc++] = text;
+        while (*text != 0 && *text != ' ') {
+            ++text;
+        }
+        if (*text != 0) {
+            *text++ = 0;
+            while (*text == ' ') {
+                ++text;
+            }
+        }
+    }
+    if (temporary) {
+        mount_status = mount_reader();
+        if (mount_status != MINIX_OK) {
+            report_status(mount_status);
+            return;
+        }
+    }
+    open_status = vfs_open(&open_files, argv[0], &descriptor);
+    if (open_status == VFS_OK) {
+        status = exec_foreground(&open_files, descriptor, argc, argv, &exit_status);
+        vfs_close(&open_files, descriptor);
+        switch (status) {
+        case EXEC_OK:
+            print("Exit ");
+            console_file_number(exit_status);
+            print("\r\n");
+            break;
+        case EXEC_BAD_IMAGE:
+            print("Invalid or unsupported a.out image.\r\n");
+            break;
+        case EXEC_IO:
+            report_status(MINIX_IO);
+            break;
+        case EXEC_NO_MEMORY:
+            print("Not enough conventional memory.\r\n");
+            break;
+        default:
+            print("Program arguments are too long.\r\n");
+            break;
+        }
+    } else {
+        report_vfs_status(open_status);
+    }
+    if (temporary) {
+        vfs_unmount(&open_files);
+    }
 }

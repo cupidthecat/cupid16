@@ -47,8 +47,8 @@ out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
 out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
 
-out/release/kernel.elf: out/release/files.o out/release/minix.o out/release/vfs.o
-out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/vfs.o
+out/release/kernel.elf: out/release/files.o out/release/minix.o out/release/vfs.o out/release/exec.o
+out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/vfs.o out/debug/exec.o
 
 out/%/files.o: Kernel/files.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -59,6 +59,10 @@ out/%/minix.o: FileSystems/minix.c Makefile
 	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/vfs.o: FileSystems/vfs.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/%/exec.o: Kernel/exec.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -76,8 +80,12 @@ out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix.h FileS
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I FileSystems -o $@ Tests/minix.c FileSystems/minix.c FileSystems/vfs.c
 
-test: release debug out/host/minix-test
-	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test out/release/cupid16.img out/debug/cupid16.img
+out/host/app.aout: Tests/app.asm Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(NASM) -f bin -o $@ $<
+
+test: release debug out/host/minix-test out/host/app.aout
+	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test --app out/host/app.aout out/release/cupid16.img out/debug/cupid16.img
 
 run: release
 	$(QEMU) -boot order=a -drive file=out/release/cupid16.img,if=floppy,format=raw,readonly=on \

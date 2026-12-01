@@ -40,7 +40,9 @@ The VFS keeps a volume driver separate from the descriptor table. Each descripto
 
 Application-owned descriptor tables, descriptor writes, and filesystem repair are pending. The console table is shared by its commands.
 
-The executable loader accepts verified 16-bit a.out variants in stages. Implement bounds-checked segment placement, startup arguments and environment, relocations, syscall dispatch, and explicit error returns. Record every verified executable variant and syscall. Cupid16 applications use its own startup code, libc, and SDK. The native libc starts with static linking.
+The foreground loader reads a 32-byte split-I/D a.out header, loads code and data into separate conventional-memory allocations, zeros BSS, and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls for console writes run on the kernel stack. Exit restores the console and releases both allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
+
+Foreground applications currently share real-mode memory access with the kernel and must exit to return control to the console. Application scheduling, recovery from application faults, file syscalls, relocations, and compression are pending. The native libc starts with static linking.
 
 Keep shell features and utilities outside the kernel. The installed hierarchy uses `/boot`, `/bin`, `/sbin`, `/dev`, `/etc`, `/home`, `/lib`, `/mnt`, `/root`, `/tmp`, `/usr`, `/var`, and `/opt`. Add `/proc` when process reporting has a filesystem interface.
 
