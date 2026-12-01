@@ -25,7 +25,7 @@ Run `memtest` from the debug console while the arena is empty. It checks handle 
 | --- | --- |
 | `make`, `make image`, `make release` | Build `out/release/cupid16.img`. |
 | `make debug` | Build `out/debug/cupid16.img` with the boot drive diagnostic, `memtest`, and `schedtest`. |
-| `make sdk` | Build `out/sdk/crt0.o` and `out/sdk/libc.a`. The C headers are in `LibC/include`. |
+| `make sdk` | Package the native console SDK as `out/sdk/cupid16-sdk.zip` and build its startup object and library. |
 | `make apps` | Build the native `cat`, `date`, `ln`, `ls`, `mkdir`, `mv`, `rm`, `rmdir`, `sh`, and `touch` executables in `out/apps`. |
 | `make -j2 test` | Build both configurations and boot the regression images in QEMU. |
 | `make run` | Boot the diagnostic floppy in QEMU with COM1 connected to the host terminal. |
@@ -66,6 +66,8 @@ With the test environment above, `make audit PYTHON=out/test-env/bin/python` run
 The audit decodes executable ELF sections in both kernels and the SDK, the text in each packed native program, and the installed instruction ranges in the floppy, MBR and partition loaders. A failure names the input and gives the offset and instruction bytes. Boot and device tests still run separately from the decoder in `make test`.
 
 ## Build and run a C program
+
+Run `make sdk`, extract `out/sdk/cupid16-sdk.zip`, then run `make -C examples/hello` from the extracted `cupid16-sdk` directory. The kit includes the public headers, startup object, libc, linker script, image packer and a template Makefile. Its README covers building an application outside the source tree and generating the offline API reference.
 
 Compile for an 80286 using the small memory model and near cdecl calls. The SDK supplies `open`, `read`, `write`, `lseek`, `close`, `sync`, `exit`, `_exit`, and `errno`. `main` receives arguments and an empty environment from a monitor launch.
 

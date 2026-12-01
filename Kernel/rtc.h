@@ -7,6 +7,14 @@
 #include <stdint.h>
 
 /**
+ * @brief Read a register through the AT CMOS index and data ports.
+ *
+ * @param[in] index CMOS register below 0x80.
+ * @return Register contents in the low byte.
+ */
+unsigned rtc_register(unsigned index);
+
+/**
  * @brief Read a consistent clock sample and convert it to Unix seconds.
  *
  * @param[out] seconds UTC seconds since 1970, written only on success.

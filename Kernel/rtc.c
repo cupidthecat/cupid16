@@ -5,14 +5,6 @@
 #include "rtc.h"
 #include "../Include/calendar.h"
 
-/**
- * @brief Read a register through the CMOS index and data ports.
- *
- * @param[in] index CMOS register below 0x80.
- * @return Register contents in the low byte.
- */
-extern unsigned rtc_register(unsigned index);
-
 /** @brief Hardware returned invalid or unstable data. */
 #define EIO 5
 /** @brief Clock value exceeds the syscall timestamp range. */

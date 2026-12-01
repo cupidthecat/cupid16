@@ -17,6 +17,7 @@ The system image is `out/release/system.img`. `make run-system` boots a persiste
 Use `make run-hard-disk` to boot the shell from a writable hard disk image. `make hard-disk` builds the base image at `out/release/hard-disk.img`.
 
 - [Build and test instructions](docs/build.md)
+- [Console SDK](SDK/README.md)
 - [Architecture](docs/architecture.md)
 - [Hardware and compatibility status](docs/support.md)
 - [Roadmap](docs/roadmap.md)
