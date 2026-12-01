@@ -12,7 +12,7 @@ LONG_NAME = "abcdefghijklmnopqrstuvwxyz1234"
 WELCOME = b"Welcome to the Cupid16 data floppy.\n"
 
 
-def image(application=None):
+def image(application=None, file_application=None):
     disk = bytearray(ZONES * BLOCK)
     struct.pack_into("<6HI2H", disk, BLOCK, 32, ZONES, 1, 1, FIRST_DATA, 0,
                      (7 + 512 + 512 * 512) * BLOCK, 0x138F, 1)
@@ -59,6 +59,10 @@ def image(application=None):
             inode(number, 0o100755, len(contents), 1, [block])
             zone(block, contents)
             root.append((number, name))
+    if file_application is not None:
+        inode(20, 0o100755, len(file_application), 1, [66])
+        zone(66, file_application)
+        root.append((20, "fileio"))
     directory(1, 5, 5, root)
     directory(2, 18, 2, [(2, "."), (1, ".."), (0, ""), (3, "welcome"),
                          (5, "empty"), (6, "sparse"), (9, "edge"), (10, "single-edge"),
@@ -103,6 +107,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--app", type=Path)
+    parser.add_argument("--file-app", type=Path)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_bytes(image(args.app.read_bytes() if args.app is not None else None))
+    args.output.write_bytes(image(args.app.read_bytes() if args.app is not None else None,
+                                  args.file_app.read_bytes() if args.file_app is not None else None))

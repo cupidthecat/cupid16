@@ -1,5 +1,5 @@
 global exec_copy_to, exec_copy_from, exec_clear, exec_enter
-extern exec_write
+extern exec_syscall
 
 struc app_frame
     .di: resw 1
@@ -122,7 +122,7 @@ exec_enter:
     xor bp, bp
     iret
 
-; Save the caller's interrupt frame and do console I/O on the kernel stack.
+; Save the caller's frame and dispatch system calls on the kernel stack.
 exec_interrupt:
     push ds
     push es
@@ -136,12 +136,9 @@ exec_interrupt:
     jne .unsupported
     cmp word [ss:bx + app_frame.ax], 1
     je .exit
-    cmp word [ss:bx + app_frame.ax], 36
-    je .sync
-    cmp word [ss:bx + app_frame.ax], 4
-    jne .unsupported
 
     mov [cs:exec_user_sp], bx
+    mov bp, [ss:bx + app_frame.ax]
     mov dx, [ss:bx + app_frame.ds]
     mov cx, [ss:bx + app_frame.dx]
     mov si, [ss:bx + app_frame.cx]
@@ -156,8 +153,9 @@ exec_interrupt:
     push cx
     push si
     push di
+    push bp
     sti
-    call exec_write
+    call exec_syscall
     cli
     mov bx, [exec_user_sp]
     mov dx, [exec_user_ss]
@@ -168,10 +166,6 @@ exec_interrupt:
     jmp .restore
 .unsupported:
     mov word [ss:bx + app_frame.ax], -38
-    jmp .restore
-.sync:
-    ; Floppy writes are synchronous. The kernel has no pending writeback.
-    mov word [ss:bx + app_frame.ax], 0
 .restore:
     popa
     pop es

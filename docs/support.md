@@ -28,13 +28,14 @@ To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS 
 | --- | --- | --- |
 | Raw 1.44 MB floppy layout | Verified | QEMU covers deterministic packing, multi-track reads, and payload corruption. |
 | MINIX V1 with 30-byte names | Partially verified | QEMU verifies file creation, appends past the direct blocks, and persistence after reboot. Host tests cover directory growth and interrupted updates through indirect blocks. |
-| VFS and file descriptors | Partially verified | Console mounts provide read-only regular-file descriptors with independent positions. Application-owned tables and descriptor writes are pending. |
+| VFS and file descriptors | Partially verified | Console mounts and foreground applications have separate read-only descriptor tables. QEMU checks independent positions, file limits, and cleanup after exit. |
 | MBR, FAT12 and FAT16 | Not started | Test fixtures, format limits, malformed metadata, and persistence across reboot. |
 | 32-byte split-I/D a.out | Partially verified | QEMU loads versions 0 and 1. The guest tests validate both split-I/D type words, entry offset, zeroed BSS, the initial stack, malformed input, and reclaimed memory. |
 | Extended a.out headers, far text, relocations, compression | Not started | Verify each layout and its loader requirements. |
 | Kernel C startup and runtime | Partially verified | The real-mode boot initializes BSS, calls freestanding GCC-IA16 code, and exercises a near `memcpy` while shifting allocator entries. |
 | Real-mode kernel scheduler | Partially verified | The debug suite passed in QEMU and on the 6 MHz 80286 in 86Box. It checks IRQ0 preemption, register preservation, timed sleep, idle wakeup, and worker slot reuse. |
 | Foreground `INT 80h` | Partially verified | Call 1 exits with the low byte of BX. Call 4 writes from DS:CX to descriptor BX, with a byte count in DX. Call 36 acknowledges synchronous disk writes. QEMU checks stdout, stderr, bad descriptors, bad pointers, and unsupported calls. |
+| Foreground file syscalls | Partially verified | Call 5 opens a read-only regular file. Calls 3 and 6 read and close it. Call 19 reads a signed 32-bit offset from DS:CX and writes the new position back there on success. |
 | Application libc | Not started | Add startup objects, syscall wrappers, and a native library. |
 | Processes, descriptor inheritance, signals, pipes, terminal sessions | Not started | Add application contexts and VFS integration tests as these interfaces land. |
 | Graphical toolkit, desktop, apps, networking, packages and game port | Not started | Each phase has its own acceptance criteria in the [roadmap](roadmap.md). |

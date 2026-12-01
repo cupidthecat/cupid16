@@ -1,5 +1,6 @@
 #include "exec.h"
 #include "arena.h"
+#include "syscall.h"
 
 #define EXEC_OWNER 0x4558u
 #define HEADER_SIZE 32u
@@ -8,8 +9,6 @@
 #define DEFAULT_STACK 4096u
 #define STACK_FLOOR 256u
 #define DATA_LIMIT 0xfff0ul
-#define EBADF 9
-#define EFAULT 14
 
 struct aout_image {
     uint16_t code_size;
@@ -20,16 +19,11 @@ struct aout_image {
 };
 
 extern void exec_copy_to(uint16_t segment, uint16_t offset, const void *data, uint16_t count);
-extern void exec_copy_from(void *data, uint16_t segment, uint16_t offset, uint16_t count);
 extern void exec_clear(uint16_t segment, uint16_t count);
 extern uint16_t exec_enter(uint16_t code, uint16_t data, uint16_t entry,
                            uint16_t stack, uint16_t stack_hint);
-extern void console_file_byte(uint16_t byte);
 
 static uint8_t transfer[512];
-static uint16_t application_data;
-static uint16_t application_extent;
-static uint8_t previous_output;
 
 static uint16_t get_word(const uint8_t *field)
 {
@@ -208,55 +202,11 @@ enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor,
             set_word(startup + index * 2u, stack + get_word(startup + index * 2u));
         }
         exec_copy_to(data_segment, stack, startup, used);
-        application_data = data_segment;
-        application_extent = image.extent;
-        previous_output = 0;
+        syscall_begin(table, data_segment, image.extent, transfer);
         *exit_status = exec_enter(code_segment, data_segment, image.entry, stack, image.stack_hint);
-        application_data = 0;
+        syscall_end();
     }
     arena_release(&kernel_arena, data_segment, EXEC_OWNER);
     arena_release(&kernel_arena, code_segment, EXEC_OWNER);
     return status;
-}
-
-/**
- * Write a near application buffer to stdout or stderr.
- * @return Bytes consumed, or a negative errno in AX.
- */
-int16_t exec_write(uint16_t descriptor, uint16_t offset, uint16_t count, uint16_t segment)
-{
-    uint16_t remaining;
-    uint16_t chunk;
-    uint16_t index;
-    uint8_t byte;
-
-    if (descriptor != 1 && descriptor != 2) {
-        return -EBADF;
-    }
-    if (count == 0) {
-        return 0;
-    }
-    if (segment != application_data || offset >= application_extent ||
-        count > application_extent - offset) {
-        return -EFAULT;
-    }
-    if (count > INT16_MAX) {
-        count = INT16_MAX;
-    }
-    remaining = count;
-    while (remaining != 0) {
-        chunk = remaining < sizeof transfer ? remaining : sizeof transfer;
-        exec_copy_from(transfer, segment, offset, chunk);
-        for (index = 0; index < chunk; ++index) {
-            byte = transfer[index];
-            if (byte == '\n' && previous_output != '\r') {
-                console_file_byte('\r');
-            }
-            console_file_byte(byte);
-            previous_output = byte;
-        }
-        offset += chunk;
-        remaining -= chunk;
-    }
-    return (int16_t)count;
 }

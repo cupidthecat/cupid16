@@ -85,6 +85,10 @@ enum vfs_status vfs_read(struct vfs_table *table, uint16_t descriptor, uint8_t *
 enum vfs_status vfs_seek(struct vfs_table *table, uint16_t descriptor, int32_t offset,
                          enum vfs_origin origin, uint32_t *position);
 
+/** Seek within an ABI's offset range without changing position on failure. */
+enum vfs_status vfs_seek_bounded(struct vfs_table *table, uint16_t descriptor, int32_t offset,
+                                 enum vfs_origin origin, uint32_t limit, uint32_t *position);
+
 /** Release a descriptor so a subsequent open can reuse the slot. */
 enum vfs_status vfs_close(struct vfs_table *table, uint16_t descriptor);
 

@@ -47,6 +47,8 @@ python3 Tests/minix_image.py --app out/host/app.aout out/minix-app.img
 make run DATA_FLOPPY=out/minix-app.img
 ```
 
+Programs can open regular files for reading and use `read`, `lseek`, and `close`. Relative paths start at the volume root. Programs start with descriptors 0 through 2 reserved for standard streams and can open eight regular files. Standard output and error go to the console.
+
 Each configuration produces a raw 1.44 MB image, flat kernel binary, ELF symbols, linker map, and NASM listing. Make tracks assembly and C includes and rebuilds dependent outputs. The image builder pads unused sectors with zeroes and writes the final image after validating the boot sector. The inputs contain no build timestamps.
 
 In QEMU, type commands in the guest window or through COM1. For a serial connection use 9600 baud, eight data bits, no parity, and one stop bit. Send carriage return to submit a command.

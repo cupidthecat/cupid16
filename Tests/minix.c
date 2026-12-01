@@ -300,6 +300,26 @@ static void check_interrupted_creation(void)
     }
 }
 
+static void check_directory_reads(void)
+{
+    struct minix_inode directory;
+    struct minix_dirent entry;
+    uint32_t position = 0;
+    unsigned before;
+    unsigned index;
+
+    disk = fixture;
+    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(minix_lookup(&volume, "/full", &directory) == MINIX_OK);
+    before = reads;
+    for (index = 0; index < 32; ++index) {
+        assert(minix_next(&volume, &directory, &position, &entry) == MINIX_OK);
+    }
+    assert(minix_next(&volume, &directory, &position, &entry) == MINIX_END);
+    /* Two sectors for the directory and at most one from each map. */
+    assert(reads - before <= 4);
+}
+
 static void check_descriptors(void)
 {
     struct vfs_table table = {0};
@@ -392,6 +412,8 @@ int main(int argc, char **argv)
     failed_sector = UINT16_MAX;
     expect_bytes(&inode, 0, "Welcome", 7, 36);
     puts("MINIX sparse files, indirect blocks, and read retry passed");
+    check_directory_reads();
+    puts("MINIX directory scan reused directory and allocation sectors");
     check_creation();
     check_interrupted_append();
     check_interrupted_creation();

@@ -38,6 +38,7 @@ struct minix_volume {
     minix_sector_writer write_sector;
     uint16_t device_blocks;
     uint16_t cached;
+    uint16_t cached_bitmap_sector;
     uint16_t inode_count;
     uint16_t zone_count;
     uint16_t zone_map;
@@ -47,6 +48,7 @@ struct minix_volume {
     uint32_t max_size;
     struct minix_inode open_inode;
     uint8_t buffer[MINIX_BLOCK_SIZE];
+    uint8_t bitmap[MINIX_BLOCK_SIZE / 2u];
 };
 
 extern const struct vfs_driver minix_vfs_driver;
