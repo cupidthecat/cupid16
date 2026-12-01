@@ -30,6 +30,8 @@ task_build_frame:
     pop bp
     ret
 
+; The first IRET enters here with BX holding the task routine. A routine
+; that returns is collected by task_finish.
 task_start:
     call bx
     call task_finish

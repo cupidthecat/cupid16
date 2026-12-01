@@ -103,6 +103,7 @@ timer_read:
 section .bss
 bios_irq0: resw 2
 tick_count: resw 2
+; Nesting depth while the chained BIOS IRQ0 routine runs.
 bios_timer_depth: resb 1
 
 section .text

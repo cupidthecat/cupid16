@@ -27,5 +27,6 @@ section .data follows=.text vstart=0 align=1
 data_segment: dw 0
 
 section .rel follows=.data align=1
+    ; Relocate the word at data offset zero to the program's data segment.
     dd 0
     dw 0xfffd, 80

@@ -3,9 +3,10 @@
 %ifndef CUPID16_DISK_CHS
 %define CUPID16_DISK_CHS
 
-; Decode the BIOS geometry in CX and DH into the track and cylinder sizes
-; and maximum cylinder at the three supplied word addresses. Jump to the
-; fourth argument if the reported track size is zero. Changes AX, CX and DX.
+; Decode INT 13h geometry from CX and DH. Store sectors per track,
+; sectors per cylinder and the highest cylinder at the first three word
+; addresses. Jump to the fourth argument if the track size is zero.
+; AX, CX, DX and flags change.
 %macro record_disk_geometry 4
     mov ax, cx
     xchg al, ah
@@ -21,10 +22,12 @@
     mov [%2], ax
 %endmacro
 
-; Convert the absolute sector in DX:AX to the CH, CL and DH used by INT 13h.
-; The supplied words hold sectors per track, sectors per cylinder and the
-; last BIOS cylinder. Jump to the fourth argument on an out-of-range sector.
-; The calculation also overwrites AX, BX and DL.
+; Convert the zero-based disk LBA in DX:AX to the INT 13h coordinates.
+; CH and the high bits of CL hold the cylinder, DH holds the head, and the
+; low bits of CL hold the one-based sector. The first three word addresses
+; supply sectors per track, sectors per cylinder and the highest cylinder.
+; Jump to the fourth argument if the LBA is out of range. AX, BX, DL and flags
+; change.
 %macro hard_disk_chs 4
     cmp dx, [%2]
     jae %4

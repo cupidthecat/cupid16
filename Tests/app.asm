@@ -86,6 +86,8 @@ find_end:
     inc si
     inc dx
     jmp find_end
+
+; Write the argument at DS:CX using the length counted in DX.
 print_argument:
     call write_stdout
     cmp ax, dx

@@ -877,8 +877,8 @@ def check_hard_disk_layout(qemu, image, work):
     relocate_kernel(volume, system_pointers(volume, system_inode(volume, kernel)), 16000)
     fixture = work / "partition.img"
 
-    # Use the fourth slot and put its LBA above 65535. Inconsistent CHS fields
-    # prove the loader uses the BIOS geometry and the partition's LBA.
+    # Put the only active partition in slot four, above LBA 65535. Zero the
+    # legacy CHS fields so the loader has to use the LBA and BIOS geometry.
     master[446:462] = bytes(16)
     struct.pack_into("<B3sB3sII", master, 494, 0x80, bytes(3), 0x81, bytes(3), start, sectors)
     write_partition_fixture(fixture, master, start, volume, total)

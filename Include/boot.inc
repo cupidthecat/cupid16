@@ -3,21 +3,23 @@
 %define KERNEL_SEGMENT 0x1000
 %define BOOT_SYSTEM_VOLUME 1
 %define BOOT_HARD_DISK 2
-; The hard disk loader fills this record at physical 0500h, between the
-; BIOS data area and the relocated MBR. The kernel copies it before INT 13h.
+; The partition boot sector fills this record at physical 0500h, between
+; the BIOS data area and the relocated MBR. The kernel copies it before
+; transferring sectors.
 %define BOOT_DISK_INFO 0x0500
 struc boot_disk
-    .start:     resd 1
-    .sectors:   resw 1
-    .track:     resw 1
-    .cylinder:  resw 1
-    .last:      resw 1
+    .start:     resd 1  ; First partition sector as a BIOS disk LBA.
+    .sectors:   resw 1  ; Number of sectors in the partition.
+    .track:     resw 1  ; Sectors per track.
+    .cylinder:  resw 1  ; Sectors per cylinder.
+    .last:      resw 1  ; Highest cylinder number reported by the BIOS.
 endstruc
 
 %define SECTOR_SIZE 512
 %define SECTORS_PER_TRACK 18
 %define HEADS_PER_CYLINDER 2
 %define FLOPPY_SECTORS 2880
+; Cap the loaded image at 48 KiB. The kernel stack starts near 64 KiB.
 %define MAX_KERNEL_SECTORS 96
 
 ; Convert the zero-based sector in AX to BIOS coordinates. CH holds the

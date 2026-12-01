@@ -59,7 +59,7 @@ start:
     cmp word [lba], KERNEL_SECTORS + 1
     jb .next_sector
 
-    ; Sum the entire padded payload before letting it execute.
+    ; The image checksum covers the whole payload, including sector padding.
     push ds
     mov ax, KERNEL_SEGMENT
     mov ds, ax

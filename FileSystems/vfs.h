@@ -102,9 +102,9 @@ struct vfs_metadata {
 typedef int (*vfs_inode_busy)(uint16_t inode);
 
 /**
- * @brief Driver methods for files and directories. A read lends bytes until the
- * next
- * driver call. A successful write returns the next file position.
+ * @brief Filesystem operations used by open descriptions and path lookups.
+ *
+ * Read buffers are borrowed until the next driver call.
  */
 struct vfs_driver {
     /**
@@ -272,7 +272,9 @@ enum vfs_status vfs_mount(struct vfs_table *table, const struct vfs_driver *driv
  * @brief Detach a volume after its last descriptor closes.
  *
  * @param[in,out] table Table to detach.
- * @return VFS_OK, VFS_UNMOUNTED or VFS_BUSY if descriptors remain open.
+ * @retval VFS_OK The volume was detached.
+ * @retval VFS_UNMOUNTED The table had no attached volume.
+ * @retval VFS_BUSY The table still has open descriptors.
  */
 enum vfs_status vfs_unmount(struct vfs_table *table);
 

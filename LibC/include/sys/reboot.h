@@ -24,8 +24,10 @@
  * @param[in] magic1 REBOOT_MAGIC1.
  * @param[in] magic2 REBOOT_MAGIC2.
  * @param[in] how RB_REBOOT, RB_SHUTDOWN or RB_POWEROFF.
- * @return Returns only on failure, with -1 and errno set. EPERM identifies a
- *     caller other than the foreground leader. EBUSY indicates a live peer.
+ * @return -1 with errno set on failure. EINVAL means the confirmation words
+ *     or action are invalid. EPERM requires the foreground session leader.
+ *     EBUSY means another foreground process is still live. An accepted
+ *     request ends the foreground session without returning.
  */
 int reboot(unsigned int magic1, unsigned int magic2, unsigned int how);
 

@@ -34,8 +34,9 @@ exec_install:
     pop es
     ret
 
-; Copy from DS to user memory. Near cdecl arguments are destination segment,
-; destination offset, kernel source offset and byte count. CX is consumed and DF cleared.
+; Copy from the kernel data segment to user memory. Near cdecl arguments are
+; destination segment, destination offset, source offset and byte count.
+; CX ends at zero and DF is clear.
 exec_copy_to:
     push bp
     mov bp, sp
@@ -54,8 +55,9 @@ exec_copy_to:
     pop bp
     ret
 
-; Copy into DS from user memory. Near cdecl arguments are kernel destination
-; offset, source segment, source offset and byte count. CX is consumed and DF cleared.
+; Copy from user memory to the kernel data segment. Near cdecl arguments are
+; destination offset, source segment, source offset and byte count.
+; CX ends at zero and DF is clear.
 exec_copy_from:
     push bp
     mov bp, sp
@@ -78,9 +80,9 @@ exec_copy_from:
     pop bp
     ret
 
-; Copy bytes between disjoint ranges in program memory.
-; Stack arguments are destination segment and offset, source segment and
-; offset, then the byte count.
+; Copy bytes between disjoint ranges in program memory. Near cdecl arguments
+; are destination segment and offset, source segment and offset, then the
+; byte count. CX ends at zero and DF is clear.
 exec_copy_between:
     push bp
     mov bp, sp
@@ -120,7 +122,9 @@ exec_clear:
     pop bp
     ret
 
-; Save the console frame before entering the first application in the group.
+; Save the console stack pointer, cdecl-preserved registers, DS, ES and
+; flags before entering the foreground group through IRET. DS must address
+; kernel data. The near call returns when exec_leave restores the frame.
 exec_enter:
     push bp
     mov bp, sp
@@ -133,7 +137,8 @@ exec_enter:
     push di
     mov [exec_kernel_sp], sp
 
-; Restore the selected application frame without changing the console frame.
+; Resume the selected application from its saved SS:SP. DS must address
+; kernel data. Mask interrupts until IRET restores the application's flags.
 exec_resume:
     cli
     mov ax, [process_segment]
@@ -142,7 +147,10 @@ exec_resume:
     mov sp, bx
     jmp exec_restore
 
-; Save the caller's frame and dispatch system calls on the kernel stack.
+; INT 80h supplies the syscall number in AX and up to three words in BX,
+; CX and DX. DS addresses the caller's data. The handler checks the caller's
+; code and stack segments before switching to the console's kernel stack.
+; On an ordinary return, IRET restores the caller with the result in AX.
 exec_interrupt:
     push ds
     push es
@@ -198,7 +206,9 @@ exec_restore:
     pop ds
     iret
 
-; Return the foreground group's status to the original console call.
+; End the foreground group. Take the status as a near cdecl word and resume
+; the original exec_enter call with that status in AX. Restore the console's
+; saved registers, stack pointer and flags.
 exec_leave:
     cli
     mov bp, sp
@@ -217,7 +227,9 @@ exec_leave:
     ret
 
 section .bss
+; Stack offset of the saved console frame.
 exec_kernel_sp: resw 1
+; Stack offset of the syscall caller's interrupted frame.
 exec_user_sp: resw 1
 
 section .text
