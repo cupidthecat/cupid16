@@ -1,8 +1,19 @@
-; The boot sector and kernel use the same 1.44 MB geometry and kernel load
-; limits.
+; Boot drive flags, disk handoff and real-mode kernel placement.
 
 %define KERNEL_SEGMENT 0x1000
 %define BOOT_SYSTEM_VOLUME 1
+%define BOOT_HARD_DISK 2
+; The hard disk loader fills this record at physical 0500h, between the
+; BIOS data area and the relocated MBR. The kernel copies it before INT 13h.
+%define BOOT_DISK_INFO 0x0500
+struc boot_disk
+    .start:     resd 1
+    .sectors:   resw 1
+    .track:     resw 1
+    .cylinder:  resw 1
+    .last:      resw 1
+endstruc
+
 %define SECTOR_SIZE 512
 %define SECTORS_PER_TRACK 18
 %define HEADS_PER_CYLINDER 2

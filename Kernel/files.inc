@@ -1,6 +1,6 @@
 ; Near cdecl adapters between the monitor command table and the filesystem.
 
-global volume_drive, console_file_byte, console_file_number
+global volume_drive, volume_sectors, console_file_byte, console_file_number
 extern filesystem_command, filesystem_append
 extern filesystem_mount, filesystem_unmount, filesystem_open
 extern filesystem_read, filesystem_seek, filesystem_close

@@ -6,6 +6,7 @@ cpu 286
 section .text.entry progbits alloc exec nowrite align=1
 
 %include "boot.inc"
+%include "disk_chs.inc"
 
 global entry
 extern __bss_start, __bss_size
@@ -15,8 +16,9 @@ extern task_init, task_dispatch, task_finish
 extern arena_test, task_test
 %endif
 
-; DL holds the BIOS boot drive and DH holds the boot flags. Mask interrupts
-; while setting up the stack, clearing BSS and installing interrupt handlers.
+; DL holds the BIOS boot drive and DH holds the boot flags. The hard disk
+; loader also filled the disk record at 0000:0500. Mask interrupts while
+; setting up the stack, clearing BSS and installing the interrupt handlers.
 ; The console starts after the kernel has initialized the arena.
 entry:
     cli
@@ -36,8 +38,19 @@ entry:
     jnz .system_drive
     xor byte [volume_drive], 1
 .system_drive:
-    and dh, BOOT_SYSTEM_VOLUME
     mov [boot_flags], dh
+    mov word [volume_sectors], FLOPPY_SECTORS
+    test dh, BOOT_HARD_DISK
+    jz .disk_ready
+    push ds
+    xor ax, ax
+    mov ds, ax
+    mov si, BOOT_DISK_INFO
+    mov di, volume_disk
+    mov cx, boot_disk_size / 2
+    rep movsw
+    pop ds
+.disk_ready:
     call task_init
     call timer_install
     call exec_install
@@ -75,7 +88,7 @@ section .text
 %include "task.inc"
 %include "exec.inc"
 %include "console.inc"
-%include "floppy.inc"
+%include "disk.inc"
 %include "files.inc"
 %include "monitor.inc"
 %include "runtime.inc"
@@ -92,6 +105,8 @@ debug_banner: db "Debug build. Boot drive 0x", 0
 section .bss
 boot_drive: resb 1
 volume_drive: resb 1
+volume_disk: resb boot_disk_size
+volume_sectors equ volume_disk + boot_disk.sectors
 boot_flags: resb 1
 conventional_kib: resw 1
 

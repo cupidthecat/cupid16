@@ -1,4 +1,5 @@
-; Boot a 1.44 MB MINIX V1 volume. The BIOS supplies the boot drive in DL.
+; Boot a MINIX V1 floppy or primary partition. DL identifies the drive.
+; The hard disk build receives the MBR partition entry at 0000:SI.
 ; The second sector of the reserved boot block holds the filesystem walk.
 
 bits 16
@@ -6,6 +7,11 @@ cpu 286
 org 0x7c00
 
 %include "boot.inc"
+%include "disk_chs.inc"
+
+%ifndef HARD_DISK
+%define HARD_DISK 0
+%endif
 
 %if KERNEL_BYTES < 1 || KERNEL_BYTES > MAX_KERNEL_SECTORS * SECTOR_SIZE
     %error Kernel exceeds its real-mode reservation
@@ -30,6 +36,31 @@ start:
     cld
     mov [drive], dl
     sti
+%if HARD_DISK
+    cmp dl, 0x80
+    jb invalid
+    cmp word [si + 14], 0
+    jne invalid
+    mov ax, [si + 12]
+    cmp ax, 4
+    jb invalid
+    mov [BOOT_DISK_INFO + boot_disk.sectors], ax
+    mov ax, [si + 8]
+    mov dx, [si + 10]
+    mov [BOOT_DISK_INFO + boot_disk.start], ax
+    mov [BOOT_DISK_INFO + boot_disk.start + 2], dx
+    mov dl, [drive]
+    mov ah, 8
+    push ds
+    push es
+    stc
+    int 0x13
+    pop es
+    pop ds
+    jc invalid
+    cld
+    record_disk_geometry BOOT_DISK_INFO + boot_disk.track, BOOT_DISK_INFO + boot_disk.cylinder, BOOT_DISK_INFO + boot_disk.last, invalid
+%endif
     mov ax, 1
     mov di, second_sector
     call read_sector
@@ -55,14 +86,24 @@ sum_words:
 .done:
     ret
 
-; Read LBA AX to ES:DI, preserving registers. Retry BIOS reads after reset.
+; Read volume sector AX to ES:DI, keeping the caller registers intact.
 read_sector:
     pusha
     mov si, ax
     mov bp, 3
 .retry:
     mov ax, si
+%if HARD_DISK
+    cmp ax, [BOOT_DISK_INFO + boot_disk.sectors]
+    jae invalid
+    xor dx, dx
+    add ax, [BOOT_DISK_INFO + boot_disk.start]
+    adc dx, [BOOT_DISK_INFO + boot_disk.start + 2]
+    jc invalid
+    hard_disk_chs BOOT_DISK_INFO + boot_disk.track, BOOT_DISK_INFO + boot_disk.cylinder, BOOT_DISK_INFO + boot_disk.last, invalid
+%else
     floppy_chs
+%endif
     mov dl, [drive]
     mov bx, di
     mov ax, 0x0201
@@ -93,8 +134,13 @@ bios_disk:
 
 ; Read both sectors of block AX to ES:DI. All buffers are KiB aligned.
 read_block:
+%if HARD_DISK
+    test ax, 0x8000
+    jnz invalid
+%else
     cmp ax, FLOPPY_SECTORS / 2
     jae invalid
+%endif
     push ax
     push di
     shl ax, 1
@@ -104,64 +150,6 @@ read_block:
     call read_sector
     pop di
     pop ax
-    ret
-
-; Read inode AX. BP points at its 32-byte record until the next inode read.
-get_inode:
-    test ax, ax
-    jz invalid
-    cmp ax, [SUPER]
-    ja invalid
-    dec ax
-    mov bp, ax
-    and bp, 31
-    shl bp, 5
-    add bp, INODES
-    shr ax, 5
-    add ax, [inode_table]
-    jc invalid
-    cmp ax, [SUPER + 8]
-    jae invalid
-    mov di, INODES
-    call read_block
-    cmp byte [bp + 13], 0
-    je invalid
-    ret
-
-; Map logical block BX in inode DS:BP. Return its on-disk zone in AX.
-; DS and SS are zero. Leave ES and the caller's destination intact.
-map_zone:
-    cmp bx, DIRECT_ZONES + INDIRECT_ZONES
-    jae invalid
-    push bx
-    shl bx, 1
-    cmp bx, DIRECT_ZONES * 2
-    jb .direct
-    sub bx, DIRECT_ZONES * 2
-    mov ax, [bp + 28]
-    call check_zone
-    push es
-    push di
-    push ds
-    pop es
-    mov di, INDIRECT
-    call read_block
-    pop di
-    pop es
-    mov ax, [INDIRECT + bx]
-    jmp .check
-.direct:
-    push si
-    mov si, bx
-    mov ax, [bp + si + 14]
-    pop si
-.check:
-    pop bx
-check_zone:
-    cmp ax, [SUPER + 8]
-    jb invalid
-    cmp ax, [SUPER + 2]
-    jae invalid
     ret
 
 invalid:
@@ -210,7 +198,13 @@ second_stage:
     cmp word [SUPER + 10], 0        ; One 1 KiB block per zone
     jne invalid
     mov ax, [SUPER + 2]
+%if HARD_DISK
+    mov cx, [BOOT_DISK_INFO + boot_disk.sectors]
+    shr cx, 1
+    cmp ax, cx
+%else
     cmp ax, FLOPPY_SECTORS / 2
+%endif
     ja invalid
     cmp ax, [SUPER + 8]
     jbe invalid
@@ -278,7 +272,11 @@ second_stage:
     cmp bx, KERNEL_CHECKSUM
     jne .checksum
     mov dl, [drive]
+%if HARD_DISK
+    mov dh, BOOT_SYSTEM_VOLUME | BOOT_HARD_DISK
+%else
     mov dh, BOOT_SYSTEM_VOLUME
+%endif
     jmp KERNEL_SEGMENT:0
 .checksum:
     mov si, checksum_error
@@ -341,6 +339,64 @@ lookup:
 .missing:
     mov si, missing_error
     jmp failure
+
+; Read inode AX. BP points at its 32-byte record until the next inode read.
+get_inode:
+    test ax, ax
+    jz invalid
+    cmp ax, [SUPER]
+    ja invalid
+    dec ax
+    mov bp, ax
+    and bp, 31
+    shl bp, 5
+    add bp, INODES
+    shr ax, 5
+    add ax, [inode_table]
+    jc invalid
+    cmp ax, [SUPER + 8]
+    jae invalid
+    mov di, INODES
+    call read_block
+    cmp byte [bp + 13], 0
+    je invalid
+    ret
+
+; Map logical block BX in inode DS:BP. Return its on-disk zone in AX.
+; DS and SS are zero. Leave ES and the caller's destination intact.
+map_zone:
+    cmp bx, DIRECT_ZONES + INDIRECT_ZONES
+    jae invalid
+    push bx
+    shl bx, 1
+    cmp bx, DIRECT_ZONES * 2
+    jb .direct
+    sub bx, DIRECT_ZONES * 2
+    mov ax, [bp + 28]
+    call check_zone
+    push es
+    push di
+    push ds
+    pop es
+    mov di, INDIRECT
+    call read_block
+    pop di
+    pop es
+    mov ax, [INDIRECT + bx]
+    jmp .check
+.direct:
+    push si
+    mov si, bx
+    mov ax, [bp + si + 14]
+    pop si
+.check:
+    pop bx
+check_zone:
+    cmp ax, [SUPER + 8]
+    jb invalid
+    cmp ax, [SUPER + 2]
+    jae invalid
+    ret
 
 times 2 * SECTOR_SIZE - 2 - ($ - $$) db 0
 dw 0                              ; The image builder balances the second-sector sum.

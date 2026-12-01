@@ -1,38 +1,36 @@
 /**
  * @file files.c
- * @brief Connects monitor commands to the floppy filesystem and foreground loader.
+ * @brief Connects monitor commands to the mounted volume and foreground loader.
  */
 
 #include "minix.h"
 #include "exec.h"
 
 /**
- * @brief Number of 512-byte sectors on the 1.44 MB data floppy.
+ * @brief Selected volume size in 512-byte sectors.
  */
-#define FLOPPY_SECTORS 2880u
+extern uint16_t volume_sectors;
 
 /**
- * @brief BIOS drive number of the mounted system or data volume.
+ * @brief BIOS drive number of the selected system or data volume.
  */
 extern uint8_t volume_drive;
 /**
- * @brief Read one floppy sector into kernel memory.
+ * @brief Read one sector from the selected volume into kernel memory.
  *
- * @param[in] drive BIOS floppy drive number.
- * @param[in] sector Zero-based logical sector number.
+ * @param[in] sector Zero-based sector within the selected volume.
  * @param[out] destination Destination with room for 512 bytes.
  * @return One on success, zero on sector I/O failure.
  */
-extern uint16_t floppy_read(uint16_t drive, uint16_t sector, void *destination);
+extern uint16_t disk_read(uint16_t sector, void *destination);
 /**
- * @brief Write one sector from kernel memory to a floppy.
+ * @brief Write one sector from kernel memory to the selected volume.
  *
- * @param[in] drive BIOS floppy drive number.
- * @param[in] sector Zero-based logical sector number.
+ * @param[in] sector Zero-based sector within the selected volume.
  * @param[in] source Source containing 512 bytes.
  * @return One on success, zero on sector I/O failure.
  */
-extern uint16_t floppy_write(uint16_t drive, uint16_t sector, const void *source);
+extern uint16_t disk_write(uint16_t sector, const void *source);
 /**
  * @brief Emit one character through the monitor console.
  *
@@ -47,7 +45,7 @@ extern void console_file_byte(uint16_t byte);
 extern void console_file_number(uint16_t value);
 
 /**
- * @brief MINIX caches and mount geometry for the data floppy.
+ * @brief MINIX caches and mount geometry for the selected volume.
  */
 static struct minix_volume volume;
 /**
@@ -58,30 +56,6 @@ static struct vfs_table open_files;
  * @brief Scratch storage for console file I/O and foreground syscalls.
  */
 static uint8_t file_buffer[512];
-
-/**
- * @brief Read a sector from the selected MINIX floppy.
- *
- * @param[in] sector Zero-based logical sector number.
- * @param[out] destination Destination with room for 512 bytes.
- * @return One on success, zero on sector I/O failure.
- */
-static uint16_t read_volume_sector(uint16_t sector, void *destination)
-{
-    return floppy_read(volume_drive, sector, destination);
-}
-
-/**
- * @brief Write a sector to the selected MINIX floppy.
- *
- * @param[in] sector Zero-based logical sector number.
- * @param[in] source Source containing 512 bytes.
- * @return One on success, zero on sector I/O failure.
- */
-static uint16_t write_volume_sector(uint16_t sector, const void *source)
-{
-    return floppy_write(volume_drive, sector, source);
-}
 
 /**
  * @brief Send a terminated string to the monitor console.
@@ -159,10 +133,13 @@ static void report_status(enum minix_status status)
 {
     switch (status) {
     case MINIX_IO:
-        print("Data floppy I/O failed.\r\n");
+        print(volume_drive >= 0x80 ? "System disk I/O failed.\r\n"
+                                   : "Data floppy I/O failed.\r\n");
         break;
     case MINIX_FORMAT:
-        print("Expected a MINIX V1 data floppy with 30-byte names.\r\n");
+        print(volume_drive >= 0x80
+                  ? "Expected a MINIX V1 system partition with 30-byte names.\r\n"
+                  : "Expected a MINIX V1 data floppy with 30-byte names.\r\n");
         break;
     case MINIX_CORRUPT:
         print("Invalid MINIX volume.\r\n");
@@ -180,7 +157,8 @@ static void report_status(enum minix_status status)
         print("Not a regular file.\r\n");
         break;
     case MINIX_READ_ONLY:
-        print("Data floppy is read-only.\r\n");
+        print(volume_drive >= 0x80 ? "System volume is read-only.\r\n"
+                                   : "Data floppy is read-only.\r\n");
         break;
     case MINIX_UNCLEAN:
         print("Check the MINIX volume before writing.\r\n");
@@ -205,10 +183,11 @@ static void report_vfs_status(enum vfs_status status)
 {
     switch (status) {
     case VFS_UNMOUNTED:
-        print("No data floppy is mounted.\r\n");
+        print(volume_drive >= 0x80 ? "No system volume is mounted.\r\n"
+                                   : "No data floppy is mounted.\r\n");
         break;
     case VFS_BUSY:
-        print("Data floppy is busy.\r\n");
+        print(volume_drive >= 0x80 ? "System volume is busy.\r\n" : "Data floppy is busy.\r\n");
         break;
     case VFS_BAD_DESCRIPTOR:
         print("Invalid file descriptor.\r\n");
@@ -243,15 +222,15 @@ static void report_vfs_status(enum vfs_status status)
 }
 
 /**
- * @brief Mount the selected floppy and attach it to the monitor file table.
+ * @brief Mount the selected volume and attach it to the monitor file table.
  *
  * @param[in] writable Nonzero to provide a sector writer.
  * @return MINIX_OK or the mount error.
  */
 static enum minix_status mount_data(uint16_t writable)
 {
-    enum minix_status status = minix_mount(&volume, FLOPPY_SECTORS, read_volume_sector,
-                                          writable ? write_volume_sector : 0);
+    enum minix_status status = minix_mount(&volume, volume_sectors, disk_read,
+                                          writable ? disk_write : 0);
 
     if (status == MINIX_OK) {
         vfs_mount(&open_files, &minix_vfs_driver, &volume);
@@ -260,7 +239,7 @@ static enum minix_status mount_data(uint16_t writable)
 }
 
 /**
- * @brief List a directory or print a file on the selected floppy.
+ * @brief List a directory or print a file on the selected volume.
  *
  * Without a monitor mount, keep the volume open only for this command.
  *
@@ -346,7 +325,7 @@ void filesystem_append(char *arguments)
         return;
     }
     *separator = 0;
-    status = minix_mount(&volume, FLOPPY_SECTORS, read_volume_sector, write_volume_sector);
+    status = minix_mount(&volume, volume_sectors, disk_read, disk_write);
     if (status == MINIX_OK) {
         status = minix_lookup(&volume, separator == arguments ? "/" : arguments, &directory);
     }
@@ -357,7 +336,7 @@ void filesystem_append(char *arguments)
 }
 
 /**
- * @brief Open the data floppy for a console session.
+ * @brief Open the selected volume for a console session.
  *
  * @param[in] unused Unused argument from the monitor dispatcher.
  */

@@ -185,17 +185,17 @@ help_text: db "help    List commands", 13, 10
            db "ticks   Show timer interrupts since startup", 13, 10
            db "arena   Show free and contiguous paragraphs", 13, 10
            db "clear   Clear the PC display", 13, 10
-           db "ls      List a directory on the data floppy", 13, 10
-           db "cat     Read a file on the data floppy", 13, 10
-           db "append  Create a file or append a line on the data floppy", 13, 10
-           db "mount   Open the data floppy for read-only access", 13, 10
-           db "umount  Release the mounted data floppy", 13, 10
+           db "ls      List a directory on the selected volume", 13, 10
+           db "cat     Read a file on the selected volume", 13, 10
+           db "append  Create a file or append a line on the selected volume", 13, 10
+           db "mount   Open the selected volume for read-only access", 13, 10
+           db "umount  Release the mounted volume", 13, 10
            db "open    Open a file and get a descriptor", 13, 10
            db "read    Read bytes from a descriptor", 13, 10
            db "seek    Set a descriptor position", 13, 10
            db "close   Release a descriptor", 13, 10
-           db "run     Run an a.out program from the data floppy", 13, 10
-           db "runw    Run a program with writable data floppy access", 13, 10
+           db "run     Run an a.out program from the selected volume", 13, 10
+           db "runw    Run a program with writable volume access", 13, 10
 %if DEBUG_BUILD
            db "memtest Run the paragraph allocator tests", 13, 10
            db "schedtest Run the scheduler tests", 13, 10

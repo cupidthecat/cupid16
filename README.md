@@ -1,6 +1,6 @@
 # Cupid16
 
-Cupid16 is a standalone 16-bit operating system project for Intel 80286 PCs. The system floppy starts the native shell with a writable root filesystem. The diagnostic floppy opens a monitor with commands for inspecting conventional memory, the paragraph allocator, and IRQ0.
+Cupid16 is a standalone 16-bit operating system project for Intel 80286 PCs. The system floppy and hard disk images start the native shell with a writable root filesystem. The diagnostic floppy opens a monitor with commands for inspecting conventional memory, the paragraph allocator, and IRQ0.
 
 Build with GNU Make, NASM, GCC-IA16, and Python 3. See the [toolchain setup](docs/build.md) for the pinned compiler and linker. Add QEMU to run the image and regression tests.
 
@@ -13,6 +13,8 @@ make test
 The diagnostic image is `out/release/cupid16.img`. Use `make debug` to build an image with a boot drive diagnostic, `memtest` for the paragraph allocator, and `schedtest` for the kernel scheduler.
 
 The system image is `out/release/system.img`. `make run-system` boots a persistent copy. Enter `exit` to reach the recovery monitor or `runw /bin/sh` from the monitor to start another shell.
+
+Use `make run-hard-disk` to boot the shell from a writable hard disk image. `make hard-disk` builds the base image at `out/release/hard-disk.img`.
 
 - [Build and test instructions](docs/build.md)
 - [Architecture](docs/architecture.md)
