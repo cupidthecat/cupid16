@@ -7,13 +7,20 @@
 | Intel 80286 instruction selection | Partially verified | NASM uses `cpu 286` and GCC-IA16 uses `-march=i286`. Both configurations run in QEMU. |
 | QEMU PC, floppy, BIOS text output and keyboard | Verified | Debug and release boots, edited keyboard commands, and a visible checksum failure pass automated tests. |
 | 8253/8254 timer and 8259 IRQ0 path | Partially verified | QEMU shows an advancing counter through the BIOS interrupt chain. Native PIC and PIT initialization are pending. |
-| Conventional memory | Partially verified | The console reports the BIOS value and free paragraphs. Target tests cover fixed allocation, fragmentation, reclamation, and ownership. Real-hardware and 640 KiB operating targets remain open. |
+| Conventional memory | Partially verified | The console boots with 640 KiB in 86Box and reports the BIOS value and free paragraphs. The complete console operating environment still needs validation at that memory size. |
 | COM1 UART | Partially verified | The emulated port accepts commands and sends console output. Physical UARTs remain to be tested. |
-| AT-compatible 80286 hardware | Not started | Validate floppy boot and console on 86Box with an 80286 configuration, then on physical hardware when available. |
+| AT-compatible 80286 in 86Box | Verified for the diagnostic boot | See the configuration below. |
+| Physical AT-compatible 80286 | Not started | Repeat the boot and console checks on physical hardware when available. |
 | DMA, RTC, native floppy, IDE, parallel, mice, speaker, RAM disk | Not started | The initial loader reads through the BIOS. |
 | Planar VGA and indexed VGA | Not started | The boot console currently uses BIOS text mode. |
 | Protected mode, 80287, extended memory | Not started | Test memory protection and coprocessor fallback as separate functions. |
 | Sound Blaster, OPL, and NE2000 | Not started | Validate these after driver and buffer ownership interfaces are in place. |
+
+### 86Box boot configuration
+
+The debug floppy booted in 86Box 6.0 build 9001 with the `ibmatami` machine and AMI BIOS dated 1989-04-30. The machine used a 6 MHz 80286, 640 KiB base memory, an ISA VGA card, and one 1.44 MB drive. No hard disk, coprocessor, or extended memory was configured.
+
+To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS for a 3.5-inch 1.44 MB drive, and attach `out/debug/cupid16.img`. The diagnostic console showed boot drive `0x00`. The BIOS reported 639 KiB of conventional memory, `arena` reported 32,704 free paragraphs, `memtest` passed, and `ticks` advanced between readings.
 
 ## Software and disk formats
 
