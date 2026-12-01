@@ -272,6 +272,45 @@ static int check_unlink(void) {
 }
 
 /**
+ * @brief Check native hard-link arguments, metadata and shared writes.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
+static int check_link(void) {
+    static const char passed[] = "Native hard links passed\n";
+    struct stat original, alias;
+    int fd, writer;
+    char byte;
+
+    if (chdir("/etc") != 0 || link("missing", "hard-link") != -1 || errno != ENOENT ||
+        link(".", "hard-link") != -1 || errno != EPERM || link("welcome", "welcome") != -1 ||
+        errno != EEXIST || link((const char *)0xffffu, "hard-link") != -1 || errno != EFAULT ||
+        link("welcome", (const char *)0xffffu) != -1 || errno != EFAULT) {
+        return 81;
+    }
+    if (link("../welcome-link", "from-symbolic-link") != 0 || stat("welcome", &original) != 0 ||
+        stat("from-symbolic-link", &alias) != 0 || original.st_ino != alias.st_ino ||
+        alias.st_nlink != 2 || unlink("from-symbolic-link") != 0) {
+        return 82;
+    }
+    fd = open("hard-original", O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (fd < 0 || write(fd, "a", 1) != 1 || link("hard-original", "./hard-link") != 0 ||
+        fstat(fd, &original) != 0 || original.st_nlink != 2 || stat("hard-link", &alias) != 0 ||
+        alias.st_ino != original.st_ino || alias.st_nlink != 2 ||
+        alias.st_mode != original.st_mode) {
+        return 83;
+    }
+    writer = open("hard-link", O_WRONLY | O_APPEND);
+    if (writer < 0 || write(writer, "b", 1) != 1 || close(writer) != 0 || read(fd, &byte, 1) != 1 ||
+        byte != 'b' || unlink("hard-original") != 0 || fstat(fd, &original) != 0 ||
+        original.st_nlink != 1 || close(fd) != 0 || stat("hard-link", &alias) != 0 ||
+        alias.st_size != 2) {
+        return 84;
+    }
+    return write(STDOUT_FILENO, passed, sizeof passed - 1u) == sizeof passed - 1u ? 0 : 85;
+}
+
+/**
  * @brief Exercise directory operations across fork and program replacement.
  *
  * @param[in] argc Startup argument count.
@@ -289,6 +328,9 @@ int main(int argc, char **argv)
     if (argc == 2) {
         if (equal(argv[1], "mutate")) {
             return check_directory_use();
+        }
+        if (equal(argv[1], "link")) {
+            return check_link();
         }
         if (equal(argv[1], "unlink")) {
             return check_unlink();

@@ -164,6 +164,15 @@ enum vfs_status vfs_unlink(struct vfs_table *table, uint16_t cwd, const char *pa
                                       : VFS_READ_ONLY;
 }
 
+enum vfs_status vfs_link(struct vfs_table *table, uint16_t cwd, const char *source,
+                         const char *destination) {
+    if (table->driver == 0) {
+        return VFS_UNMOUNTED;
+    }
+    return table->driver->link != 0 ? table->driver->link(table->volume, cwd, source, destination)
+                                    : VFS_READ_ONLY;
+}
+
 enum vfs_status vfs_stat(struct vfs_table *table, uint16_t cwd, const char *path,
                          struct vfs_metadata *metadata)
 {

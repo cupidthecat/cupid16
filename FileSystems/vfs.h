@@ -42,7 +42,9 @@ enum vfs_status {
     VFS_SHORT_BUFFER,   ///< Result buffer is too small.
     VFS_INVALID,        ///< Invalid operation or argument.
     VFS_NOT_EMPTY,      ///< Directory still contains entries.
-    VFS_TOO_MANY_LINKS, ///< Directory link limit reached.
+    VFS_TOO_MANY_LINKS, ///< Inode link limit reached.
+    VFS_PERMISSION,     ///< Operation is disallowed for this object.
+    VFS_LINK_LOOP,      ///< Too many symbolic links during path resolution.
 };
 
 /**
@@ -237,6 +239,18 @@ struct vfs_driver {
      * @return VFS_OK or a reclamation error. The description is closed either way.
      */
     enum vfs_status (*close)(void *volume, uint16_t inode);
+
+    /**
+     * @brief Give an existing inode another name on this volume.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] source NUL-terminated existing pathname.
+     * @param[in] destination NUL-terminated new pathname.
+     * @return VFS_OK or an error resolving or creating the link.
+     */
+    enum vfs_status (*link)(void *volume, uint16_t cwd, const char *source,
+                            const char *destination);
 };
 
 /**
@@ -369,6 +383,18 @@ enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *pat
  * @return VFS_OK or a removal error. Open descriptions remain usable.
  */
 enum vfs_status vfs_unlink(struct vfs_table *table, uint16_t cwd, const char *path);
+
+/**
+ * @brief Create a new name for an existing non-directory inode.
+ *
+ * @param[in,out] table Mounted filesystem.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] source NUL-terminated pathname to resolve.
+ * @param[in] destination NUL-terminated pathname to create.
+ * @return VFS_OK, VFS_UNMOUNTED, or a filesystem error.
+ */
+enum vfs_status vfs_link(struct vfs_table *table, uint16_t cwd, const char *source,
+                         const char *destination);
 
 /**
  * @brief Checks the table for an open description of the inode.

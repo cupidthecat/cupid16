@@ -756,6 +756,151 @@ static void check_interrupted_unlink(int deferred) {
 }
 
 /**
+ * @brief Check shared data, path resolution, and unchanged inputs on failure.
+ */
+static void check_hard_link(void) {
+    const char *source = "/etc/welcome";
+    const char *alias = "/etc/alias";
+    struct vfs_table table = {0};
+    struct vfs_metadata original, linked;
+    struct minix_inode inode;
+    uint16_t fd, cwd = 0;
+
+    disk = fixture;
+    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_link(&table, 0, source, alias) == VFS_READ_ONLY);
+    assert(vfs_unmount(&table) == VFS_OK);
+
+    copy_fixture();
+    open_writable();
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_open(&table, source, &fd) == VFS_OK);
+    assert(vfs_fstat(&table, fd, &original) == VFS_OK && original.links == 1);
+    assert(vfs_link(&table, 0, source, "/etc/empty") == VFS_EXISTS);
+    assert(vfs_link(&table, 0, source, "/etc/new/") == VFS_NOT_DIRECTORY);
+    assert(vfs_link(&table, 0, "/etc-link", alias) == VFS_PERMISSION);
+    assert(vfs_link(&table, 0, "/link-loop", alias) == VFS_LINK_LOOP);
+    assert(vfs_link(&table, 0, source, "/link-loop/alias") == VFS_LINK_LOOP);
+    assert(vfs_link(&table, 0, "/absent-link", alias) == VFS_NOT_FOUND);
+    assert(writes == 0);
+
+    assert(vfs_chdir(&table, &cwd, "/etc") == VFS_OK);
+    assert(vfs_link(&table, cwd, "parent-link", "../etc-link/alias") == VFS_OK);
+    assert(vfs_stat(&table, 0, alias, &linked) == VFS_OK);
+    assert(linked.inode == original.inode && linked.links == 2 && linked.mode == original.mode);
+    assert(linked.size == original.size && linked.modified == original.modified);
+    assert(vfs_fstat(&table, fd, &original) == VFS_OK && original.links == 2);
+    assert(vfs_close(&table, fd) == VFS_OK);
+    assert(vfs_open_mode(&table, alias, VFS_WRITE | VFS_APPEND, 0, &fd) == VFS_OK);
+    assert(vfs_write(&table, fd, (const uint8_t *)"x", 1) == VFS_OK);
+    assert(vfs_close(&table, fd) == VFS_OK);
+    assert(minix_lookup(&volume, source, &inode) == MINIX_OK);
+    expect_bytes(&inode, 36, "x", 1, 1);
+    assert(vfs_unlink(&table, 0, source) == VFS_OK);
+    assert(vfs_stat(&table, 0, alias, &linked) == VFS_OK && linked.links == 1);
+    assert(vfs_unmount(&table) == VFS_OK);
+
+    open_writable();
+    assert(volume.state == 1);
+    assert(minix_lookup(&volume, source, &inode) == MINIX_MISSING);
+    assert(minix_lookup(&volume, alias, &inode) == MINIX_OK && inode.number == linked.inode);
+    expect_bytes(&inode, 36, "x", 1, 1);
+    assert(fclose(disk) == 0);
+}
+
+/**
+ * @brief Verify the link-count limit and allocation needs for directory growth.
+ */
+static void check_link_limits(void) {
+    const char *source = "/large/file0";
+    char name[30];
+    struct vfs_table table = {0};
+    struct vfs_metadata metadata;
+    uint8_t full[1024];
+    unsigned count, before;
+
+    copy_fixture();
+    open_writable();
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_stat(&table, 0, source, &metadata) == VFS_OK && metadata.links == 222);
+    for (count = metadata.links; count < 250; ++count) {
+        assert(snprintf(name, sizeof name, "/large/link%u", count) > 0);
+        assert(vfs_link(&table, 0, source, name) == VFS_OK);
+    }
+    before = writes;
+    assert(vfs_link(&table, 0, source, "/large/limit") == VFS_TOO_MANY_LINKS);
+    assert(vfs_stat(&table, 0, "/large/link249", &metadata) == VFS_OK && metadata.links == 250);
+    assert(writes == before && volume.state == 1);
+    assert(vfs_unmount(&table) == VFS_OK);
+    assert(fclose(disk) == 0);
+
+    copy_fixture();
+    open_writable();
+    memset(full, 0xff, sizeof full);
+    assert(fseek(disk, (long)volume.zone_map * 1024L, SEEK_SET) == 0);
+    assert(fwrite(full, 1, sizeof full, disk) == sizeof full);
+    assert(fseek(disk, 2L * 1024L, SEEK_SET) == 0);
+    assert(fwrite(full, 1, sizeof full, disk) == sizeof full);
+    open_writable();
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_link(&table, 0, source, "/large/limit") == VFS_NO_SPACE);
+    assert(writes == 0 && volume.state == 1);
+    assert(vfs_link(&table, 0, source, "/etc/alias") == VFS_OK);
+    assert(vfs_stat(&table, 0, "/etc/alias", &metadata) == VFS_OK && metadata.links == 223);
+    assert(vfs_unmount(&table) == VFS_OK);
+    assert(fclose(disk) == 0);
+}
+
+/**
+ * @brief Fail every sector write while a hard link grows an indirect directory.
+ */
+static void check_interrupted_link(void) {
+    const char *source = "/etc/welcome";
+    const char *alias = "/large/alias";
+    struct vfs_table table = {0};
+    struct minix_inode original, linked;
+    enum vfs_status status;
+    enum minix_status found;
+    unsigned stop, total = 0;
+
+    for (stop = 0; stop <= total; ++stop) {
+        copy_fixture();
+        open_writable();
+        assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+        fail_write = stop;
+        status = vfs_link(&table, 0, source, alias);
+        if (stop == 0) {
+            assert(status == VFS_OK);
+            total = writes;
+        } else {
+            assert(status == VFS_IO && writes == stop);
+            assert(vfs_link(&table, 0, source, "/etc/second") == VFS_IO);
+        }
+        assert(vfs_unmount(&table) == VFS_OK);
+        open_writable();
+        assert(volume.state == (stop <= 1 ? 1 : 0));
+        assert(minix_lookup(&volume, source, &original) == MINIX_OK);
+        expect_bytes(&original, 0, "Welcome", 7, 36);
+        assert(original.links == (stop == 0 || stop > 2 ? 2 : 1));
+        found = minix_lookup(&volume, alias, &linked);
+        if (stop == 0) {
+            assert(found == MINIX_OK);
+        } else if (stop <= 2) {
+            assert(found == MINIX_MISSING);
+        }
+        if (found == MINIX_OK) {
+            assert(linked.number == original.number && linked.links == 2);
+        } else {
+            assert(found == MINIX_MISSING);
+        }
+        assert(minix_lookup(&volume, "/large/file221", &linked) == MINIX_OK);
+        assert(fclose(disk) == 0);
+    }
+    assert(total > 3);
+}
+
+/**
  * @brief Run the host filesystem checks against a MINIX fixture image.
  *
  * @param[in] argc Two arguments including the program name.
@@ -812,6 +957,10 @@ int main(int argc, char **argv)
     check_interrupted_unlink(0);
     check_interrupted_unlink(1);
     puts("MINIX file removal, open descriptions, and interrupted writes passed");
+    check_hard_link();
+    check_link_limits();
+    check_interrupted_link();
+    puts("MINIX hard links, symlink lookup, allocation limits, and write failures passed");
     check_write_refusals();
     assert(fclose(fixture) == 0);
     puts("MINIX direct and indirect writes, directory growth, and recovery checks passed");

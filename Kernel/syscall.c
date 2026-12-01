@@ -19,6 +19,8 @@
  */
 #define PATH_BYTES SCRATCH_BYTES
 
+/** @brief The caller lacks permission for this operation. */
+#define EPERM 1
 /**
  * @brief No entry matches the pathname.
  */
@@ -111,6 +113,8 @@
  * @brief A directory proposed for removal still contains children.
  */
 #define ENOTEMPTY 39
+/** @brief The pathname traversed too many symbolic links. */
+#define ELOOP 40
 
 /**
  * @brief Controlling-terminal flag accepted by the native open ABI.
@@ -494,24 +498,27 @@ static int16_t vfs_error(enum vfs_status status)
         return -ENOTEMPTY;
     case VFS_TOO_MANY_LINKS:
         return -EMLINK;
+    case VFS_PERMISSION:
+        return -EPERM;
+    case VFS_LINK_LOOP:
+        return -ELOOP;
     default:
         return -EIO;
     }
 }
 
 /**
- * @brief Copy a near pathname to scratch before passing it to the filesystem.
+ * @brief Copy and validate a near pathname from application data.
  *
  * @param[in] segment Caller's data segment.
  * @param[in] offset Near offset in caller data.
- * @param[out] result Borrowed pathname in the shared transfer buffer.
+ * @param[out] path Destination with room for PATH_BYTES bytes.
  * @return Zero on success or a negative errno value.
  */
-static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
-{
+static int16_t copy_path_into(uint16_t segment, uint16_t offset, char *path) {
     uint16_t limit;
     uint16_t length;
-    char *path = (char *)transfer;
+
     if (offset == 0 || !user_range(segment, offset, 1)) {
         return -EFAULT;
     }
@@ -529,8 +536,24 @@ static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
     if (length == 0) {
         return -ENOENT;
     }
-    *result = path;
     return 0;
+}
+
+/**
+ * @brief Borrow a copied pathname from the shared syscall transfer buffer.
+ *
+ * @param[in] segment Caller's data segment.
+ * @param[in] offset Near offset in caller data.
+ * @param[out] result Pathname valid until the buffer is reused, on success.
+ * @return Zero on success or a negative errno value.
+ */
+static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result) {
+    int16_t status = copy_path_into(segment, offset, (char *)transfer);
+
+    if (status == 0) {
+        *result = (const char *)transfer;
+    }
+    return status;
 }
 
 /**
@@ -698,6 +721,30 @@ static int16_t mutate_directory(uint16_t offset, uint16_t mode, uint16_t segment
     }
     status = remove ? vfs_rmdir(&files[0], cwd, path, directory_busy) :
                       vfs_mkdir(&files[0], cwd, path, mode);
+    return status == VFS_OK ? 0 : vfs_error(status);
+}
+
+/**
+ * @brief Add a name for an inode relative to the process's working directory.
+ *
+ * @param[in] source Near offset of the existing pathname.
+ * @param[in] destination Near offset of the new pathname.
+ * @param[in] segment Caller's data segment.
+ * @return Zero on success or a negative errno value.
+ */
+static int16_t link_file(uint16_t source, uint16_t destination, uint16_t segment) {
+    char existing[PATH_BYTES];
+    const char *name;
+    int16_t result = copy_path_into(segment, source, existing);
+    enum vfs_status status;
+
+    if (result == 0) {
+        result = copy_path(segment, destination, &name);
+    }
+    if (result < 0) {
+        return result;
+    }
+    status = vfs_link(&files[0], syscall_active->cwd, existing, name);
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -1110,6 +1157,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
             return -EFAULT;
         }
         return process_wait((int16_t)bx, cx, dx, frame);
+    case 9:
+        return link_file(bx, cx, ds);
     case 10:
         return unlink_file(bx, ds);
     case 11:

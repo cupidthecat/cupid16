@@ -25,6 +25,11 @@
  */
 #define LINK_MAX 250u
 
+/** @brief Path buffer size including the terminator. */
+#define PATH_CAPACITY 512u
+/** @brief Maximum symbolic links followed in one pathname. */
+#define SYMLINK_LIMIT 6u
+
 /**
  * @brief Number of complete disk inodes in a filesystem block.
  */
@@ -575,6 +580,14 @@ static int dot_name(const char *name, uint16_t length)
 }
 
 /**
+ * @brief State for resuming a pathname walk after a symbolic link.
+ */
+struct minix_redirect {
+    const char *suffix; ///< Unconsumed path, or null if the walk finished.
+    uint16_t cwd;       ///< Parent directory of the symbolic link.
+};
+
+/**
  * @brief Resolve a path or stop at its parent and return the final component.
  *
  * @param[in,out] volume Mounted volume and its caches.
@@ -582,17 +595,20 @@ static int dot_name(const char *name, uint16_t length)
  * @param[in] path Null-terminated pathname.
  * @param[out] inode Resolved inode, or the parent if leaf is requested.
  * @param[out] leaf Optional final component borrowing storage from path.
- * @return MINIX_OK on success, or the filesystem error that stopped the
- *     operation.
+ * @param[out] redirect Optional continuation when a symbolic link is found.
+ * @return MINIX_OK on completion or a symbolic link stop, or a lookup error.
  */
-static enum minix_status lookup_path(struct minix_volume *volume, uint16_t cwd, const char *path,
-                                     struct minix_inode *inode, struct minix_name *leaf)
-{
+static enum minix_status walk_path(struct minix_volume *volume, uint16_t cwd, const char *path,
+                                   struct minix_inode *inode, struct minix_name *leaf,
+                                   struct minix_redirect *redirect) {
     const char *name, *rest;
     uint16_t length;
     uint16_t number;
     enum minix_status status;
 
+    if (redirect != 0) {
+        redirect->suffix = 0;
+    }
     if (*path == 0) {
         return MINIX_MISSING;
     }
@@ -632,13 +648,126 @@ static enum minix_status lookup_path(struct minix_volume *volume, uint16_t cwd, 
                 return (inode->mode & MODE_TYPE) == MODE_DIRECTORY ? MINIX_OK : MINIX_NOT_DIRECTORY;
             }
         }
+        cwd = inode->number;
         status = find_child(volume, inode, name, length, &number, 0);
         if (status == MINIX_OK) {
             status = load_inode(volume, number, inode);
         }
+        if (status == MINIX_OK && redirect != 0 && (inode->mode & MODE_TYPE) == MODE_SYMLINK) {
+            redirect->cwd = cwd;
+            redirect->suffix = path;
+            return MINIX_OK;
+        }
         if (status != MINIX_OK || *path == 0) {
             return status;
         }
+    }
+}
+
+/**
+ * @brief Walk a path without expanding symbolic links.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] cwd Starting directory, or zero for the root.
+ * @param[in] path NUL-terminated path.
+ * @param[out] inode Located inode or parent.
+ * @param[out] leaf Optional final component when looking up its parent.
+ * @return MINIX_OK on success, or a lookup error.
+ */
+static enum minix_status lookup_path(struct minix_volume *volume, uint16_t cwd, const char *path,
+                                     struct minix_inode *inode, struct minix_name *leaf) {
+    return walk_path(volume, cwd, path, inode, leaf, 0);
+}
+
+/**
+ * @brief Alternate buffers so expanding a link cannot overwrite its suffix.
+ */
+struct minix_path_buffer {
+    char paths[2][PATH_CAPACITY]; ///< Path workspace for successive links.
+};
+
+/**
+ * @brief Read a V1 symbolic link and attach the rest of the pathname.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] inode Symbolic link inode to read.
+ * @param[in] suffix Unconsumed part of the current path.
+ * @param[out] path Destination with room for PATH_CAPACITY bytes.
+ * @return MINIX_OK, a read or format error, or MINIX_PATH if the result is too long.
+ */
+static enum minix_status expand_link(struct minix_volume *volume, const struct minix_inode *inode,
+                                     const char *suffix, char *path) {
+    uint16_t zone, length, index;
+    enum minix_status status;
+
+    if (inode->size == 0 || inode->size > PATH_CAPACITY) {
+        return inode->size != 0 ? MINIX_PATH : MINIX_CORRUPT;
+    }
+    status = file_zone(volume, inode, 0, &zone);
+    if (status == MINIX_OK) {
+        status = load_zone(volume, zone);
+    }
+    if (status != MINIX_OK) {
+        return status;
+    }
+
+    length = (uint16_t)inode->size;
+    if (volume->buffer[length - 1u] == 0) {
+        --length;
+    }
+    if (length == 0 || length == PATH_CAPACITY) {
+        return length == 0 ? MINIX_CORRUPT : MINIX_PATH;
+    }
+    for (index = 0; index < length; ++index) {
+        path[index] = (char)volume->buffer[index];
+        if (path[index] == 0) {
+            return MINIX_CORRUPT;
+        }
+    }
+    while (*suffix != 0 && index < PATH_CAPACITY - 1u) {
+        path[index++] = *suffix++;
+    }
+    if (*suffix != 0) {
+        return MINIX_PATH;
+    }
+    path[index] = 0;
+    return MINIX_OK;
+}
+
+/**
+ * @brief Resolve a pathname through symbolic links, with a bounded walk.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] cwd Starting directory, or zero for the root.
+ * @param[in] path NUL-terminated path.
+ * @param[out] inode Located inode or parent.
+ * @param[out] leaf Optional final component when looking up its parent.
+ * @param[out] buffer Workspace that must remain live while using leaf.
+ * @return MINIX_OK, a lookup error, or MINIX_LINK_LOOP after too many links.
+ */
+static enum minix_status resolve_path(struct minix_volume *volume, uint16_t cwd, const char *path,
+                                      struct minix_inode *inode, struct minix_name *leaf,
+                                      struct minix_path_buffer *buffer) {
+    struct minix_redirect redirect;
+    unsigned depth;
+    enum minix_status status;
+
+    for (depth = 0;; ++depth) {
+        char *next = buffer->paths[depth % 2u];
+
+        status = walk_path(volume, cwd, path, inode, leaf, &redirect);
+        if (status != MINIX_OK || redirect.suffix == 0) {
+            return status;
+        }
+        if (depth == SYMLINK_LIMIT) {
+            return MINIX_LINK_LOOP;
+        }
+        status = expand_link(volume, inode, redirect.suffix, next);
+        if (status != MINIX_OK) {
+            return status;
+        }
+        cwd = redirect.cwd;
+        path = next;
     }
 }
 
@@ -1692,6 +1821,74 @@ static enum minix_status create_directory(struct minix_volume *volume, uint16_t 
 }
 
 /**
+ * @brief Add a directory entry for an allocated non-directory inode.
+ *
+ * @param[in,out] volume Mounted filesystem and its scratch buffer.
+ * @param[in] cwd Starting directory for relative paths.
+ * @param[in] source Existing path to resolve through symbolic links.
+ * @param[in] destination New pathname.
+ * @return MINIX_OK on success, or the first lookup, validation or write error.
+ */
+static enum minix_status create_link(struct minix_volume *volume, uint16_t cwd, const char *source,
+                                     const char *destination) {
+    struct minix_inode parent, target;
+    struct minix_name name;
+    struct minix_path_buffer buffer;
+    struct entry_plan entry;
+    uint32_t slot;
+    uint16_t existing, bit = 0;
+    enum minix_status status = resolve_path(volume, cwd, source, &target, 0, &buffer);
+
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if ((target.mode & MODE_TYPE) == MODE_DIRECTORY) {
+        return MINIX_PERMISSION;
+    }
+    if (target.links >= LINK_MAX) {
+        return MINIX_TOO_MANY_LINKS;
+    }
+    status = resolve_path(volume, cwd, destination, &parent, &name, &buffer);
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if (name.length == 0 || dot_name(name.text, name.length)) {
+        return MINIX_EXISTS;
+    }
+    status = find_child(volume, &parent, name.text, name.length, &existing, &slot);
+    if (status != MINIX_MISSING) {
+        return status == MINIX_OK ? MINIX_EXISTS : status;
+    }
+    if (name.text[name.length] != 0) {
+        return MINIX_NOT_DIRECTORY;
+    }
+    status = writable(volume);
+    if (status == MINIX_OK) {
+        status = plan_entry(volume, &parent, slot, &entry);
+    }
+    if (status == MINIX_OK) {
+        status = reserve_zones(volume, &entry.changes, &bit);
+    }
+    if (status != MINIX_OK) {
+        return status;
+    }
+
+    status = begin_update(volume);
+    if (status == MINIX_OK) {
+        // Persist the higher count before the directory publishes the new name.
+        ++target.links;
+        status = save_inode(volume, &target, 0);
+    }
+    if (status == MINIX_OK) {
+        status = publish_entry(volume, &parent, &name, &entry, target.number, 0);
+    }
+    if (status == MINIX_OK) {
+        status = release_zones(volume, &entry.changes);
+    }
+    return status == MINIX_OK ? finish_update(volume) : status;
+}
+
+/**
  * @brief Verifies the dot entries and checks for any remaining children.
  *
  * @param[in,out] volume Mounted volume and its caches.
@@ -1961,6 +2158,10 @@ static enum vfs_status vfs_status_from_minix(enum minix_status status)
         return VFS_NOT_EMPTY;
     case MINIX_TOO_MANY_LINKS:
         return VFS_TOO_MANY_LINKS;
+    case MINIX_PERMISSION:
+        return VFS_PERMISSION;
+    case MINIX_LINK_LOOP:
+        return VFS_LINK_LOOP;
     default:
         return VFS_CORRUPT;
     }
@@ -2430,7 +2631,32 @@ static enum vfs_status delete_file(void *context, uint16_t cwd, const char *path
     return vfs_status_from_minix(remove_file(context, cwd, path));
 }
 
-const struct vfs_driver minix_vfs_driver = {open_minix_file, read_open_file,   size_open_file,
-                                            write_open_file, next_open_file,   current_path,
-                                            make_directory,  delete_directory, path_metadata,
-                                            open_metadata,   delete_file,      close_open_file};
+/**
+ * @brief Create a hard link through the VFS interface.
+ *
+ * @param[in,out] context Mounted MINIX volume.
+ * @param[in] cwd Starting directory for relative paths.
+ * @param[in] source Path to resolve.
+ * @param[in] destination Path to create.
+ * @return VFS_OK on success, or the translated filesystem error.
+ */
+static enum vfs_status add_link(void *context, uint16_t cwd, const char *source,
+                                const char *destination) {
+    return vfs_status_from_minix(create_link(context, cwd, source, destination));
+}
+
+const struct vfs_driver minix_vfs_driver = {
+    .open = open_minix_file,
+    .read = read_open_file,
+    .size = size_open_file,
+    .write = write_open_file,
+    .next = next_open_file,
+    .getcwd = current_path,
+    .mkdir = make_directory,
+    .rmdir = delete_directory,
+    .path_info = path_metadata,
+    .inode_info = open_metadata,
+    .unlink = delete_file,
+    .close = close_open_file,
+    .link = add_link,
+};
