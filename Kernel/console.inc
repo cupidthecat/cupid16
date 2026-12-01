@@ -1,8 +1,9 @@
-; BIOS text and keyboard services share the console with a polled COM1 port.
+; Console I/O uses the BIOS keyboard and display and, when present, COM1.
 
 global console_getc
 
-; Reset the BIOS display to 80-column color text mode, clearing the screen.
+; Reset the display to 80-column color text mode and clear the screen.
+; General and segment registers are preserved.
 screen_clear:
     pusha
     push ds
@@ -14,9 +15,8 @@ screen_clear:
     popa
     ret
 
-; Read the COM1 base from the BIOS data area. With DS addressing kernel data,
-; configure the UART for polled 9600-baud 8N1 operation if the port exists.
-; AX, DX and flags may change.
+; With DS addressing kernel data, set COM1 for polled 9600-baud 8N1.
+; A zero BIOS port address disables serial I/O. AX, DX and flags may change.
 serial_init:
     push es
     mov ax, 0x0040
@@ -27,33 +27,37 @@ serial_init:
     test dx, dx
     jz .done
 
+    ; The divisor latch exposes the baud divisor at the first two UART
+    ; addresses until the next line control write.
     add dx, 3
     mov al, 0x80
-    out dx, al                ; Divisor latch
+    out dx, al
     sub dx, 3
     mov al, 12
-    out dx, al                ; 9600 baud
+    out dx, al
     inc dx
     xor al, al
     out dx, al
     add dx, 2
     mov al, 0x03
-    out dx, al                ; 8 data bits, no parity, 1 stop bit
+    out dx, al
+
+    ; Disable UART interrupts for polling, reset any FIFOs, and assert DTR
+    ; and RTS.
     sub dx, 2
     xor al, al
-    out dx, al                ; UART interrupts off
+    out dx, al
     inc dx
     mov al, 0x07
-    out dx, al                ; Enable and clear FIFOs where present
+    out dx, al
     add dx, 2
     mov al, 0x03
-    out dx, al                ; DTR and RTS
+    out dx, al
 .done:
     ret
 
-; Write AL to the BIOS display and, when present, COM1. DS must address kernel
-; data. A bounded wait for the UART keeps a stalled port from blocking screen
-; output. General and segment registers are preserved.
+; Write AL to the BIOS display and COM1. DS must address kernel data.
+; A stalled UART times out. General and segment registers are preserved.
 console_putc:
     pusha
     push ds
@@ -86,8 +90,8 @@ console_putc:
     popa
     ret
 
-; Print the NUL-terminated string at DS:SI with DF clear. SI ends one byte
-; beyond the terminator and AL ends at zero.
+; Print the NUL-terminated string at DS:SI with DF clear. SI advances past
+; the terminator and AL ends at zero. DS must address kernel data.
 console_print:
     lodsb
     test al, al
@@ -97,16 +101,16 @@ console_print:
 .done:
     ret
 
-; Print CR and LF with DS addressing kernel data. AL ends at LF.
+; Write CR and LF with DS addressing kernel data. AL ends at LF.
 console_newline:
     mov al, 13
     call console_putc
     mov al, 10
     jmp console_putc
 
-; Read one byte into AX with DS addressing kernel data and interrupts enabled.
-; Check the BIOS keyboard before polling COM1, then sleep until an interrupt
-; if neither has input. Enter and serial CR, LF or CRLF produce one LF.
+; Read the BIOS keyboard or COM1 into AX, with AH clear. DS must address
+; kernel data and interrupts must be enabled. Enter and serial CR, LF or
+; CRLF return a single LF.
 console_getc:
     push dx
 .poll:
@@ -152,13 +156,15 @@ console_getc:
     xor ah, ah
     ret
 
-; Print the four hexadecimal digits in AX from high to low. AX may change.
+; Print AX as four hexadecimal digits. DS addresses kernel data. AL and
+; flags may change.
 console_hex_word:
     push ax
     mov al, ah
     call console_hex_byte
     pop ax
-; Print the two hexadecimal digits in AL. AL and flags change.
+; Print AL as two hexadecimal digits using the kernel data segment. AL and
+; flags may change.
 console_hex_byte:
     push ax
     shr al, 4
@@ -173,8 +179,8 @@ console_hex_byte:
 .write:
     jmp console_putc
 
-; Print the unsigned value in AX in decimal using the kernel data segment.
-; Digits are stacked in reverse order. AX, BX, CX, DX and flags may change.
+; Print AX in decimal using the kernel data segment. AX, BX, CX, DX and
+; flags may change.
 console_decimal:
     mov bx, 10
     xor cx, cx
