@@ -409,5 +409,6 @@ check_zone:
     jae invalid
     ret
 
+second_stage_end:
 times 2 * SECTOR_SIZE - 2 - ($ - $$) db 0
 dw 0                              ; The image builder balances the second-sector sum.
