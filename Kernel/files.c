@@ -32,7 +32,7 @@ static void print(const char *text)
 
 static enum minix_status list_directory(const struct minix_inode *inode)
 {
-    struct minix_dirent entry;
+    struct vfs_dirent entry;
     uint32_t position = 0;
     const char *name;
     enum minix_status status;

@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include "vfs.h"
 
-#define MINIX_NAME_MAX 30u
+#define MINIX_NAME_MAX VFS_NAME_MAX
 #define MINIX_BLOCK_SIZE 1024u
 
 enum minix_status {
@@ -53,11 +53,6 @@ struct minix_volume {
 
 extern const struct vfs_driver minix_vfs_driver;
 
-struct minix_dirent {
-    uint16_t inode;
-    char name[MINIX_NAME_MAX + 1];
-};
-
 /**
  * Open a MINIX V1 volume with 30-byte directory names and 1 KiB zones.
  * @param sectors Device capacity in 512-byte sectors.
@@ -84,7 +79,7 @@ enum minix_status minix_lookup(struct minix_volume *volume, const char *path,
  */
 enum minix_status minix_next(struct minix_volume *volume,
                              const struct minix_inode *directory, uint32_t *position,
-                             struct minix_dirent *entry);
+                             struct vfs_dirent *entry);
 
 /**
  * Read from a regular file up to the next block boundary or end of file.

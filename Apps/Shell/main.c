@@ -5,9 +5,9 @@
 #include <string.h>
 #include <sys/wait.h>
 
-#define PATH_BYTES 128u
+#define PATH_BYTES (CUPID16_PATH_MAX + 1u)
 
-enum builtin { EXTERNAL, ASSIGN, ECHO, TRUE, FALSE, EXIT, EXPORT, UNSET };
+enum builtin { EXTERNAL, ASSIGN, ECHO, TRUE, FALSE, EXIT, EXPORT, UNSET, CD, PWD };
 
 struct redirect {
     const char *path;
@@ -158,7 +158,7 @@ static int expand(const struct pipeline *pipeline, const struct shell *shell)
 
 static enum builtin identify(const struct command *command)
 {
-    static const char *const names[] = { "echo", "true", "false", "exit", "export", "unset" };
+    static const char *const names[] = { "echo", "true", "false", "exit", "export", "unset", "cd", "pwd" };
     const char *name = command->words[command->assignments];
     unsigned slot;
 
@@ -208,6 +208,56 @@ static int assign(const struct command *command, int exported)
     return 1;
 }
 
+/** Export the path reported by the kernel for this shell. */
+static int update_pwd(void)
+{
+    char value[CUPID16_PATH_MAX + 5u] = "PWD=";
+
+    return getcwd(value + 4, sizeof value - 4u) != 0 && shell_assign(value, 1);
+}
+
+static unsigned change_directory(char *const args[])
+{
+    char old[CUPID16_PATH_MAX + 8u] = "OLDPWD=";
+    const char *path = args[1];
+    int previous = path != 0 && equal(path, "-");
+    int have_old;
+
+    if (path != 0 && args[2] != 0) {
+        return error("cd", "expected one directory", 2);
+    }
+    if (path == 0 || previous) {
+        path = previous ? shell_value("OLDPWD", 6) : shell_value("HOME", 4);
+        if (path == 0 || *path == 0) {
+            return error("cd", previous ? "OLDPWD is unset" : "HOME is unset", 1);
+        }
+    }
+    have_old = getcwd(old + 7, sizeof old - 7u) != 0;
+    if (chdir(path) < 0) {
+        return error(path, "cannot change directory", 1);
+    }
+    if (!update_pwd() || (have_old && !shell_assign(old, 1))) {
+        return error("cd", "could not update the working path", 1);
+    }
+    if (previous && (!output(STDOUT_FILENO, shell_value("PWD", 3)) || !output(STDOUT_FILENO, "\n"))) {
+        return 1;
+    }
+    return 0;
+}
+
+static unsigned print_directory(char *const args[])
+{
+    char path[CUPID16_PATH_MAX + 1u];
+
+    if (args[1] != 0) {
+        return error("pwd", "expected no arguments", 2);
+    }
+    if (getcwd(path, sizeof path) == 0) {
+        return error("pwd", "cannot read working directory", 1);
+    }
+    return output(STDOUT_FILENO, path) && output(STDOUT_FILENO, "\n") ? 0 : 1;
+}
+
 /** Run a builtin in its current shell. Pipeline stages get their own copy. */
 static unsigned builtin(struct shell *shell, const struct command *command, enum builtin kind)
 {
@@ -240,6 +290,10 @@ static unsigned builtin(struct shell *shell, const struct command *command, enum
             }
         }
         return 0;
+    case CD:
+        return change_directory(args);
+    case PWD:
+        return print_directory(args);
     default:
         return 127;
     }
@@ -547,6 +601,7 @@ int main(int argc, char **argv)
     if (!shell_import(environ)) {
         return error(0, "cannot import environment", 1);
     }
+    update_pwd();
     while (!shell.quit) {
         if (interactive && !output(STDERR_FILENO, "sh$ ")) {
             return 1;

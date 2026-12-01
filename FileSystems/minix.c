@@ -274,7 +274,7 @@ enum minix_status minix_read(struct minix_volume *volume, const struct minix_ino
 
 enum minix_status minix_next(struct minix_volume *volume,
                              const struct minix_inode *directory, uint32_t *position,
-                             struct minix_dirent *entry)
+                             struct vfs_dirent *entry)
 {
     const uint8_t *bytes;
     uint16_t count;
@@ -306,6 +306,7 @@ enum minix_status minix_next(struct minix_volume *volume,
         entry->name[index] = (char)bytes[2 + index];
     }
     entry->name[index] = 0;
+    entry->offset = *position - DIR_ENTRY_BYTES;
     return check_bit(volume, INODE_MAP_BLOCK, entry->inode);
 }
 
@@ -318,7 +319,7 @@ static enum minix_status find_child(struct minix_volume *volume,
                                     const char *name, uint16_t length,
                                     uint16_t *number, uint32_t *vacant)
 {
-    struct minix_dirent entry;
+    struct vfs_dirent entry;
     uint32_t position = 0;
     uint32_t before;
     uint16_t index;
@@ -347,7 +348,7 @@ static enum minix_status find_child(struct minix_volume *volume,
 }
 
 /** Resolve a path or stop at its parent and return the final component. */
-static enum minix_status lookup_path(struct minix_volume *volume, const char *path,
+static enum minix_status lookup_path(struct minix_volume *volume, uint16_t cwd, const char *path,
                                      struct minix_inode *inode, const char **leaf)
 {
     const char *name;
@@ -355,20 +356,20 @@ static enum minix_status lookup_path(struct minix_volume *volume, const char *pa
     uint16_t number;
     enum minix_status status;
 
-    if (*path != '/') {
-        return MINIX_PATH;
+    if (*path == 0) {
+        return MINIX_MISSING;
     }
-    status = load_inode(volume, ROOT_INODE, inode);
+    status = load_inode(volume, *path == '/' || cwd == 0 ? ROOT_INODE : cwd, inode);
     if (status != MINIX_OK) {
         return status;
     }
     if ((inode->mode & MODE_TYPE) != MODE_DIRECTORY) {
         return MINIX_CORRUPT;
     }
-    while (*path == '/') {
-        do {
+    for (;;) {
+        while (*path == '/') {
             ++path;
-        } while (*path == '/');
+        }
         if (*path == 0) {
             if ((inode->mode & MODE_TYPE) != MODE_DIRECTORY) {
                 return MINIX_NOT_DIRECTORY;
@@ -391,17 +392,16 @@ static enum minix_status lookup_path(struct minix_volume *volume, const char *pa
         if (status == MINIX_OK) {
             status = load_inode(volume, number, inode);
         }
-        if (status != MINIX_OK) {
+        if (status != MINIX_OK || *path == 0) {
             return status;
         }
     }
-    return MINIX_OK;
 }
 
 enum minix_status minix_lookup(struct minix_volume *volume, const char *path,
                                struct minix_inode *inode)
 {
-    return lookup_path(volume, path, inode, 0);
+    return *path == '/' ? lookup_path(volume, 0, path, inode, 0) : MINIX_PATH;
 }
 
 static void store_word(uint8_t *bytes, uint16_t value)
@@ -1088,7 +1088,7 @@ static enum vfs_status vfs_status_from_minix(enum minix_status status)
 }
 
 /** Resolve an existing regular file or create a new directory entry. */
-static enum vfs_status open_minix_file(void *context, const char *path, uint16_t flags,
+static enum vfs_status open_minix_file(void *context, uint16_t cwd, const char *path, uint16_t flags,
                                       uint16_t mode, uint16_t *number)
 {
     struct minix_volume *volume = context;
@@ -1102,9 +1102,9 @@ static enum vfs_status open_minix_file(void *context, const char *path, uint16_t
             return vfs_status_from_minix(status);
         }
     }
-    status = minix_lookup(volume, path, &inode);
+    status = lookup_path(volume, cwd, path, &inode, 0);
     if (status == MINIX_MISSING && (flags & VFS_CREATE)) {
-        status = lookup_path(volume, path, &inode, &leaf);
+        status = lookup_path(volume, cwd, path, &inode, &leaf);
         if (status == MINIX_OK) {
             status = append_entry(volume, &inode, leaf, mode, 0, 0, number);
         }
@@ -1116,7 +1116,13 @@ static enum vfs_status open_minix_file(void *context, const char *path, uint16_t
     if ((flags & (VFS_CREATE | VFS_EXCLUSIVE)) == (VFS_CREATE | VFS_EXCLUSIVE)) {
         return VFS_EXISTS;
     }
-    if ((inode.mode & MODE_TYPE) != MODE_REGULAR) {
+    if ((inode.mode & MODE_TYPE) == MODE_DIRECTORY) {
+        if (flags & (VFS_ACCESS | VFS_CREATE | VFS_TRUNCATE | VFS_REGULAR)) {
+            return VFS_NOT_FILE;
+        }
+    } else if (flags & VFS_DIRECTORY) {
+        return VFS_NOT_DIRECTORY;
+    } else if ((inode.mode & MODE_TYPE) != MODE_REGULAR) {
         return VFS_NOT_FILE;
     }
     *number = inode.number;
@@ -1163,6 +1169,80 @@ static enum vfs_status size_open_file(void *context, uint16_t number, uint32_t *
         *size = volume->open_inode.size;
     }
     return vfs_status_from_minix(status);
+}
+
+/** Advance the file position only after validating an entire directory entry. */
+static enum vfs_status next_open_file(void *context, uint16_t number, uint32_t *position,
+                                     struct vfs_dirent *entry)
+{
+    struct minix_volume *volume = context;
+    uint32_t next = *position;
+    enum minix_status status = cache_inode(volume, number);
+
+    if (status == MINIX_OK) {
+        status = minix_next(volume, &volume->open_inode, &next, entry);
+    }
+    if (status == MINIX_OK || status == MINIX_END) {
+        *position = next;
+    }
+    return vfs_status_from_minix(status);
+}
+
+/** Walk through parent inodes and assemble the directory path backwards. */
+static enum vfs_status current_path(void *context, uint16_t cwd, char *path, uint16_t size)
+{
+    struct minix_volume *volume = context;
+    struct minix_inode parent;
+    struct vfs_dirent entry;
+    char *start;
+    uint16_t number, length;
+    uint32_t position;
+    enum minix_status status;
+
+    if (size < 2) {
+        return VFS_SHORT_BUFFER;
+    }
+    start = path + size - 1u;
+    *start = 0;
+    if (cwd == 0 || cwd == ROOT_INODE) {
+        *--start = '/';
+    } else {
+        status = load_inode(volume, cwd, &parent);
+        if (status != MINIX_OK) {
+            return vfs_status_from_minix(status);
+        }
+        do {
+            status = find_child(volume, &parent, "..", 2, &number, 0);
+            if (status == MINIX_OK) {
+                status = load_inode(volume, number, &parent);
+            }
+            if (status != MINIX_OK) {
+                return vfs_status_from_minix(status);
+            }
+            position = 0;
+            do {
+                status = minix_next(volume, &parent, &position, &entry);
+                if (status != MINIX_OK) {
+                    return status == MINIX_END ? VFS_NOT_FOUND : vfs_status_from_minix(status);
+                }
+            } while (entry.inode != cwd ||
+                     (entry.name[0] == '.' && (entry.name[1] == 0 ||
+                      (entry.name[1] == '.' && entry.name[2] == 0))));
+            for (length = 0; entry.name[length] != 0; ++length) {
+            }
+            if ((uint16_t)(start - path) <= length) {
+                return VFS_SHORT_BUFFER;
+            }
+            while (length != 0) {
+                *--start = entry.name[--length];
+            }
+            *--start = '/';
+            cwd = number;
+        } while (cwd != ROOT_INODE);
+    }
+    while ((*path++ = *start++) != 0) {
+    }
+    return VFS_OK;
 }
 
 static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t *position,
@@ -1214,5 +1294,6 @@ static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t 
 }
 
 const struct vfs_driver minix_vfs_driver = {
-    open_minix_file, read_open_file, size_open_file, write_open_file
+    open_minix_file, read_open_file, size_open_file, write_open_file,
+    next_open_file, current_path
 };

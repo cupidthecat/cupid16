@@ -7,7 +7,8 @@ import struct
 BLOCK = 1024
 ZONES = 1440
 INODE_TABLE = 4
-FIRST_DATA = 5
+INODES = 64
+FIRST_DATA = INODE_TABLE + INODES * 32 // BLOCK
 LONG_NAME = "abcdefghijklmnopqrstuvwxyz1234"
 WELCOME = b"Welcome to the Cupid16 data floppy.\n"
 STREAM = b"".join(f"Line {index:02d} crosses the application read buffer.\n".encode("ascii")
@@ -22,12 +23,13 @@ exit 7"""
 
 
 def image(application=None, file_application=None, native_cat=None, libc_application=None,
-          pipe_application=None, native_sh=None, write_application=None):
+          pipe_application=None, native_sh=None, write_application=None, native_ls=None,
+          dir_application=None):
     disk = bytearray(ZONES * BLOCK)
-    struct.pack_into("<6HI2H", disk, BLOCK, 32, ZONES, 1, 1, FIRST_DATA, 0,
+    struct.pack_into("<6HI2H", disk, BLOCK, INODES, ZONES, 1, 1, FIRST_DATA, 0,
                      (7 + 512 + 512 * 512) * BLOCK, 0x138F, 1)
     disk[2 * BLOCK:4 * BLOCK] = b"\xff" * (2 * BLOCK)
-    for bit in range(1, 33):
+    for bit in range(1, INODES + 1):
         disk[2 * BLOCK + bit // 8] &= ~(1 << (bit % 8))
     for bit in range(1, ZONES - FIRST_DATA + 1):
         disk[3 * BLOCK + bit // 8] &= ~(1 << (bit % 8))
@@ -98,6 +100,9 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
         binaries.append((29, "sh"))
         regular_file(30, 149, 0o100644, SCRIPT)
         etc.append((30, "demo"))
+    if native_ls is not None:
+        regular_file(32, 163, 0o100755, native_ls)
+        binaries.append((32, "ls"))
     has_bin = len(binaries) > 2
     if has_bin:
         directory(21, 67, 2, binaries)
@@ -122,7 +127,16 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
     if write_application is not None:
         regular_file(31, 156, 0o100755, write_application)
         root.append((31, "write-check"))
-    directory(1, 5, 5 + has_bin, root)
+    if dir_application is not None:
+        regular_file(33, 170, 0o100755, dir_application)
+        root.extend([(33, "dir-check"), (34, "deep")])
+        for depth in range(6):
+            number = 34 + depth
+            entries = [(number, "."), (number - 1 if depth else 1, "..")]
+            if depth < 5:
+                entries.append((number + 1, LONG_NAME))
+            directory(number, 177 + depth, 2 + (depth < 5), entries)
+    directory(1, FIRST_DATA, 5 + has_bin + (dir_application is not None), root)
     directory(2, 18, 2, etc)
     inode(3, 0o100644, len(WELCOME), 1, [1439])
     zone(1439, WELCOME)
@@ -170,7 +184,10 @@ if __name__ == "__main__":
     parser.add_argument("--pipe-app", type=Path)
     parser.add_argument("--sh", type=Path)
     parser.add_argument("--write-app", type=Path)
+    parser.add_argument("--ls", type=Path)
+    parser.add_argument("--dir-app", type=Path)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    sources = (args.app, args.file_app, args.cat, args.libc_app, args.pipe_app, args.sh, args.write_app)
+    sources = (args.app, args.file_app, args.cat, args.libc_app, args.pipe_app, args.sh,
+               args.write_app, args.ls, args.dir_app)
     args.output.write_bytes(image(*(path.read_bytes() if path is not None else None for path in sources)))

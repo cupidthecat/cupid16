@@ -11,6 +11,9 @@
 #define SEEK_CUR 1
 #define SEEK_END 2
 
+/** Maximum bytes in a returned working path, excluding its terminator. */
+#define CUPID16_PATH_MAX 511u
+
 /** The loader's null-terminated environment vector. */
 extern char **environ;
 
@@ -25,6 +28,12 @@ off_t lseek(int fd, off_t offset, int origin);
 
 /** Release a descriptor. Return zero on success or -1 on error. */
 int close(int fd);
+
+/** Change the working directory of the calling process. */
+int chdir(const char *path);
+
+/** Return the absolute working path in buffer, or null on error. */
+char *getcwd(char *buffer, size_t size);
 
 /** Duplicate fd at the lowest unused descriptor number. */
 int dup(int fd);

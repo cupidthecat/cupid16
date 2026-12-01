@@ -37,11 +37,17 @@ static struct vfs_descriptor *file_at(struct vfs_table *table, uint16_t descript
 
 enum vfs_status vfs_open(struct vfs_table *table, const char *path, uint16_t *descriptor)
 {
-    return vfs_open_mode(table, path, VFS_READ, 0, descriptor);
+    return vfs_open_at(table, 0, path, VFS_REGULAR, 0, descriptor);
 }
 
 enum vfs_status vfs_open_mode(struct vfs_table *table, const char *path, uint16_t flags,
                               uint16_t mode, uint16_t *descriptor)
+{
+    return vfs_open_at(table, 0, path, flags, mode, descriptor);
+}
+
+enum vfs_status vfs_open_at(struct vfs_table *table, uint16_t cwd, const char *path,
+                            uint16_t flags, uint16_t mode, uint16_t *descriptor)
 {
     uint16_t index;
     struct vfs_descriptor *file;
@@ -53,7 +59,7 @@ enum vfs_status vfs_open_mode(struct vfs_table *table, const char *path, uint16_
     for (index = 0; index < VFS_DESCRIPTOR_COUNT; ++index) {
         if (!table->files[index].used) {
             file = &table->files[index];
-            status = table->driver->open(table->volume, path, flags, mode, &file->number);
+            status = table->driver->open(table->volume, cwd, path, flags, mode, &file->number);
             if (status == VFS_OK) {
                 file->position = 0;
                 file->flags = flags;
@@ -64,6 +70,36 @@ enum vfs_status vfs_open_mode(struct vfs_table *table, const char *path, uint16_
         }
     }
     return VFS_TABLE_FULL;
+}
+
+enum vfs_status vfs_chdir(struct vfs_table *table, uint16_t *cwd, const char *path)
+{
+    uint16_t next;
+    enum vfs_status status;
+
+    if (table->driver == 0) {
+        return VFS_UNMOUNTED;
+    }
+    status = table->driver->open(table->volume, *cwd, path, VFS_DIRECTORY, 0, &next);
+    if (status == VFS_OK) {
+        *cwd = next;
+    }
+    return status;
+}
+
+enum vfs_status vfs_getcwd(struct vfs_table *table, uint16_t cwd, char *path, uint16_t size)
+{
+    return table->driver != 0 ? table->driver->getcwd(table->volume, cwd, path, size) : VFS_UNMOUNTED;
+}
+
+enum vfs_status vfs_next(struct vfs_table *table, uint16_t descriptor, struct vfs_dirent *entry)
+{
+    struct vfs_descriptor *file = file_at(table, descriptor);
+
+    if (file == 0 || (file->flags & VFS_ACCESS) == VFS_WRITE) {
+        return VFS_BAD_DESCRIPTOR;
+    }
+    return table->driver->next(table->volume, file->number, &file->position, entry);
 }
 
 int vfs_can_read(struct vfs_table *table, uint16_t descriptor)

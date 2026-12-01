@@ -26,5 +26,5 @@ SECTIONS
     /DISCARD/ : { *(.comment .eh_frame .note.GNU-stack) }
 
     ASSERT(entry == 0, "The BIOS loader jumps to offset zero")
-    ASSERT(. <= 0x8000, "The kernel and BSS exceed their 32 KiB reservation")
+    ASSERT(. <= 0xC000, "The kernel and BSS exceed their 48 KiB reservation")
 }

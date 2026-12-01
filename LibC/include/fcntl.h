@@ -10,6 +10,7 @@
 #define O_TRUNC 01000
 #define O_APPEND 02000
 #define O_NONBLOCK 04000
+#define O_DIRECTORY 020000
 
 /**
  * Open a pathname and return a descriptor, or -1 on error.
