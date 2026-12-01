@@ -1,7 +1,12 @@
+; Real-mode application entry, register frames and transfers across kernel and
+; user segments.
+
 global exec_copy_to, exec_copy_from, exec_copy_between, exec_clear, exec_enter, exec_resume, exec_leave
 extern exec_syscall
 extern process_segment, process_code, process_far_code, process_frame
 
+; Stack layout after the CPU saves FLAGS, CS and IP and the handler pushes DS,
+; ES and the general registers. Keep this in step with process.c.
 struc app_frame
     .di: resw 1
     .si: resw 1
@@ -18,8 +23,8 @@ struc app_frame
     .flags: resw 1
 endstruc
 
-; Install the foreground application's INT 80h handler with IRQs disabled.
-; DS and ES both hold the kernel segment.
+; Install the INT 80h vector with interrupts disabled. CS supplies the handler
+; segment. ES is preserved. AX and flags may change.
 exec_install:
     push es
     xor ax, ax
@@ -29,7 +34,8 @@ exec_install:
     pop es
     ret
 
-; Copy near kernel bytes to a program segment.
+; Copy from DS to user memory. Near cdecl arguments are destination segment,
+; destination offset, kernel source offset and byte count. CX is consumed and DF cleared.
 exec_copy_to:
     push bp
     mov bp, sp
@@ -48,7 +54,8 @@ exec_copy_to:
     pop bp
     ret
 
-; Copy program bytes to a near kernel buffer.
+; Copy into DS from user memory. Near cdecl arguments are kernel destination
+; offset, source segment, source offset and byte count. CX is consumed and DF cleared.
 exec_copy_from:
     push bp
     mov bp, sp
@@ -95,7 +102,8 @@ exec_copy_between:
     pop bp
     ret
 
-; Clear the program's data, BSS, heap and stack before loading its image.
+; Zero the byte count given by the second near cdecl argument, starting at
+; offset zero in the segment named by the first. AX and CX are cleared.
 exec_clear:
     push bp
     mov bp, sp

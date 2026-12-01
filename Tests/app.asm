@@ -1,3 +1,6 @@
+; Guest fixture for split-I/D startup, argument strings and system call
+; results.
+
 bits 16
 cpu 286
 

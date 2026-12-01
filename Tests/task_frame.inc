@@ -1,12 +1,11 @@
+; Check a kernel task frame through an IRQ0 switch to a peer and back.
+
 global task_frame_probe, task_probe_active, task_probe_peer
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               task_frame_probe
-; SYNOPSIS:     Check registers after IRQ0 switches away and back.
-; RETURN:       AX = one on success, zero on timeout or a changed frame
-; STRATEGY:     Keep the peer waiting for this task to enter the loop.
-;               Use CS overrides while DS and ES hold test values.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Check the register frame across IRQ0 preemption with interrupts enabled. The
+; peer waits for task_probe_active before setting task_probe_peer. CS
+; overrides keep kernel state accessible while DS and ES hold test values. AX
+; returns one on success or zero on a changed frame or timeout.
 task_frame_probe:
     push ds
     push es

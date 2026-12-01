@@ -1,3 +1,5 @@
+; Near cdecl adapters between the monitor command table and the filesystem.
+
 global boot_drive, console_file_byte, console_file_number
 extern filesystem_command, filesystem_append
 extern filesystem_mount, filesystem_unmount, filesystem_open
@@ -36,7 +38,8 @@ run_file_command:
     add sp, 4
     ret
 
-; The command dispatcher passes the argument string in DI.
+; Define the monitor entry named by the first macro argument. DS:DI points
+; to the argument string passed to the near C routine named by the second.
 %macro file_monitor_command 2
 %1:
     push di

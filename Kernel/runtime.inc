@@ -1,16 +1,14 @@
+; Kernel memory primitives for near buffers and paragraph-aligned arena
+; blocks.
+
 %include "near_memory.inc"
 
 global arena_move_paragraphs
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               arena_move_paragraphs
-; SYNOPSIS:     Move a conventional-memory block to a lower segment.
-; PASS:         Stack = destination segment, source segment, paragraph count
-;               Count is 1 to 4096. Both offsets start at zero.
-; DESTROYED:    CX, flags
-; STRATEGY:     Copy forward so overlapping ranges are safe. Count words so
-;               a full segment fits in CX.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Move 1 to 4096 paragraphs down in conventional memory. The near cdecl
+; arguments are destination segment, source segment and paragraph count. Both
+; ranges start at offset zero. Copy forward to allow overlap. Counting words
+; lets CX cover a full segment. The copy consumes CX and clears DF.
 arena_move_paragraphs:
     push bp
     mov bp, sp

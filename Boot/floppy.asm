@@ -1,3 +1,5 @@
+; BIOS boot sector for a kernel stored immediately after sector zero.
+
 bits 16
 cpu 286
 org 0x7c00
@@ -10,12 +12,9 @@ org 0x7c00
 
     jmp 0x0000:start
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               start
-; Load and check the contiguous real-mode kernel. DL holds the BIOS boot drive.
-; Read one sector at a time to stay within BIOS DMA boundaries. Jump to the
-; kernel with the drive still in DL.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Read and checksum the kernel, one sector at a time so BIOS DMA never crosses
+; a segment boundary. DL holds the boot drive on entry and when control
+; reaches the kernel.
 start:
     cli
     xor ax, ax
@@ -81,10 +80,8 @@ start:
 .bad_checksum:
     mov si, checksum_error
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               failure
-; Display the zero-terminated message at DS:SI and halt.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Print the NUL-terminated BIOS diagnostic at DS:SI and halt with interrupts
+; disabled.
 failure:
     push ds
     push si

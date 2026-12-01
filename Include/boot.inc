@@ -1,3 +1,6 @@
+; The boot sector and kernel use the same 1.44 MB geometry and kernel load
+; limits.
+
 %define KERNEL_SEGMENT 0x1000
 %define SECTOR_SIZE 512
 %define SECTORS_PER_TRACK 18

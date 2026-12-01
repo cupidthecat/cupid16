@@ -1,3 +1,5 @@
+; BIOS sector transfers for the two 1.44 MB floppy drives.
+
 global floppy_read, floppy_write
 
 ; Read or write one sector on a 1.44 MB floppy. The stack arguments are the drive

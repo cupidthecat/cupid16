@@ -1,3 +1,5 @@
+; Native libc wrappers for the real-mode INT 80h interface.
+
 bits 16
 cpu 286
 
@@ -10,12 +12,10 @@ global stat, lstat, fstat
 
 section .text
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               file_call
-; SYNOPSIS:     Pass near cdecl arguments to INT 80h in BX, CX, and DX.
-; RETURN:       AX = result or -1. On error, errno holds the positive code.
-; DESTROYED:    CX, DX, flags.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Define a near cdecl wrapper named by the first macro argument. The second
+; supplies the syscall number and the third the number of word arguments to
+; load into BX, CX and DX. INT 80h returns its result in AX. A negative result
+; sets errno and becomes -1. BX and BP survive the call.
 %macro file_call 3
 %1:
     push bp

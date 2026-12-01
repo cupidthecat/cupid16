@@ -1,6 +1,9 @@
+; IRQ0 chaining, register-frame dispatch and a 32-bit tick counter.
+
 global timer_read
 extern process_tick
 
+; The CPU's interrupt frame follows the segment registers and PUSHA words.
 struc irq_frame
     .regs: resw 8
     .es: resw 1
@@ -10,13 +13,9 @@ struc irq_frame
     .flags: resw 1
 endstruc
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               timer_install
-; SYNOPSIS:     Install the kernel tick counter on the BIOS IRQ0 vector.
-; PASS:         DS = kernel data segment, interrupts disabled
-; RETURN:       ES = kernel data segment
-; DESTROYED:    AX, flags
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Install the IRQ0 vector with interrupts disabled and DS addressing kernel
+; data. Save the BIOS vector for chaining. Leave ES equal to DS. AX and flags
+; may change.
 timer_install:
     xor ax, ax
     mov es, ax
@@ -30,14 +29,9 @@ timer_install:
     pop es
     ret
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               timer_irq
-; SYNOPSIS:     Advance the clock and dispatch on return from IRQ0.
-; CALLED BY:    IRQ0.
-; RETURN:       By IRET on the selected kernel stack.
-; STRATEGY:     Let the BIOS update its clock and acknowledge the PIC first.
-;               Keep firmware and nested IRQ0 frames on the interrupted stack.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Save the interrupted registers on its stack and chain to the BIOS for clock
+; maintenance and PIC acknowledgment. Dispatch only the outermost eligible
+; frame. IRET resumes the selected kernel task or application.
 timer_irq:
     push ds
     push es
@@ -96,13 +90,8 @@ timer_irq:
     pop ds
     iret
 
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-;                               timer_read
-; SYNOPSIS:     Snapshot the counter without a torn read.
-; PASS:         DS = kernel data segment
-; RETURN:       DX:AX = tick count
-; DESTROYED:    Nothing else.
-;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+; Read the tick count into DX:AX with DS addressing kernel data. Mask IRQ0
+; across the two loads and restore the caller's flags.
 timer_read:
     pushf
     cli
