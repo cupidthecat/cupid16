@@ -30,6 +30,13 @@ struct desktop_files {
 void desktop_files_begin(struct desktop_files *files, const char *path);
 /** @brief Move the selection one row and page when necessary. */
 int desktop_files_move(struct desktop_files *files, int16_t direction);
+/**
+ * @brief Select the first entry on the adjacent page.
+ * @param[in,out] files Current folder listing.
+ * @param[in] direction Positive for the next page or negative for the previous page.
+ * @return One if the page changed or zero at the end of the listing.
+ */
+int desktop_files_page(struct desktop_files *files, int16_t direction);
 /** @brief Return to the parent of the current directory. */
 void desktop_files_parent(struct desktop_files *files);
 /** @brief Navigate to the selected directory or return one with a file preview. */

@@ -57,6 +57,17 @@ void desktop_files_begin(struct desktop_files *files, const char *path) {
         files->message = "Cannot open starting directory.";
 }
 
+int desktop_files_page(struct desktop_files *files, int16_t direction) {
+    if (direction > 0 && files->more)
+        files->page += DESKTOP_DIRECTORY_ROWS;
+    else if (direction < 0 && files->page)
+        files->page -= DESKTOP_DIRECTORY_ROWS;
+    else
+        return 0;
+    load_page(files);
+    return 1;
+}
+
 int desktop_files_move(struct desktop_files *files, int16_t direction) {
     if (!files->count) {
         if (!files->page)
@@ -68,17 +79,12 @@ int desktop_files_move(struct desktop_files *files, int16_t direction) {
     if (direction > 0) {
         if (files->selected + 1u < files->count) {
             ++files->selected;
-        } else if (files->more) {
-            files->page += DESKTOP_DIRECTORY_ROWS;
-            load_page(files);
         } else {
-            return 0;
+            return desktop_files_page(files, 1);
         }
     } else if (files->selected) {
         --files->selected;
-    } else if (files->page) {
-        files->page -= DESKTOP_DIRECTORY_ROWS;
-        load_page(files);
+    } else if (desktop_files_page(files, -1)) {
         if (files->count)
             files->selected = files->count - 1u;
     } else {

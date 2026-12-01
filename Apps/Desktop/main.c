@@ -30,6 +30,13 @@ enum desk_bounds {
     FONT_CELL = 6,
     LINE_HEIGHT = 12,
     FILES_ROW_TOP = 44,
+    FILES_UP_X = 8,
+    FILES_UP_Y = 25,
+    FILES_UP_WIDTH = 32,
+    FILES_UP_HEIGHT = 15,
+    FILES_SCROLL_WIDTH = 16,
+    FILES_SCROLL_BUTTON = 15,
+    FILES_SCROLL_THUMB = 12,
     LAUNCH_X = 13,
     LAUNCH_Y = 9,
     LAUNCH_WIDTH = 150,
@@ -337,24 +344,72 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
     }
 }
 
-/** @brief Draw a directory location, selection and its available actions. */
+/** @brief Return the folder scrollbar bounds in window coordinates. */
+static struct video_rect file_scroll(const struct video_rect *window) {
+    return (struct video_rect){window->width - FILES_SCROLL_WIDTH - 7, FILES_ROW_TOP - 1,
+                               FILES_SCROLL_WIDTH, window->height - FILES_ROW_TOP - 32};
+}
+
+/** @brief Place the page marker at the first, middle or last page. */
+static int16_t scroll_thumb(struct video_rect bar) {
+    int16_t first = bar.y + FILES_SCROLL_BUTTON;
+    int16_t last = bar.y + bar.height - FILES_SCROLL_BUTTON - FILES_SCROLL_THUMB;
+    if (!files.page)
+        return first;
+    return files.more ? (first + last) / 2 : last;
+}
+
+/** @brief Paint a scrollbar arrow and indicate when its action is available. */
+static void paint_scroll_arrow(const struct graphics_canvas *canvas, int16_t x, int16_t y, int down,
+                               int enabled) {
+    uint16_t ink = enabled ? INK : SHADOW;
+    fill(canvas, x, y, FILES_SCROLL_WIDTH, FILES_SCROLL_BUTTON, PANEL);
+    bevel(canvas, x, y, FILES_SCROLL_WIDTH, FILES_SCROLL_BUTTON, LIGHT, INK);
+    for (int16_t line = 0; line < 4; ++line)
+        fill(canvas, x + 7 - line, y + (down ? 9 - line : 5 + line), 1 + line * 2, 1, ink);
+}
+
+/** @brief Paint row and page navigation beside the folder viewport. */
+static void paint_file_scroll(const struct graphics_canvas *canvas, struct video_rect bar) {
+    int16_t bottom = bar.y + bar.height - FILES_SCROLL_BUTTON;
+    int16_t thumb = scroll_thumb(bar);
+    fill(canvas, bar.x, bar.y, bar.width, bar.height, SHADOW);
+    fill(canvas, bar.x, thumb, bar.width, FILES_SCROLL_THUMB, PANEL);
+    bevel(canvas, bar.x, thumb, bar.width, FILES_SCROLL_THUMB, LIGHT, INK);
+    paint_scroll_arrow(canvas, bar.x, bar.y, 0, files.page || files.selected);
+    paint_scroll_arrow(canvas, bar.x, bottom, 1, files.more || files.selected + 1u < files.count);
+}
+
+/** @brief Draw the current path and the scrollable folder pane. */
 static void paint_files(const struct graphics_canvas *canvas, const struct video_rect *window) {
-    uint16_t row, len = strlen(files.path);
-    uint16_t limit = (window->width - 24) / FONT_CELL;
+    uint16_t len = strlen(files.path);
+    uint16_t limit = (window->width - 57) / FONT_CELL;
     const char *path = files.path + (len > limit ? len - limit : 0);
-    filename(canvas, 12, 29, path, limit, 0);
-    for (row = 0; row < files.count; ++row) {
+    struct video_rect bar = file_scroll(window);
+
+    fill(canvas, FILES_UP_X, FILES_UP_Y, FILES_UP_WIDTH, FILES_UP_HEIGHT, PANEL);
+    bevel(canvas, FILES_UP_X, FILES_UP_Y, FILES_UP_WIDTH, FILES_UP_HEIGHT, LIGHT, INK);
+    label(canvas, FILES_UP_X + 3, FILES_UP_Y + 4, "^ Up", INK);
+    fill(canvas, 44, FILES_UP_Y, window->width - 52, FILES_UP_HEIGHT, LIGHT);
+    bevel(canvas, 44, FILES_UP_Y, window->width - 52, FILES_UP_HEIGHT, SHADOW, LIGHT);
+    filename(canvas, 49, FILES_UP_Y + 4, path, limit, INK);
+
+    fill(canvas, 7, bar.y, bar.x - 7, bar.height, LIGHT);
+    bevel(canvas, 6, bar.y - 1, window->width - 12, bar.height + 2, SHADOW, LIGHT);
+    limit = (bar.x - 18) / FONT_CELL;
+    for (uint16_t row = 0; row < files.count; ++row) {
         int16_t y = FILES_ROW_TOP + row * LINE_HEIGHT;
         int selected = row == files.selected;
         if (selected)
-            fill(canvas, 10, y, window->width - 20, LINE_HEIGHT, 1);
-        filename(canvas, 14, y + 2, files.entries[row], limit, selected ? 15 : 0);
+            fill(canvas, 10, y, bar.x - 12, LINE_HEIGHT, SELECT);
+        filename(canvas, 14, y + 2, files.entries[row], limit, selected ? LIGHT : INK);
     }
+    paint_file_scroll(canvas, bar);
     if (files.message)
-        label(canvas, 12, window->height - 30, files.message, 4);
+        label(canvas, 8, window->height - 28, files.message, 4);
     else if (files.more)
-        label(canvas, 12, window->height - 30, "More entries below", 1);
-    label(canvas, 12, window->height - 16, "Up/Down select   Enter open   Backspace parent", 0);
+        label(canvas, 8, window->height - 28, "More entries below", SELECT);
+    label(canvas, 8, window->height - 14, "Up/Down select   Enter open   Backspace parent", INK);
 }
 
 /** @brief Format a fixed-width field in the clock label. */
@@ -693,17 +748,61 @@ static void open_selection(void) {
     }
 }
 
+/** @brief Repaint changed row highlights and the scroll controls. */
+static void redraw_selection(const struct video_rect *window, uint16_t previous, uint16_t row) {
+    struct video_rect bar = file_scroll(window);
+    struct video_rect before = {window->x + 10, window->y + FILES_ROW_TOP + previous * LINE_HEIGHT,
+                                bar.x - 12, LINE_HEIGHT};
+    struct video_rect after = before;
+    after.y = window->y + FILES_ROW_TOP + row * LINE_HEIGHT;
+
+    if (previous + 1u == row || row + 1u == previous) {
+        struct video_rect both = enclosing(before, after);
+        redraw(&both);
+    } else {
+        redraw(&before);
+        redraw(&after);
+    }
+    bar.x += window->x;
+    bar.y += window->y;
+    redraw(&bar);
+}
+
+/** @brief Move the file selection or load the adjacent page. */
+static void scroll_files(int16_t direction, int by_page) {
+    const struct video_rect *window = &windows[WINDOW_FILES].area;
+    uint32_t previous_page = files.page;
+    uint16_t previous_row = files.selected;
+
+    int changed =
+        by_page ? desktop_files_page(&files, direction) : desktop_files_move(&files, direction);
+    if (!changed)
+        return;
+    if (files.page != previous_page)
+        redraw(window);
+    else
+        redraw_selection(window, previous_row, files.selected);
+}
+
+/** @brief Open the parent folder and refresh the view. */
+static void open_parent(void) {
+    desktop_files_parent(&files);
+    redraw(&windows[WINDOW_FILES].area);
+}
+
 /** @brief Route navigation to the file browser or the preview with focus. */
 static void navigate(uint8_t id, const struct video_key *key) {
     if (id == WINDOW_FILES) {
         if (key->character == '\b') {
-            desktop_files_parent(&files);
+            open_parent();
+            return;
         } else if (key->character == '\r') {
             open_selection();
             return;
-        } else if (!key->character && (key->scan == 0x48 || key->scan == 0x50)) {
-            if (!desktop_files_move(&files, key->scan == 0x48 ? -1 : 1))
-                return;
+        } else if (!key->character && (key->scan == 0x48 || key->scan == 0x49 ||
+                                       key->scan == 0x50 || key->scan == 0x51)) {
+            scroll_files(key->scan < 0x50 ? -1 : 1, key->scan & 1u);
+            return;
         } else {
             return;
         }
@@ -973,25 +1072,6 @@ static void drag_window(void) {
     place(id, next);
 }
 
-/** @brief Repaint the two file rows whose highlight changed. */
-static void redraw_selection(const struct video_rect *window, uint16_t previous, uint16_t row) {
-    struct video_rect before = {window->x + 10, window->y + FILES_ROW_TOP + previous * LINE_HEIGHT,
-                                window->width - 20, LINE_HEIGHT};
-    struct video_rect after = before;
-    after.y = window->y + FILES_ROW_TOP + row * LINE_HEIGHT;
-
-    if (previous + 1u == row || row + 1u == previous) {
-        struct video_rect both = enclosing(before, after);
-        if (intersect(both, *window, &both))
-            redraw(&both);
-        return;
-    }
-    if (intersect(before, *window, &before))
-        redraw(&before);
-    if (intersect(after, *window, &after))
-        redraw(&after);
-}
-
 /** @brief Apply a primary-button press to an open popup. */
 static void click_menu(void) {
     int16_t row = menu_row(&popup.area, popup.count);
@@ -1011,6 +1091,30 @@ static void click_menu(void) {
         }
     }
     set_menu(MENU_NONE, 0);
+}
+
+/** @brief Handle clicks in the folder toolbar or scrollbar. */
+static int click_file_controls(const struct video_rect *area, int16_t x, int16_t y) {
+    struct video_rect bar = file_scroll(area);
+    if (x >= FILES_UP_X && x < FILES_UP_X + FILES_UP_WIDTH && y >= FILES_UP_Y &&
+        y < FILES_UP_Y + FILES_UP_HEIGHT) {
+        open_parent();
+        return 1;
+    }
+    if (x < bar.x || x >= bar.x + bar.width || y < bar.y || y >= bar.y + bar.height)
+        return 0;
+    if (y < bar.y + FILES_SCROLL_BUTTON)
+        scroll_files(-1, 0);
+    else if (y >= bar.y + bar.height - FILES_SCROLL_BUTTON)
+        scroll_files(1, 0);
+    else {
+        int16_t thumb = scroll_thumb(bar);
+        if (y < thumb)
+            scroll_files(-1, 1);
+        else if (y >= thumb + FILES_SCROLL_THUMB)
+            scroll_files(1, 1);
+    }
+    return 1;
 }
 
 /** @brief Apply a primary-button press to the desktop or a window. */
@@ -1055,7 +1159,8 @@ static void click_pointer(uint16_t tick) {
         click_frame(id, x, y, edges);
         return;
     }
-    if (id != WINDOW_FILES || x < 10 || x >= area->width - 10 || y < FILES_ROW_TOP) {
+    if (id != WINDOW_FILES || click_file_controls(area, x, y) || x < 10 ||
+        x >= file_scroll(area).x - 2 || y < FILES_ROW_TOP) {
         pointer.click_ready = 0;
         return;
     }
