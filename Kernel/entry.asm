@@ -105,6 +105,7 @@ section .text
 %include "disk.inc"
 %include "files.inc"
 %include "monitor.inc"
+%include "power.inc"
 %include "runtime.inc"
 %if DEBUG_BUILD
 %include "Tests/task_frame.inc"

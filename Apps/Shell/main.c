@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/reboot.h>
 #include <sys/wait.h>
 
 /**
@@ -28,7 +29,9 @@ enum builtin {
     EXPORT,   ///< Expose variables to child programs.
     UNSET,    ///< Remove named variables.
     CD,       ///< Change the working directory.
-    PWD       ///< Print the working directory.
+    PWD,      ///< Print the working directory.
+    REBOOT,   ///< Restart after releasing console resources.
+    SHUTDOWN  ///< Power off or halt after releasing console resources.
 };
 
 /**
@@ -251,7 +254,8 @@ static int expand(const struct pipeline *pipeline, const struct shell *shell)
  */
 static enum builtin identify(const struct command *command)
 {
-    static const char *const names[] = { "echo", "true", "false", "exit", "export", "unset", "cd", "pwd" };
+    static const char *const names[] = {"echo", "true", "false", "exit", "export", "unset",
+                                        "cd", "pwd", "reboot", "shutdown"};
     const char *name = command->words[command->assignments];
     unsigned slot;
 
@@ -383,6 +387,30 @@ static unsigned print_directory(char *const args[])
 }
 
 /**
+ * @brief Ask the kernel to end the foreground session and change system power.
+ *
+ * @param[in] args Null-terminated arguments starting with the command name.
+ * @param[in] action RB_REBOOT or RB_POWEROFF.
+ * @return Shell error status if the request fails. Success ends the process.
+ */
+static unsigned request_power(char *const args[], unsigned int action) {
+    const char *message;
+
+    if (args[1] != 0) {
+        return error(args[0], "expected no arguments", 2);
+    }
+    reboot(REBOOT_MAGIC1, REBOOT_MAGIC2, action);
+    if (errno == EPERM) {
+        message = "requires the foreground session leader";
+    } else if (errno == EBUSY) {
+        message = "other foreground processes are still running";
+    } else {
+        message = "power request failed";
+    }
+    return error(args[0], message, 1);
+}
+
+/**
  * @brief Run a builtin in its current shell. Pipeline stages get their own
  * copy.
  *
@@ -413,6 +441,9 @@ static unsigned builtin(struct shell *shell, const struct command *command, enum
         return 1;
     case EXIT:
         return exit_shell(shell, args);
+    case REBOOT:
+    case SHUTDOWN:
+        return request_power(args, kind == REBOOT ? RB_REBOOT : RB_POWEROFF);
     case EXPORT:
     case UNSET:
         for (index = 1; args[index] != 0; ++index) {

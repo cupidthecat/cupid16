@@ -54,6 +54,14 @@ int16_t process_fork(uint16_t frame);
 int16_t process_id(uint16_t *parent);
 
 /**
+ * @brief Check whether the active foreground leader can change system power.
+ *
+ * @return Zero if the caller is the leader and its peers have exited, -EPERM
+ *     for any other caller or -EBUSY if another process is live.
+ */
+int16_t process_power_status(void);
+
+/**
  * @brief Checks the working directories of live foreground processes.
  *
  * @param[in] inode Directory inode on the foreground volume.

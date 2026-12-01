@@ -7,6 +7,7 @@
 #include "syscall.h"
 #include "exec.h"
 #include "process.h"
+#include "power.h"
 #include "tty.h"
 
 /**
@@ -1105,7 +1106,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 28:
         return stat_descriptor(bx, cx, ds);
     case 36:
-        // Floppy writes complete synchronously.
+        // Filesystem sector writes complete synchronously.
         return 0;
     case 39:
         return mutate_directory(bx, cx, ds, 0);
@@ -1117,6 +1118,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return open_pipe(ds, bx);
     case 45:
         return duplicate(bx, cx, 1);
+    case 55:
+        return power_request(bx, cx, dx);
     case 57:
         return stat_path(bx, cx, ds, 0);
     case 69:

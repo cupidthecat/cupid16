@@ -147,6 +147,8 @@ commands:
     dw clear_command, screen_clear
     dw mount_command, mount_files
     dw unmount_command, unmount_files
+    dw reboot_command, power_reboot
+    dw shutdown_command, power_shutdown
 %if DEBUG_BUILD
     dw arena_test_command, show_arena_test
     dw task_test_command, show_task_test
@@ -173,6 +175,8 @@ file_command: db "cat", 0
 append_command: db "append", 0
 mount_command: db "mount", 0
 unmount_command: db "umount", 0
+reboot_command: db "reboot", 0
+shutdown_command: db "shutdown", 0
 open_command: db "open", 0
 read_command: db "read", 0
 seek_command: db "seek", 0
@@ -190,6 +194,8 @@ help_text: db "help    List commands", 13, 10
            db "append  Create a file or append a line on the selected volume", 13, 10
            db "mount   Open the selected volume for read-only access", 13, 10
            db "umount  Release the mounted volume", 13, 10
+           db "reboot Restart the computer", 13, 10
+           db "shutdown Stop the computer", 13, 10
            db "open    Open a file and get a descriptor", 13, 10
            db "read    Read bytes from a descriptor", 13, 10
            db "seek    Set a descriptor position", 13, 10

@@ -410,6 +410,9 @@ def check_native_apps(qemu, boot_image, work, native_cat, libc_application, appl
         assert command(serial, "run /libc-check fork") == (
             b"run /libc-check fork\r\nHello, child\r\nFork and wait passed\r\nExit 0\r\n" + PROMPT
         )
+        assert command(serial, "run /libc-check power") == (
+            b"run /libc-check power\r\nPower request guards passed\r\nExit 0\r\n" + PROMPT
+        )
         assert command(serial, "run /libc-check slots") == (
             b"run /libc-check slots\r\nProcess slots passed\r\nExit 0\r\n" + PROMPT
         )
@@ -694,6 +697,50 @@ def check_startup_modes(qemu, nasm, work, image, shell, disk_geometry=None):
         assert command(serial, "exit").endswith(b"Exit 0\r\n" + PROMPT)
     with boot(qemu, fixture, disk_geometry=disk_geometry) as (serial, _):
         assert read_console(serial, shell_prompt).endswith(shell_prompt)
+
+
+def wait_for_power(monitor, reason):
+    for line in monitor:
+        event = json.loads(line)
+        if event.get("event") == "SHUTDOWN":
+            assert event["data"]["guest"] and event["data"]["reason"] == reason, event
+            return
+    raise AssertionError(f"No QEMU shutdown event for {reason}")
+
+
+def check_console_power(qemu, image, work, disk_geometry=None, from_shell=False):
+    session = work / "power-session.img"
+    shutil.copyfile(image, session)
+    with boot(qemu, session, system_writable=True, disk_geometry=disk_geometry) as (serial, monitor):
+        read_console(serial, b"sh$ ")
+        serial.sendall(b"echo saved > /var/power\r")
+        assert read_console(serial, b"sh$ ") == b"echo saved > /var/power\r\nsh$ "
+        if from_shell:
+            serial.sendall(b"reboot now\r")
+            assert read_console(serial, b"sh$ ") == (
+                b"reboot now\r\nsh: reboot: expected no arguments\r\nsh$ "
+            )
+            serial.sendall(b"reboot | cat\r")
+            assert read_console(serial, b"sh$ ") == (
+                b"reboot | cat\r\nsh: reboot: requires the foreground session leader\r\nsh$ "
+            )
+        else:
+            serial.sendall(b"exit\r")
+            read_prompt(serial)
+            assert command(serial, "mount") == b"mount\r\n" + PROMPT
+            assert command(serial, "open /var/power") == b"open /var/power\r\n0\r\n" + PROMPT
+        serial.sendall(b"reboot\r")
+        wait_for_power(monitor, "guest-reset")
+
+    with boot(qemu, session, disk_geometry=disk_geometry) as (serial, monitor):
+        read_console(serial, b"sh$ ")
+        serial.sendall(b"cat /var/power\r")
+        assert read_console(serial, b"sh$ ") == b"cat /var/power\r\nsaved\r\nsh$ "
+        if not from_shell:
+            serial.sendall(b"exit\r")
+            read_prompt(serial)
+        serial.sendall(b"shutdown\r")
+        wait_for_power(monitor, "guest-shutdown")
 
 
 def system_inode(data, number):
@@ -1019,6 +1066,11 @@ def main():
         check_startup_modes(args.qemu, args.nasm, work, args.hard_disk_release, args.sh,
                             disk_geometry=HARD_DISK_GEOMETRY)
         print("Startup configuration, keyboard recovery and boot-volume repair passed")
+        for from_shell in (False, True):
+            check_console_power(args.qemu, args.system_release, work, from_shell=from_shell)
+            check_console_power(args.qemu, args.hard_disk_debug, work, disk_geometry=HARD_DISK_GEOMETRY,
+                                from_shell=from_shell)
+        print("Shell and monitor power commands preserved data across reboot on both media")
         check_layout(args.nasm, args.qemu, args.release, work)
         print("Image layout, reproducibility, and multi-track loading passed")
         check_corruption(args.qemu, args.release, work)

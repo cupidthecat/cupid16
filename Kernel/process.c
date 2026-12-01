@@ -5,20 +5,9 @@
 #include "process.h"
 #include "arena.h"
 #include "syscall.h"
+#include "../LibC/include/errno.h"
 #include <stddef.h>
 
-/**
- * @brief No child matches the wait request.
- */
-#define ECHILD 10
-/**
- * @brief No process slot is available for a new child.
- */
-#define EAGAIN 11
-/**
- * @brief The requested memory cannot be allocated.
- */
-#define ENOMEM 12
 /**
  * @brief Return immediately when no child has an exit status ready.
  */
@@ -382,6 +371,20 @@ int16_t process_id(uint16_t *parent)
 {
     *parent = (uint16_t)processes[current].parent;
     return processes[current].pid;
+}
+
+int16_t process_power_status(void) {
+    unsigned slot;
+
+    if (processes[current].pid != root_pid) {
+        return -EPERM;
+    }
+    for (slot = 0; slot < PROCESS_LIMIT; ++slot) {
+        if (slot != current && is_live(&processes[slot])) {
+            return -EBUSY;
+        }
+    }
+    return 0;
 }
 
 /**

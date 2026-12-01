@@ -5,6 +5,7 @@
 
 #include "minix.h"
 #include "exec.h"
+#include "power.h"
 
 /**
  * @brief Selected volume size in 512-byte sectors.
@@ -550,6 +551,7 @@ static void run_program(const char *const *argv, uint16_t argc, uint16_t writabl
     if (open_status == VFS_OK) {
         status = exec_foreground(&open_files, descriptor, argc, argv, &exit_status);
         vfs_close(&open_files, descriptor);
+        power_apply();
         switch (status) {
         case EXEC_OK:
             print("Exit ");
@@ -674,5 +676,24 @@ void filesystem_start(void) {
 
     if (start_console()) {
         run_program(argv, 1, 1);
+    }
+}
+
+/**
+ * @brief Close monitor descriptors and detach the volume before power changes.
+ *
+ * Foreground programs have already exited. The BIOS sector writer completes
+ * each request before returning, so there is no filesystem writeback pending.
+ */
+void filesystem_release(void) {
+    uint16_t descriptor;
+
+    if (open_files.driver != 0) {
+        for (descriptor = 0; descriptor < VFS_DESCRIPTOR_COUNT; ++descriptor) {
+            if (open_files.files[descriptor].used) {
+                vfs_close(&open_files, descriptor);
+            }
+        }
+        vfs_unmount(&open_files);
     }
 }
