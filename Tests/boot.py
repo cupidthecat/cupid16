@@ -208,9 +208,9 @@ def command(serial, text):
     return read_prompt(serial)
 
 
-def check_files(qemu, boot_image, work, minix_check):
+def check_files(qemu, boot_image, work, minix_check, application):
     data_disk = work / "minix.img"
-    contents = minix_image.image()
+    contents = minix_image.image(application)
     data_disk.write_bytes(contents)
     subprocess.run([str(minix_check.resolve()), str(data_disk)], check=True)
     with boot(qemu, boot_image, data_disk) as (serial, _):
@@ -245,7 +245,19 @@ def check_files(qemu, boot_image, work, minix_check):
         assert command(serial, "close 0") == b"close 0\r\n" + PROMPT
         assert command(serial, "close 1") == b"close 1\r\n" + PROMPT
         assert command(serial, "umount") == b"umount\r\n" + PROMPT
+
+        arena = command(serial, "arena")
+        for path in ("short", "badentry", "extended", "oversized"):
+            assert b"Invalid or unsupported a.out image." in command(serial, f"run /{path} test")
+            assert command(serial, "arena") == arena
+        for path in ("hello", "hellov1", "hello"):
+            assert command(serial, f"run /{path} Cupid16") == (
+                f"run /{path} Cupid16\r\nHello, Cupid16\r\nExit 37\r\n".encode("ascii") + PROMPT
+            )
+            assert command(serial, "arena") == arena
+
         assert command(serial, "mount") == b"mount\r\n" + PROMPT
+        assert b"Hello, mounted\r\nExit 37\r\n" in command(serial, "run /hello mounted")
         assert command(serial, "open /etc/welcome") == b"open /etc/welcome\r\n0\r\n" + PROMPT
         assert command(serial, "read 0 2") == b"read 0 2\r\nWe" + PROMPT
         assert command(serial, "close 0") == b"close 0\r\n" + PROMPT
@@ -284,6 +296,7 @@ def main():
     parser.add_argument("--nasm", required=True)
     parser.add_argument("--qemu", required=True)
     parser.add_argument("--minix-check", type=Path, required=True)
+    parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -297,8 +310,8 @@ def main():
         print("Image layout, reproducibility, and multi-track loading passed")
         check_corruption(args.qemu, args.release, work)
         print("Corrupt payload rejection passed")
-        check_files(args.qemu, args.release, work, args.minix_check)
-        print("MINIX console descriptors, write protection, and reboot persistence passed")
+        check_files(args.qemu, args.release, work, args.minix_check, args.app.read_bytes())
+        print("MINIX file commands, a.out execution, and reboot persistence passed")
 
 
 if __name__ == "__main__":

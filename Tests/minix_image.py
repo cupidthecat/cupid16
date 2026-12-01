@@ -12,7 +12,7 @@ LONG_NAME = "abcdefghijklmnopqrstuvwxyz1234"
 WELCOME = b"Welcome to the Cupid16 data floppy.\n"
 
 
-def image():
+def image(application=None):
     disk = bytearray(ZONES * BLOCK)
     struct.pack_into("<6HI2H", disk, BLOCK, 32, ZONES, 1, 1, FIRST_DATA, 0,
                      (7 + 512 + 512 * 512) * BLOCK, 0x138F, 1)
@@ -40,8 +40,26 @@ def image():
         inode(number, 0o40755, len(data), links, [block])
         zone(block, data)
 
-    directory(1, 5, 5, [(1, "."), (1, ".."), (2, "etc"), (4, LONG_NAME), (7, "full"),
-                         (12, "large")])
+    root = [(1, "."), (1, ".."), (2, "etc"), (4, LONG_NAME), (7, "full"), (12, "large")]
+    if application is not None:
+        version_one = bytearray(application)
+        struct.pack_into("<I", version_one, 0, 0x04200301)
+        struct.pack_into("<H", version_one, 6, 1)
+        bad_entry = bytearray(application)
+        struct.pack_into("<I", bad_entry, 20, struct.unpack_from("<I", application, 8)[0])
+        extended = bytearray(application)
+        extended[4] = 48
+        oversized = bytearray(application)
+        struct.pack_into("<I", oversized, 8, 0x10000)
+        files = [("hello", application), ("hellov1", version_one), ("short", application[:-1]),
+                 ("badentry", bad_entry), ("extended", extended), ("oversized", oversized)]
+        for index, (name, contents) in enumerate(files):
+            number = 14 + index
+            block = 60 + index
+            inode(number, 0o100755, len(contents), 1, [block])
+            zone(block, contents)
+            root.append((number, name))
+    directory(1, 5, 5, root)
     directory(2, 18, 2, [(2, "."), (1, ".."), (0, ""), (3, "welcome"),
                          (5, "empty"), (6, "sparse"), (9, "edge"), (10, "single-edge"),
                          (11, "wide")])
@@ -84,6 +102,7 @@ def image():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    output = parser.parse_args().output
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(image())
+    parser.add_argument("--app", type=Path)
+    args = parser.parse_args()
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_bytes(image(args.app.read_bytes() if args.app is not None else None))

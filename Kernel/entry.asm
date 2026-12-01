@@ -33,6 +33,7 @@ entry:
     mov [boot_drive], dl
     call task_init
     call timer_install
+    call exec_install
     sti
 
     push ds
@@ -62,6 +63,7 @@ section .text
 
 %include "timer.inc"
 %include "task.inc"
+%include "exec.inc"
 %include "console.inc"
 %include "floppy.inc"
 %include "files.inc"

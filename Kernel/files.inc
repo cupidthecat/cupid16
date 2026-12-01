@@ -1,7 +1,8 @@
-global boot_drive, console_file_byte
+global boot_drive, console_file_byte, console_file_number
 extern filesystem_command, filesystem_append
 extern filesystem_mount, filesystem_unmount, filesystem_open
 extern filesystem_read, filesystem_seek, filesystem_close
+extern filesystem_run
 
 ; Write the low byte of the stack argument to the console. DS is the kernel
 ; data segment. Clobbers AX and flags.
@@ -11,6 +12,17 @@ console_file_byte:
     mov ax, [bp + 4]
     pop bp
     jmp console_putc
+
+; Print a cdecl word argument in decimal while preserving BX.
+console_file_number:
+    push bp
+    mov bp, sp
+    push bx
+    mov ax, [bp + 4]
+    call console_decimal
+    pop bx
+    pop bp
+    ret
 
 show_file:
     xor ax, ax
@@ -40,3 +52,4 @@ file_monitor_command open_file, filesystem_open
 file_monitor_command read_file, filesystem_read
 file_monitor_command seek_file, filesystem_seek
 file_monitor_command close_file, filesystem_close
+file_monitor_command run_file, filesystem_run

@@ -39,6 +39,14 @@ To write to a data image in QEMU, use `make run DATA_FLOPPY=out/minix.img DATA_F
 
 Use `mount` to start a read-only session. `open /etc/welcome` prints a descriptor. For descriptor zero, `read 0 7` prints seven raw bytes, and `seek 0 -7 end` moves seven bytes back from the end of the file. The seek origin can be `set`, `cur`, or `end`. Each read takes up to 512 bytes. Close the descriptors and run `umount` before swapping the data floppy or using `append`. The console has eight descriptor slots.
 
+Use `run /program [arguments]` to launch a supported 16-bit a.out file from the data floppy. The console splits arguments on spaces, allows seven arguments after the path, and prints the program's exit status. To try the regression program, run these commands and enter `run /hello Cupid16` in the guest.
+
+```sh
+make out/host/app.aout
+python3 Tests/minix_image.py --app out/host/app.aout out/minix-app.img
+make run DATA_FLOPPY=out/minix-app.img
+```
+
 Each configuration produces a raw 1.44 MB image, flat kernel binary, ELF symbols, linker map, and NASM listing. Make tracks assembly and C includes and rebuilds dependent outputs. The image builder pads unused sectors with zeroes and writes the final image after validating the boot sector. The inputs contain no build timestamps.
 
 In QEMU, type commands in the guest window or through COM1. For a serial connection use 9600 baud, eight data bits, no parity, and one stop bit. Send carriage return to submit a command.
