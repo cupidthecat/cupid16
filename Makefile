@@ -10,7 +10,7 @@ LD16 ?= ia16-elf-ld
 OBJCOPY16 ?= ia16-elf-objcopy
 AR16 ?= ia16-elf-ar
 HOST_CC ?= cc
-NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch fat
+NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch fat desktop
 NATIVE_BINARIES := $(addprefix out/apps/,$(NATIVE_PROGRAMS))
 
 include SDK/target.mk
@@ -163,7 +163,7 @@ out/sdk/crt0.o out/sdk/syscalls.o out/sdk/memory.o: out/sdk/%.o: LibC/%.asm Make
 
 out/sdk/memory.o: Include/near_memory.inc
 
-out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o: out/sdk/%.o: LibC/%.c Makefile SDK/target.mk
+out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o: out/sdk/%.o: LibC/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -173,7 +173,7 @@ out/sdk/default_font.c: Tools/build_font.py Resources/Fonts/console.glyphs Makef
 out/sdk/default_font.o: out/sdk/default_font.c Makefile SDK/target.mk
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/memory.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o out/sdk/default_font.o
+out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/memory.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o out/sdk/default_font.o
 	$(AR16) rcsD $@ $^
 
 out/apps/cat.o out/apps/ls.o out/apps/rm.o out/apps/ln.o out/apps/mv.o out/apps/touch.o out/apps/date.o: out/apps/%.o: Apps/%.c Makefile SDK/target.mk
@@ -190,6 +190,10 @@ out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o: out/apps/sh-%.o: Apps
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o: out/apps/fat-%.o: Apps/Fat/%.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/apps/desktop-main.o out/apps/desktop-files.o: out/apps/desktop-%.o: Apps/Desktop/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -220,6 +224,9 @@ out/apps/sh.elf: out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o out/s
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
 out/apps/fat.elf: out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
+
+out/apps/desktop.elf: out/apps/desktop-main.o out/apps/desktop-files.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
 out/host/video-app.elf: out/host/video-app.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
@@ -269,6 +276,7 @@ test: audit out/host/rtc-test out/host/minix-test out/host/fat-write-test out/ho
 	$(PYTHON) Tests/font_resource.py
 	$(PYTHON) Tests/video.py --qemu "$(QEMU)" --program out/host/video-app.aout \
 		out/release/cupid16.img out/debug/cupid16.img
+	$(PYTHON) Tests/desktop.py --qemu "$(QEMU)" out/release/system.img out/debug/system.img
 	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \
 		out/release/system.img out/debug/system.img
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
