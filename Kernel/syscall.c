@@ -8,6 +8,7 @@
 #define ENOENT 2
 #define EIO 5
 #define EBADF 9
+#define ENOMEM 12
 #define EFAULT 14
 #define ENOTDIR 20
 #define EISDIR 21
@@ -43,10 +44,13 @@ static struct vfs_table files;
 static struct app_descriptor descriptors[APP_FD_COUNT];
 static uint16_t data_segment;
 static uint16_t data_extent;
+static uint16_t heap_floor;
+static uint16_t heap_ceiling;
+static uint16_t program_break;
 static uint8_t *transfer;
 
 void syscall_begin(const struct vfs_table *mount, uint16_t segment, uint16_t extent,
-                   uint8_t *scratch)
+                   uint16_t data_end, uint16_t heap_limit, uint8_t *scratch)
 {
     vfs_mount(&files, mount->driver, mount->volume);
     descriptors[0].kind = FD_INPUT;
@@ -54,6 +58,9 @@ void syscall_begin(const struct vfs_table *mount, uint16_t segment, uint16_t ext
     descriptors[2].kind = FD_OUTPUT;
     data_segment = segment;
     data_extent = extent;
+    heap_floor = data_end;
+    heap_ceiling = heap_limit;
+    program_break = (data_end + 1u) & 0xfffeu;
     transfer = scratch;
     tty_reset();
 }
@@ -89,6 +96,33 @@ static struct app_descriptor *find_file(uint16_t descriptor)
 static uint16_t user_range(uint16_t segment, uint16_t offset, uint16_t count)
 {
     return segment == data_segment && offset < data_extent && count <= data_extent - offset;
+}
+
+/** Move the heap end without entering static data, the stack, or its live frame. */
+static int16_t set_break(int32_t offset, uint16_t frame)
+{
+    if (offset < heap_floor || offset > heap_ceiling || offset > frame) {
+        return -ENOMEM;
+    }
+    program_break = (uint16_t)offset;
+    return 0;
+}
+
+/** Apply a signed increment and write the old break back only on success. */
+static int16_t change_break(int16_t increment, uint16_t pointer, uint16_t segment,
+                            uint16_t frame)
+{
+    uint16_t previous = program_break;
+    int16_t result;
+
+    if (!user_range(segment, pointer, sizeof previous)) {
+        return -EFAULT;
+    }
+    result = set_break((int32_t)previous + increment, frame);
+    if (result == 0) {
+        exec_copy_to(segment, pointer, &previous, sizeof previous);
+    }
+    return result;
 }
 
 static int16_t vfs_error(enum vfs_status status)
@@ -285,13 +319,20 @@ static int16_t seek_file(const struct app_descriptor *file, uint16_t pointer,
     return 0;
 }
 
-/** Dispatch INT 80h on the kernel stack with the user's DS and argument registers. */
-int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uint16_t ds)
+/** Dispatch INT 80h with the caller's registers and saved stack frame offset. */
+int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uint16_t ds,
+                     uint16_t frame)
 {
     struct app_descriptor *file;
 
     if (number == 5) {
         return open_file(bx, cx, ds);
+    }
+    if (number == 17) {
+        return set_break(bx, frame);
+    }
+    if (number == 69) {
+        return change_break((int16_t)bx, cx, ds, frame);
     }
     if (number == 36) {
         /* Floppy writes complete synchronously. */

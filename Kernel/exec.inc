@@ -149,6 +149,7 @@ exec_interrupt:
     mov ss, ax
     mov sp, [exec_kernel_sp]
     cld
+    push bx                    ; Bottom of the live application interrupt frame
     push dx
     push cx
     push si

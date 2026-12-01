@@ -55,6 +55,8 @@ Programs can open regular files for reading and use `read`, `lseek`, and `close`
 
 Compile for an 80286 using the small memory model and near cdecl calls. The SDK supplies `open`, `read`, `write`, `lseek`, `close`, `sync`, `exit`, `_exit`, and `errno`. `main` receives arguments and an empty environment from the loader. Programs can read regular files and terminal input and write to console output.
 
+Use `malloc`, `calloc`, `realloc`, and `free` for dynamic memory in the program's data segment. A standard SDK build reserves about 4 KiB for the heap. `free` makes memory available for reuse in the same program, and exit reclaims the entire segment. Programs that manage their own heap can call `brk` and `sbrk` directly. Keep the break under one allocator's control while its allocations are live.
+
 Build the native `cat` and put it under `/bin` on a data floppy. Enter `run /bin/cat /etc/welcome` in the guest. Give `cat` file paths, or omit them to read from the terminal. A `-` operand reads from the terminal at that point in the argument list.
 
 ```sh

@@ -1,7 +1,7 @@
 bits 16
 cpu 286
 
-global open, read, write, close, _lseek, sync, exit, _exit, errno
+global open, read, write, close, brk, _sbrk, _lseek, sync, exit, _exit, errno
 
 section .text
 
@@ -33,8 +33,10 @@ section .text
 file_call read, 3, 3
 file_call write, 4, 3
 file_call close, 6, 1
+file_call brk, 17, 1
 file_call _lseek, 19, 3
 file_call sync, 36, 0
+file_call _sbrk, 69, 2
 
 ; The mode argument is present only when O_CREAT is set.
 open:

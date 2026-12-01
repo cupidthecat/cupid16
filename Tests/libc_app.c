@@ -9,6 +9,134 @@ static char bss[6];
 static volatile char startup_bss;
 static volatile char startup_data = 'i';
 
+extern int _sbrk(int increment, void **previous);
+
+/** Check the syscall ABI before the allocator takes ownership of the break. */
+static int check_break(char **argv)
+{
+    uintptr_t start = (uintptr_t)sbrk(0);
+    void *saved = (void *)(uintptr_t)0x1234u;
+
+    if (start == UINTPTR_MAX || (start & 1u) != 0 ||
+        (uintptr_t)sbrk(37) != start || (uintptr_t)sbrk(-17) != start + 37u ||
+        (uintptr_t)sbrk(0) != start + 20u) {
+        return 71;
+    }
+    if (_sbrk(1, (void **)(uintptr_t)0xffffu) != -1 || errno != EFAULT ||
+        _sbrk(INT16_MIN, &saved) != -1 || errno != ENOMEM ||
+        saved != (void *)(uintptr_t)0x1234u || (uintptr_t)sbrk(0) != start + 20u) {
+        return 72;
+    }
+    if (brk((void *)(start - 2u)) != -1 || errno != ENOMEM ||
+        brk(argv) != -1 || errno != ENOMEM || (uintptr_t)sbrk(0) != start + 20u ||
+        brk((void *)start) != 0 || (uintptr_t)sbrk(0) != start) {
+        return 73;
+    }
+    return 0;
+}
+
+/** Check in-place growth, splitting, moving, and failure on a full heap. */
+static int check_heap(char **argv, int wide)
+{
+    static const char wide_message[] = "Wide heap passed\n";
+    uint8_t *first;
+    uint8_t *second;
+    uint8_t *third;
+    uint8_t *guard;
+    uint8_t *part;
+    uint8_t *moved;
+    uintptr_t address;
+    size_t index;
+    int status = check_break(argv);
+
+    if (status != 0) {
+        return status;
+    }
+    first = malloc(32);
+    second = malloc(32);
+    third = malloc(32);
+    guard = malloc(32);
+    if (first == 0 || second == 0 || third == 0 || guard == 0 ||
+        (uintptr_t)first % _Alignof(max_align_t) != 0) {
+        return 74;
+    }
+    first[0] = 'a';
+    first[15] = 'b';
+    first[31] = 'c';
+    guard[0] = 'd';
+    address = (uintptr_t)first;
+    free(second);
+    free(third);
+    first = realloc(first, 80);
+    if ((uintptr_t)first != address || first[31] != 'c') {
+        return 75;
+    }
+    first = realloc(first, 16);
+    if ((uintptr_t)first != address || first[15] != 'b') {
+        return 76;
+    }
+    part = malloc(60);
+    if ((uintptr_t)part <= address || (uintptr_t)part >= (uintptr_t)guard) {
+        return 77;
+    }
+    moved = realloc(first, 500);
+    if (moved == 0 || (uintptr_t)moved == address || moved[0] != 'a' || moved[15] != 'b' ||
+        guard[0] != 'd') {
+        return 78;
+    }
+    first = calloc(4, 4);
+    if ((uintptr_t)first != address) {
+        return 79;
+    }
+    for (index = 0; index < 16; ++index) {
+        if (first[index] != 0) {
+            return 80;
+        }
+    }
+    if (calloc(SIZE_MAX, 2) != 0 || errno != ENOMEM || malloc(SIZE_MAX) != 0 ||
+        errno != ENOMEM || realloc(moved, SIZE_MAX) != 0 || errno != ENOMEM || moved[15] != 'b') {
+        return 81;
+    }
+    address = (uintptr_t)moved;
+    moved = realloc(moved, 640);
+    if ((uintptr_t)moved != address || moved[15] != 'b' || realloc(first, 0) != 0) {
+        return 82;
+    }
+    free(part);
+    if (wide) {
+        first = malloc(0x9000u);
+        if (first == 0) {
+            return 83;
+        }
+        part = first + 0x9000u - (sizeof wide_message - 1u);
+        for (index = 0; index < sizeof wide_message - 1u; ++index) {
+            part[index] = (uint8_t)wide_message[index];
+        }
+        if (write(STDOUT_FILENO, part, sizeof wide_message - 1u) != sizeof wide_message - 1u) {
+            return 85;
+        }
+    } else if (malloc(8192) != 0 || errno != ENOMEM) {
+        return 84;
+    }
+    free(guard);
+    free(0);
+    PRINT_MARKER("Native heap passed\n");
+    return 0;
+}
+
+/** Match a probe name without depending on the application string library. */
+static int argument_is(const char *argument, const char *name)
+{
+    while (*argument == *name) {
+        if (*name == 0) {
+            return 1;
+        }
+        ++argument;
+        ++name;
+    }
+    return 0;
+}
+
 /** Check terminal read boundaries and report progress before blocking again. */
 static int check_terminal(void)
 {
@@ -57,8 +185,11 @@ int main(int argc, char **argv, char **envp)
         environ != envp || environ[0] != 0 || startup_data != 'i' || startup_bss != 0 || errno != 0) {
         return 90;
     }
-    if (argv[1][0] == 't' && argv[1][1] == 't' && argv[1][2] == 'y' && argv[1][3] == 0) {
+    if (argument_is(argv[1], "tty")) {
         return check_terminal();
+    }
+    if (argument_is(argv[1], "heap") || argument_is(argv[1], "wide")) {
+        return check_heap(argv, argument_is(argv[1], "wide"));
     }
     if (open("/missing", O_RDONLY) != -1 || errno != ENOENT ||
         open(argv[1], O_CREAT | O_WRONLY, 0600) != -1 || errno != EROFS) {

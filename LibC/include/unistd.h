@@ -26,6 +26,12 @@ off_t lseek(int fd, off_t offset, int origin);
 /** Release a descriptor. Return zero on success or -1 on error. */
 int close(int fd);
 
+/** Set the first byte beyond the heap. Return zero on success or -1 on error. */
+int brk(const void *address);
+
+/** Adjust the heap by increment bytes and return its old end, or (void *)-1. */
+void *sbrk(int increment);
+
 /** Request completion of pending filesystem writes. */
 void sync(void);
 

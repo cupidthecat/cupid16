@@ -13,6 +13,7 @@
 struct aout_image {
     uint16_t code_size;
     uint16_t data_size;
+    uint16_t data_end;
     uint16_t extent;
     uint16_t entry;
     uint16_t stack_hint;
@@ -87,6 +88,7 @@ static uint16_t decode_header(const uint8_t *header, uint16_t argument_bytes,
     }
     image->code_size = (uint16_t)code;
     image->data_size = (uint16_t)data;
+    image->data_end = (uint16_t)(data + bss);
     image->extent = (uint16_t)extent;
     image->entry = (uint16_t)entry;
     image->stack_hint = stack;
@@ -202,7 +204,8 @@ enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor,
             set_word(startup + index * 2u, stack + get_word(startup + index * 2u));
         }
         exec_copy_to(data_segment, stack, startup, used);
-        syscall_begin(table, data_segment, image.extent, transfer);
+        syscall_begin(table, data_segment, image.extent, image.data_end,
+                      stack - image.stack_hint, transfer);
         *exit_status = exec_enter(code_segment, data_segment, image.entry, stack, image.stack_hint);
         syscall_end();
     }
