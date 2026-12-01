@@ -59,6 +59,7 @@ struct video_event {
     uint16_t type; ///< A video_event_type value.
     uint16_t tick; ///< Low word of the BIOS tick count at delivery.
 
+    /** @brief Report corresponding to the event type. */
     union {
         struct video_key key;         ///< Keyboard event.
         struct video_pointer pointer; ///< Relative pointer report.

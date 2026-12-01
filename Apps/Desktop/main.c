@@ -1,6 +1,6 @@
 /**
  * @file main.c
- * @brief Run the desktop, compose window damage and route keyboard input.
+ * @brief Run the desktop, compose window damage and route keyboard and pointer events.
  */
 #include "files.h"
 
