@@ -497,6 +497,8 @@ static void check_truncate(void)
     total = writes;
     assert(vfs_close(&table, descriptor) == VFS_OK);
     assert(vfs_seek(&table, reader, 0, VFS_FROM_END, &position) == VFS_OK && position == 0);
+    assert(vfs_close(&table, reader) == VFS_OK);
+    assert(vfs_unmount(&table) == VFS_OK);
     open_writable();
     assert(volume.state == 1);
     assert(minix_lookup(&volume, "/etc/sparse", &inode) == MINIX_OK && inode.size == 0);
@@ -508,8 +510,10 @@ static void check_truncate(void)
         copy_fixture();
         open_writable();
         fail_write = stop;
+        assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
         assert(vfs_open_mode(&table, "/etc/sparse", VFS_WRITE | VFS_TRUNCATE, 0, &descriptor) == VFS_IO);
         assert(writes == stop);
+        assert(vfs_unmount(&table) == VFS_OK);
         open_writable();
         assert(volume.state == (stop == 1 ? 1 : 0));
         assert(minix_lookup(&volume, "/etc/sparse", &inode) == MINIX_OK);
@@ -518,8 +522,6 @@ static void check_truncate(void)
         expect_bytes(&inode, 0, "Welcome", 7, 36);
         assert(fclose(disk) == 0);
     }
-    assert(vfs_close(&table, reader) == VFS_OK);
-    assert(vfs_unmount(&table) == VFS_OK);
 }
 
 /**
@@ -626,6 +628,134 @@ static void check_interrupted_directory(int remove)
 }
 
 /**
+ * @brief Check hard links, name reuse and the lifetime of two open inodes.
+ */
+static void check_unlink(void) {
+    static const uint16_t old_zones[] = {30, 31, 32, 33, 34, 35};
+    const char *name = "/etc/sparse";
+    const char *temporary = "/etc/temporary";
+    struct vfs_table first = {0}, second = {0};
+    struct vfs_metadata old, current;
+    struct minix_inode inode;
+    uint16_t writer, reader, replacement, orphan, count;
+    uint32_t position;
+    uint8_t bytes[8];
+    unsigned index;
+
+    disk = fixture;
+    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(vfs_mount(&first, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_unlink(&first, 0, name) == VFS_READ_ONLY);
+    assert(vfs_unmount(&first) == VFS_OK);
+
+    copy_fixture();
+    open_writable();
+    assert(vfs_mount(&first, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_mount(&second, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_unlink(&first, 0, "/etc") == VFS_NOT_FILE);
+    assert(vfs_unlink(&first, 0, "/etc/sparse/") == VFS_NOT_DIRECTORY);
+    assert(vfs_unlink(&first, 0, "/etc/missing") == VFS_NOT_FOUND);
+    assert(writes == 0);
+    assert(vfs_open(&first, "/full/entry0", &reader) == VFS_OK);
+    assert(vfs_fstat(&first, reader, &old) == VFS_OK && old.links == 30);
+    assert(vfs_unlink(&second, 0, "/full/entry0") == VFS_OK);
+    assert(vfs_stat(&second, 0, "/full/entry0", &current) == VFS_NOT_FOUND);
+    assert(vfs_stat(&second, 0, "/full/entry1", &current) == VFS_OK);
+    assert(current.inode == old.inode && current.links == 29);
+    assert(vfs_fstat(&first, reader, &current) == VFS_OK && current.links == 29);
+    assert(vfs_close(&first, reader) == VFS_OK && volume.state == 1);
+
+    assert(vfs_open_mode(&first, name, VFS_RDWR | VFS_APPEND, 0, &writer) == VFS_OK);
+    assert(vfs_open(&second, name, &reader) == VFS_OK);
+    assert(vfs_fstat(&first, writer, &old) == VFS_OK && old.links == 1);
+    assert(vfs_unlink(&first, 0, name) == VFS_OK && volume.state == 0);
+    assert(vfs_stat(&second, 0, name, &current) == VFS_NOT_FOUND);
+    assert(vfs_open(&first, name, &replacement) == VFS_NOT_FOUND);
+    assert(vfs_fstat(&first, writer, &current) == VFS_OK && current.links == 0);
+    assert(vfs_read(&second, reader, bytes, 6, &count) == VFS_OK && count == 6);
+    assert(memcmp(bytes, "direct", 6) == 0);
+
+    assert(vfs_open_mode(&first, name, VFS_WRITE | VFS_CREATE, 0600, &replacement) == VFS_OK);
+    assert(vfs_fstat(&first, replacement, &current) == VFS_OK && current.inode != old.inode);
+    assert(vfs_write(&first, replacement, (const uint8_t *)"new", 3) == VFS_OK);
+    assert(vfs_close(&first, replacement) == VFS_OK);
+    assert(vfs_open_mode(&first, temporary, VFS_WRITE | VFS_CREATE, 0600, &orphan) == VFS_OK);
+    assert(vfs_unlink(&second, 0, temporary) == VFS_OK && volume.state == 0);
+
+    assert(vfs_write(&first, writer, (const uint8_t *)"!", 1) == VFS_OK);
+    assert(vfs_close(&first, writer) == VFS_OK && volume.state == 0);
+    assert(vfs_seek(&second, reader, -7, VFS_FROM_END, &position) == VFS_OK);
+    assert(position == old.size - 6);
+    assert(vfs_read(&second, reader, bytes, 7, &count) == VFS_OK && count == 7);
+    assert(memcmp(bytes, "double!", 7) == 0);
+    assert(vfs_close(&second, reader) == VFS_OK && volume.state == 0);
+    for (index = 0; index < sizeof old_zones / sizeof old_zones[0]; ++index) {
+        expect_free_zone(old_zones[index]);
+    }
+    assert(vfs_close(&first, orphan) == VFS_OK && volume.state == 1);
+    assert(vfs_unmount(&second) == VFS_OK);
+    assert(vfs_unmount(&first) == VFS_OK);
+
+    open_writable();
+    assert(volume.state == 1 && minix_lookup(&volume, name, &inode) == MINIX_OK);
+    expect_bytes(&inode, 0, "new", 3, 3);
+    assert(minix_lookup(&volume, temporary, &inode) == MINIX_MISSING);
+    assert(vfs_mount(&first, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_open_mode(&first, temporary, VFS_WRITE | VFS_CREATE, 0600, &replacement) == VFS_OK);
+    assert(vfs_fstat(&first, replacement, &current) == VFS_OK && current.inode == old.inode);
+    assert(vfs_close(&first, replacement) == VFS_OK);
+    assert(vfs_unmount(&first) == VFS_OK);
+    assert(fclose(disk) == 0);
+}
+
+/**
+ * @brief Simulate each write failure during unlink or final close.
+ *
+ * @param[in] deferred Nonzero to close an already detached inode.
+ */
+static void check_interrupted_unlink(int deferred) {
+    const char *name = "/etc/sparse";
+    struct vfs_table table = {0};
+    struct minix_inode inode;
+    uint16_t fd;
+    unsigned stop, total = 0;
+
+    for (stop = 0; stop <= total; ++stop) {
+        enum vfs_status status;
+
+        copy_fixture();
+        open_writable();
+        assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+        if (deferred) {
+            assert(vfs_open(&table, name, &fd) == VFS_OK);
+            assert(vfs_unlink(&table, 0, name) == VFS_OK);
+        }
+        writes = 0;
+        fail_write = stop;
+        status = deferred ? vfs_close(&table, fd) : vfs_unlink(&table, 0, name);
+        if (stop == 0) {
+            assert(status == VFS_OK);
+            total = writes;
+        } else {
+            assert(status == VFS_IO && writes == stop);
+            assert(vfs_unlink(&table, 0, "/etc/welcome") == VFS_IO && writes == stop);
+        }
+        if (deferred) {
+            assert(vfs_close(&table, fd) == VFS_BAD_DESCRIPTOR);
+        }
+        assert(vfs_unmount(&table) == VFS_OK);
+        open_writable();
+        assert(volume.state == (stop == 0 || (!deferred && stop == 1) ? 1 : 0));
+        assert(minix_lookup(&volume, name, &inode) ==
+               (!deferred && stop != 0 && stop <= 2 ? MINIX_OK : MINIX_MISSING));
+        assert(minix_lookup(&volume, "/etc/welcome", &inode) == MINIX_OK);
+        expect_bytes(&inode, 0, "Welcome", 7, 36);
+        assert(fclose(disk) == 0);
+    }
+    assert(total > 2);
+}
+
+/**
  * @brief Run the host filesystem checks against a MINIX fixture image.
  *
  * @param[in] argc Two arguments including the program name.
@@ -678,6 +808,10 @@ int main(int argc, char **argv)
     check_interrupted_directory(0);
     check_interrupted_directory(1);
     puts("VFS independent positions, seek limits, and partial reads passed");
+    check_unlink();
+    check_interrupted_unlink(0);
+    check_interrupted_unlink(1);
+    puts("MINIX file removal, open descriptions, and interrupted writes passed");
     check_write_refusals();
     assert(fclose(fixture) == 0);
     puts("MINIX direct and indirect writes, directory growth, and recovery checks passed");

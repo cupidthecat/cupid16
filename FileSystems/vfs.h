@@ -218,6 +218,25 @@ struct vfs_driver {
      * @return VFS_OK or an inode error.
      */
     enum vfs_status (*inode_info)(void *volume, uint16_t inode, struct vfs_metadata *metadata);
+
+    /**
+     * @brief Remove one file name and retain any outstanding open descriptions.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] path Null-terminated file pathname.
+     * @return VFS_OK or a removal error.
+     */
+    enum vfs_status (*unlink)(void *volume, uint16_t cwd, const char *path);
+
+    /**
+     * @brief Release one independently opened description.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] inode Inode held by the closing description.
+     * @return VFS_OK or a reclamation error. The description is closed either way.
+     */
+    enum vfs_status (*close)(void *volume, uint16_t inode);
 };
 
 /**
@@ -340,6 +359,16 @@ enum vfs_status vfs_mkdir(struct vfs_table *table, uint16_t cwd, const char *pat
 enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *path, vfs_inode_busy busy);
 
 /**
+ * @brief Remove a file name relative to the supplied working directory.
+ *
+ * @param[in,out] table Mounted driver and volume.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] path Null-terminated pathname.
+ * @return VFS_OK or a removal error. Open descriptions remain usable.
+ */
+enum vfs_status vfs_unlink(struct vfs_table *table, uint16_t cwd, const char *path);
+
+/**
  * @brief Checks the table for an open description of the inode.
  *
  * @param[in] table Descriptor table for the volume.
@@ -455,11 +484,13 @@ enum vfs_status vfs_seek_bounded(struct vfs_table *table, uint16_t descriptor, i
                                  enum vfs_origin origin, uint32_t limit, uint32_t *position);
 
 /**
- * @brief Release a descriptor slot.
+ * @brief Release a descriptor slot and its driver reference.
+ *
+ * A driver error leaves the descriptor closed.
  *
  * @param[in,out] table Mounted descriptor table.
  * @param[in] descriptor Descriptor to close.
- * @return VFS_OK or VFS_BAD_DESCRIPTOR.
+ * @return VFS_OK, VFS_BAD_DESCRIPTOR, or an error from the driver's close.
  */
 enum vfs_status vfs_close(struct vfs_table *table, uint16_t descriptor);
 
