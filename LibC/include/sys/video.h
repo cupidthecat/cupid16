@@ -29,6 +29,12 @@ struct video_row {
     uint16_t count; ///< Number of palette indices to copy.
 };
 
+/** @brief One key read from the display owner's keyboard. */
+struct video_key {
+    uint8_t character; ///< BIOS character byte, zero for navigation or function keys.
+    uint8_t scan;      ///< BIOS scan code.
+};
+
 /**
  * @brief Acquire a VGA display, switch modes, or release it.
  *
@@ -61,5 +67,16 @@ int video_fill(const struct video_rect *area, uint16_t color);
  * @return Zero on success or -1 with errno set.
  */
 int video_write_row(const struct video_row *row, const uint8_t *pixels);
+
+/**
+ * @brief Wait for the next keyboard event without stopping other processes.
+ *
+ * Only the process holding the display can read its keyboard. Navigation
+ * and function keys retain their BIOS scan codes.
+ *
+ * @param[out] key Destination for the two-byte event.
+ * @return Zero on success or -1 with errno set.
+ */
+int video_read_key(struct video_key *key);
 
 #endif

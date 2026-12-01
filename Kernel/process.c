@@ -21,6 +21,7 @@ enum process_state {
     PROCESS_READY,     ///< Eligible to resume.
     PROCESS_WAITING,   ///< Blocked waiting for a child.
     PROCESS_PIPE_WAIT, ///< Blocked on pipe I/O.
+    PROCESS_KEY_WAIT,  ///< Blocked waiting for the display keyboard.
     PROCESS_ZOMBIE     ///< Exited with a wait status to collect.
 };
 
@@ -57,7 +58,7 @@ struct process {
     int16_t pid,                ///< Positive process identifier.
     parent,                 ///< Parent process identifier.
     wait_pid;               ///< Child selector for a blocked wait.
-    uint16_t wait_status,       ///< Near pointer to the parent's wait result, or zero.
+    uint16_t wait_status,       ///< Near result offset for wait or keyboard input.
     exit_status;            ///< Encoded status retained after exit.
 };
 
@@ -107,6 +108,13 @@ extern _Noreturn void exec_resume(void);
  */
 extern _Noreturn void exec_leave(uint16_t status);
 
+/**
+ * @brief Consume a queued BIOS key without blocking.
+ * @param[out] key Character and scan code packed into one word.
+ * @return One for a key, zero for no key.
+ */
+extern uint16_t bios_keyboard_poll(uint16_t *key);
+
 // Assembly reads these only with interrupts disabled when restoring a frame.
 uint16_t process_segment, ///< Stack and data segment of the selected application.
          process_code,         ///< Near code segment accepted on IRQ or syscall entry.
@@ -136,6 +144,11 @@ static int16_t root_pid;
  * @brief Exit status returned to the console after the group finishes.
  */
 static uint16_t root_status;
+/** @brief Display owner waiting for a keyboard event, or null. */
+static struct process *keyboard_waiter;
+
+/** @brief Wake the blocked display owner when a BIOS key arrives. */
+static void service_keyboard(void);
 
 /**
  * @brief Test whether a slot still owns a running or blocked application.
@@ -239,6 +252,7 @@ static _Noreturn void resume_processes(void)
     unsigned slot;
 
     for (;;) {
+        service_keyboard();
         if (select_next()) {
             exec_resume();
         }
@@ -321,6 +335,7 @@ uint16_t process_run(struct vfs_table *table, const struct exec_image *image, ui
 void process_tick(uint16_t frame)
 {
     processes[current].frame = frame;
+    service_keyboard();
     select_next();
 }
 
@@ -460,6 +475,30 @@ static void finish_syscall(struct process *process, int16_t result)
     exec_copy_to(process->image.data_segment, process->frame + offsetof(struct app_frame, ax),
                  &result, sizeof result);
     process->state = PROCESS_READY;
+}
+
+static void service_keyboard(void) {
+    struct process *process = keyboard_waiter;
+    uint16_t key;
+    if (process && bios_keyboard_poll(&key)) {
+        exec_copy_to(process->image.data_segment, process->wait_status, &key, sizeof key);
+        keyboard_waiter = 0;
+        finish_syscall(process, 0);
+    }
+}
+
+int16_t process_read_key(uint16_t offset, uint16_t frame) {
+    struct process *process = &processes[current];
+    uint16_t key;
+    if (bios_keyboard_poll(&key)) {
+        exec_copy_to(process->image.data_segment, offset, &key, sizeof key);
+        return 0;
+    }
+    process->frame = frame;
+    process->wait_status = offset;
+    process->state = PROCESS_KEY_WAIT;
+    keyboard_waiter = process;
+    resume_processes();
 }
 
 void process_service_pipes(void)
