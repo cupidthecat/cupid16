@@ -4,8 +4,8 @@ global floppy_read, floppy_write
 
 ; Read or write one sector on a 1.44 MB floppy. The stack arguments are the drive
 ; (0 or 1), zero-based sector, and offset of a 512-byte kernel buffer.
-; Enter with interrupts enabled. Reset the drive before retrying.
-; Returns one in AX on success or zero on failure. Clobbers CX, DX, and flags.
+; With interrupts enabled, reset the drive between failed attempts. AX is
+; one on success or zero on failure. CX, DX and the flags may change.
 floppy_read:
     mov ax, 0x0201
     jmp floppy_transfer

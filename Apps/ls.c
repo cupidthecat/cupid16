@@ -1,9 +1,20 @@
+/**
+ * @file ls.c
+ * @brief Lists directory streams from the native filesystem.
+ */
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 
-/** Transfer a complete string to a file, terminal, or pipe. */
+/**
+ * @brief Transfer a complete string to a file, terminal, or pipe.
+ *
+ * @param[in] fd Destination descriptor.
+ * @param[in] text Null-terminated text.
+ * @return One on success or zero on write failure.
+ */
 static int output(int fd, const char *text)
 {
     const char *end = text;
@@ -22,6 +33,13 @@ static int output(int fd, const char *text)
     return 1;
 }
 
+/**
+ * @brief Report an operand failure on standard error.
+ *
+ * @param[in] path Null-terminated operand pathname.
+ * @param[in] message Diagnostic text.
+ * @return One.
+ */
 static int report(const char *path, const char *message)
 {
     output(STDERR_FILENO, "ls: ");
@@ -32,6 +50,12 @@ static int report(const char *path, const char *message)
     return 1;
 }
 
+/**
+ * @brief Check that an operand opens before printing its name.
+ *
+ * @param[in] path Null-terminated operand pathname.
+ * @return Zero on success or one on failure.
+ */
 static int list_name(const char *path)
 {
     int fd = open(path, O_RDONLY);
@@ -43,7 +67,15 @@ static int list_name(const char *path)
     return !output(STDOUT_FILENO, path) || !output(STDOUT_FILENO, "\n");
 }
 
-/** List directory entries in disk order, or print a regular file's operand. */
+/**
+ * @brief List directory entries in disk order, or print a regular file's
+ * operand.
+ *
+ * @param[in] path Null-terminated operand pathname.
+ * @param[in] all Nonzero to include names beginning with a dot.
+ * @param[in] headings Nonzero to print the directory name first.
+ * @return Zero on success or one on failure.
+ */
 static int list(const char *path, int all, int headings)
 {
     DIR *directory = opendir(path);
@@ -69,6 +101,14 @@ static int list(const char *path, int all, int headings)
     return closedir(directory) < 0 || failed;
 }
 
+/**
+ * @brief List the requested operands, defaulting to the current directory.
+ *
+ * @param[in] argc Argument count including the command name.
+ * @param[in] argv Options and pathname operands.
+ * @return Zero on success, one on an operand failure, or two for an unknown
+ *     option.
+ */
 int main(int argc, char **argv)
 {
     unsigned index = 1;

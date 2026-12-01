@@ -1,43 +1,150 @@
+/**
+ * @file FileSystems/minix.c
+ * @brief Reads and updates MINIX V1 volumes with 30-byte directory names.
+ */
+
 #include "minix.h"
 
-#define SECTOR_BYTES 512u
-#define INODE_BYTES 32u
-#define DIR_ENTRY_BYTES 32u
 /**
- * @def LINK_MAX
+ * @brief Sector size expected by the MINIX device callbacks, in bytes.
+ */
+#define SECTOR_BYTES 512u
+
+/**
+ * @brief Size of a V1 disk inode, in bytes.
+ */
+#define INODE_BYTES 32u
+
+/**
+ * @brief Size of a V1 directory record with a 30-byte name, in bytes.
+ */
+#define DIR_ENTRY_BYTES 32u
+
+/**
  * @brief Maximum link count for a MINIX V1 inode.
  */
 #define LINK_MAX 250u
+
+/**
+ * @brief Number of complete disk inodes in a filesystem block.
+ */
 #define INODES_PER_BLOCK (MINIX_BLOCK_SIZE / INODE_BYTES)
+
+/**
+ * @brief Allocation entries covered by one cached bitmap sector.
+ */
 #define BITS_PER_SECTOR (SECTOR_BYTES * 8u)
+
+/**
+ * @brief Allocation entries covered by one bitmap block.
+ */
 #define BITS_PER_BLOCK (MINIX_BLOCK_SIZE * 8u)
+
+/**
+ * @brief Number of data zones addressed directly by a V1 inode.
+ */
 #define DIRECT_ZONES 7u
+
+/**
+ * @brief Number of little-endian zone pointers in an indirect block.
+ */
 #define ZONES_PER_BLOCK (MINIX_BLOCK_SIZE / 2u)
+
+/**
+ * @brief First inode bitmap block after the boot block and superblock.
+ */
 #define INODE_MAP_BLOCK 2u
+
+/**
+ * @brief Disk inode number of the volume root.
+ */
 #define ROOT_INODE 1u
+
+/**
+ * @brief Mask selecting file type bits in an inode mode.
+ */
 #define MODE_TYPE 0170000u
+
+/**
+ * @brief File type bits for a directory inode.
+ */
 #define MODE_DIRECTORY 0040000u
+
+/**
+ * @brief File type bits for a regular file inode.
+ */
 #define MODE_REGULAR 0100000u
+
+/**
+ * @brief File type bits for a character device inode.
+ */
 #define MODE_CHARACTER 0020000u
+
+/**
+ * @brief File type bits for a block device inode.
+ */
 #define MODE_BLOCK 0060000u
+
+/**
+ * @brief Superblock bit marking a fully committed volume.
+ */
 #define STATE_CLEAN 0x0001u
+
+/**
+ * @brief Superblock bit marking a volume with recorded errors.
+ */
 #define STATE_ERRORS 0x0002u
+
+/**
+ * @brief File blocks reachable through the direct and two indirect levels.
+ */
 #define MAX_FILE_BLOCKS (DIRECT_ZONES + ZONES_PER_BLOCK + (uint32_t)ZONES_PER_BLOCK * ZONES_PER_BLOCK)
+
+/**
+ * @brief Maximum byte length addressable by the supported zone layout.
+ */
 #define MAX_FILE_SIZE (MAX_FILE_BLOCKS * MINIX_BLOCK_SIZE)
+
+/**
+ * @brief Sentinel for a replacement pointer stored directly in the inode.
+ */
 #define INODE_PARENT UINT16_MAX
+
+/**
+ * @brief Maximum zone replacements tracked for one write.
+ */
 #define MAX_ZONE_CHANGES 8u
 
+/**
+ * @brief Decode a little-endian 16-bit field.
+ *
+ * @param[in] bytes First byte of the little-endian field.
+ * @return Unsigned value of the two bytes.
+ */
 static uint16_t word_at(const uint8_t *bytes)
 {
     return bytes[0] | ((uint16_t)bytes[1] << 8);
 }
 
+/**
+ * @brief Decode a little-endian 32-bit field.
+ *
+ * @param[in] bytes First byte of the little-endian field.
+ * @return Unsigned value of the four bytes.
+ */
 static uint32_t long_at(const uint8_t *bytes)
 {
     return word_at(bytes) | ((uint32_t)word_at(bytes + 2) << 16);
 }
 
-/** Invalidate the cached block before issuing the first sector read. */
+/**
+ * @brief Invalidate the cached block before issuing the first sector read.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] block Physical block number.
+ * @return MINIX_OK when cached, MINIX_CORRUPT for an invalid block, or
+ *     MINIX_IO on read failure.
+ */
 static enum minix_status load_block(struct minix_volume *volume, uint16_t block)
 {
     if (block >= volume->device_blocks) {
@@ -100,7 +207,15 @@ enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
     return MINIX_OK;
 }
 
-/** Check an allocation bit without evicting a directory or data block. */
+/**
+ * @brief Check an allocation bit without evicting a directory or data block.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] map First block of the allocation bitmap.
+ * @param[in] index Bit index in the bitmap.
+ * @return MINIX_OK when allocated, MINIX_CORRUPT for a clear or invalid bit,
+ *     or MINIX_IO on read failure.
+ */
 static enum minix_status check_bit(struct minix_volume *volume, uint16_t map,
                                   uint16_t index)
 {
@@ -121,6 +236,15 @@ static enum minix_status check_bit(struct minix_volume *volume, uint16_t map,
         ? MINIX_OK : MINIX_CORRUPT;
 }
 
+/**
+ * @brief Read an allocated inode and check its link count and size.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] number Allocated inode number.
+ * @param[out] inode Decoded record on success.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status load_inode(struct minix_volume *volume, uint16_t number,
                                    struct minix_inode *inode)
 {
@@ -153,6 +277,14 @@ static enum minix_status load_inode(struct minix_volume *volume, uint16_t number
     return inode->links != 0 && inode->size <= volume->max_size ? MINIX_OK : MINIX_CORRUPT;
 }
 
+/**
+ * @brief Check a data zone and load it into the cache.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] zone Physical data zone number.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status load_zone(struct minix_volume *volume, uint16_t zone)
 {
     enum minix_status status;
@@ -167,6 +299,16 @@ static enum minix_status load_zone(struct minix_volume *volume, uint16_t zone)
     return status == MINIX_OK ? load_block(volume, zone) : status;
 }
 
+/**
+ * @brief Read a zone pointer from an indirect table.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] table Table zone, or zero for an absent subtree.
+ * @param[in] index Slot within the table.
+ * @param[out] zone Referenced zone, or zero for a hole.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status indirect(struct minix_volume *volume, uint16_t table,
                                   uint16_t index, uint16_t *zone)
 {
@@ -186,7 +328,13 @@ static enum minix_status indirect(struct minix_volume *volume, uint16_t table,
     return status;
 }
 
-/** Return the inode slot and any indirect slots for a logical block. */
+/**
+ * @brief Return the inode slot and any indirect slots for a logical block.
+ *
+ * @param[in] index Logical block number.
+ * @param[out] slots Three slots for the path from inode to leaf.
+ * @return Number of occupied slots from one to three, or zero if out of range.
+ */
 static uint16_t zone_path(uint32_t index, uint16_t slots[3])
 {
     if (index >= MAX_FILE_BLOCKS) {
@@ -210,8 +358,14 @@ static uint16_t zone_path(uint32_t index, uint16_t slots[3])
 }
 
 /**
- * Resolve a file block through direct or indirect zone pointers.
- * @param zone Receives zero for a sparse hole.
+ * @brief Resolve a file block through direct or indirect zone pointers.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] inode Decoded inode containing the zone pointers.
+ * @param[in] index Logical block number.
+ * @param[out] zone Resolved zone, or zero for a hole.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
  */
 static enum minix_status file_zone(struct minix_volume *volume,
                                    const struct minix_inode *inode,
@@ -235,7 +389,16 @@ static enum minix_status file_zone(struct minix_volume *volume,
     return MINIX_OK;
 }
 
-/** A chunk ends at the block boundary or the end of the file. */
+/**
+ * @brief Expose bytes up to the next block boundary or end of file.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] inode Decoded inode containing the zone pointers.
+ * @param[in] position Byte offset in the file.
+ * @param[out] data Borrowed bytes valid until the volume buffer is reused.
+ * @param[out] count Length of the span in bytes.
+ * @return MINIX_OK, MINIX_END at EOF, or a filesystem error.
+ */
 static enum minix_status read_chunk(struct minix_volume *volume,
                                     const struct minix_inode *inode, uint32_t position,
                                     const uint8_t **data, uint16_t *count)
@@ -323,6 +486,7 @@ enum minix_status minix_next(struct minix_volume *volume,
 
 /**
  * @brief Finds a child or a place to insert it.
+ *
  * @param[in,out] volume Mounted filesystem and its scratch buffer.
  * @param[in] directory Parent inode to search.
  * @param[in] name Name bytes to match.
@@ -367,18 +531,37 @@ static enum minix_status find_child(struct minix_volume *volume,
     }
 }
 
-/** @brief Path component borrowed from the caller's string. */
+/**
+ * @brief Path component borrowed from the caller's string.
+ */
 struct minix_name {
-    const char *text; /**< Start of the component. */
-    uint16_t length;  /**< Bytes before the next slash or terminator. */
+    const char *text; ///< Start of the component.
+    uint16_t length;  ///< Bytes before the next slash or terminator.
 };
 
+/**
+ * @brief Recognize the reserved dot and dot-dot components.
+ *
+ * @param[in] name First byte of a component.
+ * @param[in] length Component length in bytes.
+ * @return Nonzero for either name.
+ */
 static int dot_name(const char *name, uint16_t length)
 {
     return name[0] == '.' && (length == 1 || (length == 2 && name[1] == '.'));
 }
 
-/** Resolve a path or stop at its parent and return the final component. */
+/**
+ * @brief Resolve a path or stop at its parent and return the final component.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] path Null-terminated pathname.
+ * @param[out] inode Resolved inode, or the parent if leaf is requested.
+ * @param[out] leaf Optional final component borrowing storage from path.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status lookup_path(struct minix_volume *volume, uint16_t cwd, const char *path,
                                      struct minix_inode *inode, struct minix_name *leaf)
 {
@@ -442,19 +625,38 @@ enum minix_status minix_lookup(struct minix_volume *volume, const char *path,
     return *path == '/' ? lookup_path(volume, 0, path, inode, 0) : MINIX_PATH;
 }
 
+/**
+ * @brief Encode a 16-bit field in disk byte order.
+ *
+ * @param[out] bytes Destination for two bytes.
+ * @param[in] value Value to encode.
+ */
 static void store_word(uint8_t *bytes, uint16_t value)
 {
     bytes[0] = (uint8_t)value;
     bytes[1] = (uint8_t)(value >> 8);
 }
 
+/**
+ * @brief Encode a 32-bit field in disk byte order.
+ *
+ * @param[out] bytes Destination for four bytes.
+ * @param[in] value Value to encode.
+ */
 static void store_long(uint8_t *bytes, uint32_t value)
 {
     store_word(bytes, (uint16_t)value);
     store_word(bytes + 2, (uint16_t)(value >> 16));
 }
 
-/** Flush the sector containing a changed field in the block buffer. */
+/**
+ * @brief Flush the sector containing a changed field in the block buffer.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] block Physical block number.
+ * @param[in] offset Byte offset selecting the sector.
+ * @return MINIX_OK on success or MINIX_IO on write failure.
+ */
 static enum minix_status flush_sector(struct minix_volume *volume, uint16_t block,
                                      uint16_t offset)
 {
@@ -471,7 +673,14 @@ static enum minix_status flush_sector(struct minix_volume *volume, uint16_t bloc
     return MINIX_OK;
 }
 
-/** Set the on-disk clean bit only after all file and directory writes finish. */
+/**
+ * @brief Persist the superblock state before updating the cached state.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] state State bits to store.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status set_state(struct minix_volume *volume, uint16_t state)
 {
     enum minix_status status = load_block(volume, 1);
@@ -487,6 +696,16 @@ static enum minix_status set_state(struct minix_volume *volume, uint16_t state)
     return status;
 }
 
+/**
+ * @brief Find the first unused bit in an inclusive range.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] map First block of the allocation bitmap.
+ * @param[in] first First candidate bit.
+ * @param[in] last Last candidate bit.
+ * @param[out] found Index of the unused bit.
+ * @return MINIX_OK when found, MINIX_NO_SPACE when exhausted, or a read error.
+ */
 static enum minix_status free_bit(struct minix_volume *volume, uint16_t map,
                                   uint16_t first, uint16_t last, uint16_t *found)
 {
@@ -511,6 +730,16 @@ static enum minix_status free_bit(struct minix_volume *volume, uint16_t map,
     }
 }
 
+/**
+ * @brief Persist one allocation change in the bitmap sector.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] map First block of the allocation bitmap.
+ * @param[in] index Bit index in the bitmap.
+ * @param[in] used Nonzero to allocate the bit, zero to release it.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status change_bit(struct minix_volume *volume, uint16_t map,
                                     uint16_t index, uint16_t used)
 {
@@ -530,12 +759,28 @@ static enum minix_status change_bit(struct minix_volume *volume, uint16_t map,
     return flush_sector(volume, block, offset);
 }
 
+/**
+ * @brief Update a data zone's allocation bit.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] zone Physical data zone number.
+ * @param[in] used Nonzero to allocate the bit, zero to release it.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status mark_zone(struct minix_volume *volume, uint16_t zone, uint16_t used)
 {
     return change_bit(volume, volume->zone_map, zone - volume->first_data + 1u, used);
 }
 
-/** Write a prepared block while it is still unreferenced. */
+/**
+ * @brief Write a prepared block while it is still unreferenced.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] zone Physical data zone number.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status save_zone(struct minix_volume *volume, uint16_t zone)
 {
     enum minix_status status;
@@ -548,7 +793,17 @@ static enum minix_status save_zone(struct minix_volume *volume, uint16_t zone)
     return status == MINIX_OK ? mark_zone(volume, zone, 1) : status;
 }
 
-/** Write an inode within one sector, preserving existing ownership and times. */
+/**
+ * @brief Write an inode within one sector, preserving existing ownership and
+ * times.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] inode Decoded inode containing the zone pointers.
+ * @param[in] created Nonzero to clear a newly allocated disk inode before
+ *     filling it.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status save_inode(struct minix_volume *volume, const struct minix_inode *inode,
                                    uint16_t created)
 {
@@ -575,7 +830,19 @@ static enum minix_status save_inode(struct minix_volume *volume, const struct mi
     return flush_sector(volume, block, offset);
 }
 
-/** Prepare an unreferenced block before publishing its allocation bit. */
+/**
+ * @brief Prepare an unreferenced block before publishing its allocation bit.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] target Unused destination zone.
+ * @param[in] source Old data zone, or zero for a hole.
+ * @param[in] valid Bytes of the old block to retain.
+ * @param[in] offset Offset of the replacement payload within the block.
+ * @param[in] data Payload of count bytes.
+ * @param[in] count Payload length in bytes.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status write_data(struct minix_volume *volume, uint16_t target,
                                     uint16_t source, uint16_t valid, uint16_t offset,
                                     const uint8_t *data, uint16_t count)
@@ -600,23 +867,37 @@ static enum minix_status write_data(struct minix_volume *volume, uint16_t target
     return save_zone(volume, target);
 }
 
+/**
+ * @brief Replacement for one pointer in an inode or indirect table.
+ */
 struct zone_change {
-    uint16_t source;
-    uint16_t target;
-    uint16_t parent;
-    uint16_t slot;
-    uint16_t table;
-};
-
-struct zone_changes {
-    uint16_t count;
-    struct zone_change entries[MAX_ZONE_CHANGES];
+    uint16_t source; ///< Old zone, or zero for a hole.
+    uint16_t target; ///< Selected free zone for the replacement.
+    uint16_t parent; ///< Parent change index, or INODE_PARENT.
+    uint16_t slot;   ///< Pointer index within the parent.
+    uint16_t table;  ///< Nonzero for an indirect table.
 };
 
 /**
- * Plan the replacements along one inode path. Adjacent data blocks share
- * parent entries, so each indirect block is copied at most once.
- * @param leaf Receives the change index for the data block.
+ * @brief Replacements shared by the block paths touched in one update.
+ */
+struct zone_changes {
+    uint16_t count; ///< Number of entries in use.
+    struct zone_change
+        entries[MAX_ZONE_CHANGES]; ///< Planned replacements in parent-before-child order.
+};
+
+/**
+ * @brief Plan the replacements along one inode path. Adjacent data blocks
+ * share parent entries, so each indirect block is copied at most once.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] inode Decoded inode containing the zone pointers.
+ * @param[in] block Logical file block to replace.
+ * @param[in,out] changes Accumulated replacements shared across paths.
+ * @param[out] leaf Index of the replacement data block.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
  */
 static enum minix_status plan_zone(struct minix_volume *volume, const struct minix_inode *inode,
                                    uint32_t block, struct zone_changes *changes, uint16_t *leaf)
@@ -683,6 +964,15 @@ static enum minix_status plan_zone(struct minix_volume *volume, const struct min
     return MINIX_OK;
 }
 
+/**
+ * @brief Choose distinct free zones before publishing any allocation bits.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in,out] changes Replacement entries to receive target zone numbers.
+ * @param[in,out] bit Last bitmap index considered.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status reserve_zones(struct minix_volume *volume, struct zone_changes *changes,
                                      uint16_t *bit)
 {
@@ -700,7 +990,15 @@ static enum minix_status reserve_zones(struct minix_volume *volume, struct zone_
     return MINIX_OK;
 }
 
-/** Build replacement tables from the leaves up before saving the inode. */
+/**
+ * @brief Build replacement tables from the leaves up before saving the inode.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in,out] inode Inode receiving the new root pointers.
+ * @param[in] changes Replacement zones for this update.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status publish_zones(struct minix_volume *volume, struct minix_inode *inode,
                                       const struct zone_changes *changes)
 {
@@ -741,7 +1039,14 @@ static enum minix_status publish_zones(struct minix_volume *volume, struct minix
     return MINIX_OK;
 }
 
-/** Release only the blocks replaced by the newly saved inode. */
+/**
+ * @brief Release only the blocks replaced by the newly saved inode.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] changes Replacement zones for this update.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status release_zones(struct minix_volume *volume, const struct zone_changes *changes)
 {
     uint16_t index;
@@ -758,15 +1063,29 @@ static enum minix_status release_zones(struct minix_volume *volume, const struct
     return MINIX_OK;
 }
 
+/**
+ * @brief Blocks to replace before publishing a file write.
+ */
 struct write_plan {
-    struct zone_changes changes;
-    uint32_t position;
-    uint16_t blocks;
-    uint16_t data_entries[2];
-    uint16_t tail_entry;
+    struct zone_changes changes; ///< Data and indirect block replacements.
+    uint32_t position;           ///< Starting byte offset.
+    uint16_t blocks;             ///< Number of data blocks touched by the payload.
+    uint16_t data_entries[2];    ///< Change index for each touched data block.
+    uint16_t tail_entry;         ///< Change for old EOF slack, or UINT16_MAX.
 };
 
-/** Plan the blocks touched by a write and clear any old EOF slack it exposes. */
+/**
+ * @brief Plan the blocks touched by a write and clear any old EOF slack it
+ * exposes.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] file Regular file inode to update.
+ * @param[in] position Byte offset in the file.
+ * @param[in] count Payload length in bytes.
+ * @param[out] plan Storage for the prepared update.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status plan_write(struct minix_volume *volume, const struct minix_inode *file,
                                     uint32_t position, uint16_t count, struct write_plan *plan)
 {
@@ -809,7 +1128,17 @@ static enum minix_status plan_write(struct minix_volume *volume, const struct mi
     return MINIX_OK;
 }
 
-/** Prepare the data and replacement tables before saving the new inode. */
+/**
+ * @brief Prepare the data and replacement tables before saving the new inode.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in,out] file Inode receiving the replacement pointers.
+ * @param[in] plan Prepared write and target zones.
+ * @param[in] data Payload of count bytes.
+ * @param[in] count Payload length in bytes.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status save_write(struct minix_volume *volume, struct minix_inode *file,
                                     const struct write_plan *plan, const uint8_t *data,
                                     uint16_t count)
@@ -854,14 +1183,27 @@ static enum minix_status save_write(struct minix_volume *volume, struct minix_in
     return publish_zones(volume, file, &plan->changes);
 }
 
+/**
+ * @brief Location and allocation work for a directory entry.
+ */
 struct entry_plan {
-    uint32_t slot;
-    uint16_t zone;
-    uint16_t leaf;
-    struct zone_changes changes;
+    uint32_t slot;               ///< Byte offset within the directory.
+    uint16_t zone;               ///< Existing directory zone when reusing a block.
+    uint16_t leaf;               ///< Change index of a newly allocated directory block.
+    struct zone_changes changes; ///< Replacements required for directory growth.
 };
 
-/** Plan a directory entry in an existing block or a newly allocated block. */
+/**
+ * @brief Plan a directory entry in an existing block or a newly allocated
+ * block.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] directory Parent directory inode.
+ * @param[in] slot Byte offset of the directory entry.
+ * @param[out] plan Storage for the prepared update.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status plan_entry(struct minix_volume *volume, const struct minix_inode *directory,
                                      uint32_t slot, struct entry_plan *plan)
 {
@@ -884,6 +1226,16 @@ static enum minix_status plan_entry(struct minix_volume *volume, const struct mi
     return status == MINIX_OK ? load_zone(volume, plan->zone) : status;
 }
 
+/**
+ * @brief Initialize an empty inode and select a free inode number.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[out] inode Prepared inode on success.
+ * @param[in] mode Access bits for a new inode.
+ * @param[in] links Initial directory link count.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status plan_inode(struct minix_volume *volume, struct minix_inode *inode,
                                      uint16_t mode, uint8_t links)
 {
@@ -893,14 +1245,29 @@ static enum minix_status plan_inode(struct minix_volume *volume, struct minix_in
     return free_bit(volume, INODE_MAP_BLOCK, 1, volume->inode_count, &inode->number);
 }
 
+/**
+ * @brief Resources needed to append data or create a directory entry.
+ */
 struct append_plan {
-    struct minix_inode file;
-    struct entry_plan entry;
-    struct write_plan write;
-    uint16_t created;
+    struct minix_inode file; ///< Target inode before publication.
+    struct entry_plan entry; ///< Location for a new name.
+    struct write_plan write; ///< Replacements for the file payload.
+    uint16_t created;        ///< Nonzero when a new inode is required.
 };
 
-/** Validate the directory and reserve every required free bit before writing. */
+/**
+ * @brief Validate the directory and reserve every required free bit before
+ * writing.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] directory Parent directory inode.
+ * @param[in] name Final path component and byte length.
+ * @param[in] mode Access bits for a new inode.
+ * @param[in] count Payload length in bytes.
+ * @param[out] plan Storage for the prepared update.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status plan_append(struct minix_volume *volume,
                                      const struct minix_inode *directory,
                                      const struct minix_name *name, uint16_t mode, uint16_t count,
@@ -939,6 +1306,14 @@ static enum minix_status plan_append(struct minix_volume *volume,
     return status == MINIX_OK ? reserve_zones(volume, &plan->entry.changes, &bit) : status;
 }
 
+/**
+ * @brief Encode an inode number and zero-pad its directory name.
+ *
+ * @param[out] entry Destination for one directory entry.
+ * @param[in] number Inode named by the entry.
+ * @param[in] name Name bytes to copy.
+ * @param[in] length Name length, at most 30 bytes.
+ */
 static void store_entry(uint8_t *entry, uint16_t number, const char *name, uint16_t length)
 {
     uint16_t index;
@@ -949,7 +1324,19 @@ static void store_entry(uint8_t *entry, uint16_t number, const char *name, uint1
     }
 }
 
-/** Publish a new inode in the directory after its data and allocation bits. */
+/**
+ * @brief Publish a new inode in the directory after its data and allocation
+ * bits.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] directory Parent directory inode.
+ * @param[in] name Final path component and byte length.
+ * @param[in] plan Prepared directory slot and replacement zones.
+ * @param[in] number Allocated inode number.
+ * @param[in] directory_link Nonzero when adding a child directory.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status publish_entry(struct minix_volume *volume,
                                        const struct minix_inode *directory,
                                        const struct minix_name *name, const struct entry_plan *plan,
@@ -989,6 +1376,12 @@ static enum minix_status publish_entry(struct minix_volume *volume,
     return save_inode(volume, &updated, 0);
 }
 
+/**
+ * @brief Check the writer callback and superblock state before a mutation.
+ *
+ * @param[in] volume Volume to inspect.
+ * @return MINIX_OK, MINIX_READ_ONLY, or MINIX_UNCLEAN.
+ */
 static enum minix_status writable(struct minix_volume *volume)
 {
     if (volume->write_sector == 0) {
@@ -997,6 +1390,19 @@ static enum minix_status writable(struct minix_volume *volume)
     return (volume->state & (STATE_CLEAN | STATE_ERRORS)) == STATE_CLEAN ? MINIX_OK : MINIX_UNCLEAN;
 }
 
+/**
+ * @brief Append to a regular file or create it under its parent.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] directory Parent directory inode.
+ * @param[in] name Final path component and byte length.
+ * @param[in] mode Access bits for a new inode.
+ * @param[in] data Payload of count bytes.
+ * @param[in] count Payload length in bytes.
+ * @param[out] number Resulting file inode number.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status append_entry(struct minix_volume *volume, const struct minix_inode *directory,
                                       const struct minix_name *name, uint16_t mode, const uint8_t *data,
                                       uint16_t count, uint16_t *number)
@@ -1058,7 +1464,16 @@ enum minix_status minix_append(struct minix_volume *volume, const struct minix_i
     return append_entry(volume, directory, &component, 0644u, data, count, &number);
 }
 
-/** Free a detached zone tree, checking each allocation bit before clearing it. */
+/**
+ * @brief Free a detached zone tree, checking each allocation bit before
+ * clearing it.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] zone Physical data zone number.
+ * @param[in] depth Indirect levels above the data, zero for a leaf.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status release_tree(struct minix_volume *volume, uint16_t zone, uint16_t depth)
 {
     uint16_t children[ZONES_PER_BLOCK];
@@ -1090,6 +1505,14 @@ static enum minix_status release_tree(struct minix_volume *volume, uint16_t zone
     return status == MINIX_OK ? mark_zone(volume, zone, 0) : status;
 }
 
+/**
+ * @brief Reclaim all zone trees referenced by a detached inode.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] inode Decoded inode containing the zone pointers.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status release_inode_zones(struct minix_volume *volume,
                                              const struct minix_inode *inode)
 {
@@ -1102,7 +1525,14 @@ static enum minix_status release_inode_zones(struct minix_volume *volume,
     return status;
 }
 
-/** Publish the empty inode before releasing any of its former blocks. */
+/**
+ * @brief Publish the empty inode before releasing any of its former blocks.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in,out] file File whose size and zone pointers are cleared.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status truncate_file(struct minix_volume *volume, struct minix_inode *file)
 {
     struct minix_inode empty = *file;
@@ -1127,6 +1557,7 @@ static enum minix_status truncate_file(struct minix_volume *volume, struct minix
 
 /**
  * @brief Writes a directory's dot entries before linking it into its parent.
+ *
  * @param[in,out] volume Mounted filesystem and its scratch buffer.
  * @param[in] cwd Working inode for relative paths.
  * @param[in] path Directory to create.
@@ -1206,7 +1637,15 @@ static enum minix_status create_directory(struct minix_volume *volume, uint16_t 
     return status == MINIX_OK ? set_state(volume, clean) : status;
 }
 
-/** @brief Verifies the dot entries and checks for any remaining children. */
+/**
+ * @brief Verifies the dot entries and checks for any remaining children.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] child Directory proposed for removal.
+ * @param[in] parent Expected dot-dot inode number.
+ * @return MINIX_OK for an empty directory with valid dot entries, or the
+ *     validation error.
+ */
 static enum minix_status empty_directory(struct minix_volume *volume, const struct minix_inode *child,
                                           uint16_t parent)
 {
@@ -1236,7 +1675,9 @@ static enum minix_status empty_directory(struct minix_volume *volume, const stru
 }
 
 /**
- * @brief Removes a directory's parent entry before reclaiming its inode and blocks.
+ * @brief Removes a directory's parent entry before reclaiming its inode and
+ * blocks.
+ *
  * @param[in,out] volume Mounted filesystem and its scratch buffer.
  * @param[in] cwd Working inode for relative paths.
  * @param[in] path Directory to remove.
@@ -1320,6 +1761,12 @@ static enum minix_status remove_directory(struct minix_volume *volume, uint16_t 
     return status == MINIX_OK ? set_state(volume, clean) : status;
 }
 
+/**
+ * @brief Translate a driver result for a VFS caller.
+ *
+ * @param[in] status Driver status to translate.
+ * @return Corresponding VFS status.
+ */
 static enum vfs_status vfs_status_from_minix(enum minix_status status)
 {
     switch (status) {
@@ -1359,7 +1806,17 @@ static enum vfs_status vfs_status_from_minix(enum minix_status status)
     }
 }
 
-/** Resolve an existing regular file or create a new directory entry. */
+/**
+ * @brief Resolve a path and apply the creation, type and truncation flags.
+ *
+ * @param[in,out] context Mounted MINIX volume supplied by the VFS.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] path Null-terminated pathname.
+ * @param[in] flags VFS open flags.
+ * @param[in] mode Access bits for a new inode.
+ * @param[out] number Resolved inode number.
+ * @return VFS_OK on success, or the translated filesystem error.
+ */
 static enum vfs_status open_minix_file(void *context, uint16_t cwd, const char *path, uint16_t flags,
                                       uint16_t mode, uint16_t *number)
 {
@@ -1406,7 +1863,15 @@ static enum vfs_status open_minix_file(void *context, uint16_t cwd, const char *
     return VFS_OK;
 }
 
-/** Cache one inode per mount to avoid repeated metadata reads during streaming. */
+/**
+ * @brief Cache one inode per mount to avoid repeated metadata reads during
+ * streaming.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] number Allocated inode number.
+ * @return MINIX_OK on success, or the filesystem error that stopped the
+ *     operation.
+ */
 static enum minix_status cache_inode(struct minix_volume *volume, uint16_t number)
 {
     struct minix_inode *inode = &volume->open_inode;
@@ -1421,6 +1886,16 @@ static enum minix_status cache_inode(struct minix_volume *volume, uint16_t numbe
     return status;
 }
 
+/**
+ * @brief Read a contiguous span through the open-inode cache.
+ *
+ * @param[in,out] context Mounted MINIX volume supplied by the VFS.
+ * @param[in] number Allocated inode number.
+ * @param[in] position Byte offset in the file.
+ * @param[out] data Borrowed bytes valid until the volume buffer is reused.
+ * @param[out] count Length of the span in bytes.
+ * @return VFS_OK, VFS_END at EOF, or a translated error.
+ */
 static enum vfs_status read_open_file(void *context, uint16_t number, uint32_t position,
                                     const uint8_t **data, uint16_t *count)
 {
@@ -1433,6 +1908,14 @@ static enum vfs_status read_open_file(void *context, uint16_t number, uint32_t p
     return vfs_status_from_minix(status);
 }
 
+/**
+ * @brief Look up the size of an open inode.
+ *
+ * @param[in,out] context Mounted MINIX volume supplied by the VFS.
+ * @param[in] number Allocated inode number.
+ * @param[out] size File length in bytes.
+ * @return VFS_OK on success, or the translated filesystem error.
+ */
 static enum vfs_status size_open_file(void *context, uint16_t number, uint32_t *size)
 {
     struct minix_volume *volume = context;
@@ -1444,7 +1927,16 @@ static enum vfs_status size_open_file(void *context, uint16_t number, uint32_t *
     return vfs_status_from_minix(status);
 }
 
-/** Advance the file position only after validating an entire directory entry. */
+/**
+ * @brief Advance the file position only after validating an entire directory
+ * entry.
+ *
+ * @param[in,out] context Mounted MINIX volume supplied by the VFS.
+ * @param[in] number Allocated inode number.
+ * @param[in,out] position Directory byte offset, advanced on success.
+ * @param[out] entry Decoded entry.
+ * @return VFS_OK, VFS_END after the final entry, or a translated error.
+ */
 static enum vfs_status next_open_file(void *context, uint16_t number, uint32_t *position,
                                      struct vfs_dirent *entry)
 {
@@ -1461,7 +1953,15 @@ static enum vfs_status next_open_file(void *context, uint16_t number, uint32_t *
     return vfs_status_from_minix(status);
 }
 
-/** Walk through parent inodes and assemble the directory path backwards. */
+/**
+ * @brief Walk through parent inodes and assemble the directory path backwards.
+ *
+ * @param[in,out] context Mounted MINIX volume supplied by the VFS.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[out] path Destination for the null-terminated absolute path.
+ * @param[in] size Capacity of path in bytes.
+ * @return VFS_OK on success, or the translated filesystem error.
+ */
 static enum vfs_status current_path(void *context, uint16_t cwd, char *path, uint16_t size)
 {
     struct minix_volume *volume = context;
@@ -1518,6 +2018,18 @@ static enum vfs_status current_path(void *context, uint16_t cwd, char *path, uin
     return VFS_OK;
 }
 
+/**
+ * @brief Replace the affected zones and advance the open file position after
+ * commit.
+ *
+ * @param[in,out] context Mounted MINIX volume supplied by the VFS.
+ * @param[in] number Allocated inode number.
+ * @param[in,out] position Byte offset, advanced on success.
+ * @param[in] append Nonzero to start at end of file.
+ * @param[in] data Payload of count bytes.
+ * @param[in] count Payload length in bytes.
+ * @return VFS_OK on success, or the translated filesystem error.
+ */
 static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t *position,
                                       uint16_t append, const uint8_t *data, uint16_t count)
 {
@@ -1566,11 +2078,30 @@ static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t 
     return vfs_status_from_minix(status);
 }
 
+/**
+ * @brief Create a directory relative to the working directory.
+ *
+ * @param[in,out] context Mounted MINIX volume supplied by the VFS.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] path Null-terminated pathname.
+ * @param[in] mode Access bits for a new inode.
+ * @return VFS_OK on success, or the translated filesystem error.
+ */
 static enum vfs_status make_directory(void *context, uint16_t cwd, const char *path, uint16_t mode)
 {
     return vfs_status_from_minix(create_directory(context, cwd, path, mode));
 }
 
+/**
+ * @brief Remove an empty directory through the VFS interface.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] path Null-terminated pathname.
+ * @param[in] in_use Callback that checks external inode references.
+ * @param[in] context Context passed to the callback.
+ * @return VFS_OK on success, or the translated filesystem error.
+ */
 static enum vfs_status delete_directory(void *volume, uint16_t cwd, const char *path,
                                         int (*in_use)(const void *context, uint16_t inode),
                                         const void *context)
@@ -1578,7 +2109,12 @@ static enum vfs_status delete_directory(void *volume, uint16_t cwd, const char *
     return vfs_status_from_minix(remove_directory(volume, cwd, path, in_use, context));
 }
 
-/** @brief Copies the metadata shared with other filesystem drivers. */
+/**
+ * @brief Copies the metadata shared with other filesystem drivers.
+ *
+ * @param[in] inode Decoded inode containing the zone pointers.
+ * @param[out] metadata Destination for the decoded VFS attributes.
+ */
 static void inode_metadata(const struct minix_inode *inode, struct vfs_metadata *metadata)
 {
     uint16_t type = inode->mode & MODE_TYPE;
@@ -1595,6 +2131,15 @@ static void inode_metadata(const struct minix_inode *inode, struct vfs_metadata 
     };
 }
 
+/**
+ * @brief Copy attributes from the inode named by a path.
+ *
+ * @param[in,out] context Mounted MINIX volume supplied by the VFS.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] path Null-terminated pathname.
+ * @param[out] metadata Destination for the decoded VFS attributes.
+ * @return VFS_OK on success, or the translated filesystem error.
+ */
 static enum vfs_status path_metadata(void *context, uint16_t cwd, const char *path,
                                      struct vfs_metadata *metadata)
 {
@@ -1607,6 +2152,14 @@ static enum vfs_status path_metadata(void *context, uint16_t cwd, const char *pa
     return vfs_status_from_minix(status);
 }
 
+/**
+ * @brief Copy attributes for an open inode number.
+ *
+ * @param[in,out] context Mounted MINIX volume supplied by the VFS.
+ * @param[in] number Allocated inode number.
+ * @param[out] metadata Destination for the decoded VFS attributes.
+ * @return VFS_OK on success, or the translated filesystem error.
+ */
 static enum vfs_status open_metadata(void *context, uint16_t number, struct vfs_metadata *metadata)
 {
     struct minix_volume *volume = context;

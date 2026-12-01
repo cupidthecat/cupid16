@@ -1,14 +1,37 @@
+/**
+ * @file LibC/directory.c
+ * @brief Manages directory stream storage, positions and native directory
+ * descriptors.
+ */
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
 
+/**
+ * @brief Open descriptor and storage for the most recent directory record.
+ */
 struct directory_stream {
-    int fd;
-    struct dirent entry;
+    int fd;              ///< Descriptor owned by the stream.
+    struct dirent entry; ///< Record reused by the next readdir call.
 };
 
+/**
+ * @brief Request the working directory path from the kernel.
+ *
+ * @param[out] buffer Destination for the absolute path.
+ * @param[in] size Capacity in bytes.
+ * @return Length including the terminator, or -1 with errno set.
+ */
 extern int _getcwd(char *buffer, size_t size);
+/**
+ * @brief Fetch the next native directory record.
+ *
+ * @param[in] fd Directory descriptor.
+ * @param[out] entry Space for one directory record.
+ * @return One for a record, zero at EOF, or -1 with errno set.
+ */
 extern int _read_directory(int fd, struct dirent *entry);
 
 _Static_assert(offsetof(struct dirent, d_name) == 10 && sizeof(struct dirent) == 42,

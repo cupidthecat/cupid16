@@ -8,8 +8,9 @@
 %define FLOPPY_SECTORS 2880
 %define MAX_KERNEL_SECTORS 96
 
-; Convert the zero-based sector number in AX. Returns the cylinder in CH,
-; the one-based sector in CL, and the head in DH. Clobbers AX, BX, and DL.
+; Convert the zero-based sector in AX to BIOS coordinates. CH holds the
+; cylinder, CL the one-based sector and DH the head. The calculation also
+; overwrites AX, BX and DL.
 %macro floppy_chs 0
     xor dx, dx
     mov bx, SECTORS_PER_TRACK

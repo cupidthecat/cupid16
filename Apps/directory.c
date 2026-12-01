@@ -1,9 +1,9 @@
 /**
- * @file directory.c
+ * @file Apps/directory.c
  * @brief Implements the native mkdir and rmdir commands.
  *
- * Both commands share argument parsing and report errors on standard error.
- * The REMOVE_DIRECTORY build selects rmdir and its parent removal behavior.
+ * Both commands share argument parsing and write errors to standard error.
+ * REMOVE_DIRECTORY selects rmdir and its parent removal behavior.
  */
 
 #include <errno.h>
@@ -12,15 +12,28 @@
 #include <unistd.h>
 
 #ifdef REMOVE_DIRECTORY
+/**
+ * @brief Program name used to prefix diagnostics for this build.
+ */
 #define COMMAND "rmdir"
+/**
+ * @brief Command syntax for the selected directory operation.
+ */
 #define USAGE "usage: rmdir [-p] directory ...\n"
 #else
+/**
+ * @brief Program name used to prefix diagnostics for this build.
+ */
 #define COMMAND "mkdir"
+/**
+ * @brief Command syntax for the selected directory operation.
+ */
 #define USAGE "usage: mkdir [-p] [-m octal-mode] directory ...\n"
 #endif
 
 /**
  * @brief Writes a diagnostic, retrying partial writes.
+ *
  * @param[in] text Null-terminated message to write to standard error.
  */
 static void message(const char *text)
@@ -40,6 +53,13 @@ static void message(const char *text)
     }
 }
 
+/**
+ * @brief Print the directory name and the reason its operation failed.
+ *
+ * @param[in] path Directory that caused the error.
+ * @param[in] cause Saved errno from the failed operation.
+ * @return One.
+ */
 static int failure(const char *path, int cause)
 {
     const char *reason;
@@ -67,6 +87,7 @@ static int failure(const char *path, int cause)
 
 /**
  * @brief Copies a path for prefix edits and trims its trailing slashes.
+ *
  * @param[out] copy Storage for CUPID16_PATH_MAX plus one byte.
  * @param[in] path Null-terminated path to copy.
  * @return Pointer to the copied terminator, or null if the path is too long.
@@ -91,7 +112,9 @@ static char *copy_path(char *copy, const char *path)
 
 #ifdef REMOVE_DIRECTORY
 /**
- * @brief Removes the directory and, when requested, then removes its empty parents.
+ * @brief Removes the directory and, when requested, then removes its empty
+ * parents.
+ *
  * @param[in] path Directory to remove.
  * @param[in] parents Nonzero to remove the named ancestors in order.
  * @param[in] mode Shared command argument, ignored by rmdir.
@@ -125,6 +148,13 @@ static int change(const char *path, int parents, mode_t mode)
     return 0;
 }
 #else
+/**
+ * @brief Parse octal access bits in the range 0000 through 0777.
+ *
+ * @param[in] text Null-terminated octal digits.
+ * @param[out] mode Access bits on success.
+ * @return One for a valid mode, zero otherwise.
+ */
 static int parse_mode(const char *text, mode_t *mode)
 {
     unsigned value = 0;
@@ -141,6 +171,15 @@ static int parse_mode(const char *text, mode_t *mode)
     return 1;
 }
 
+/**
+ * @brief Create one directory component, accepting an existing directory under
+ * -p.
+ *
+ * @param[in] path Directory operand.
+ * @param[in] mode Access bits for creation.
+ * @param[in] parents Nonzero for the -p policy.
+ * @return Zero on success or one after reporting the failure.
+ */
 static int make_one(const char *path, mode_t mode, int parents)
 {
     int fd, cause;
@@ -163,6 +202,7 @@ static int make_one(const char *path, mode_t mode, int parents)
 
 /**
  * @brief Creates a directory, optionally creating missing parents first.
+ *
  * @param[in] path Directory to create.
  * @param[in] parents Nonzero to create missing parents.
  * @param[in] mode Access bits for the final directory.
@@ -198,6 +238,14 @@ static int change(const char *path, int parents, mode_t mode)
 }
 #endif
 
+/**
+ * @brief Apply the selected directory operation to each operand.
+ *
+ * @param[in] argc Argument count including the command name.
+ * @param[in] argv Options and directory operands.
+ * @return Zero on success, one for an operand failure, or two for invalid
+ *     usage.
+ */
 int main(int argc, char **argv)
 {
     int index = 1, parents = 0, failed = 0;

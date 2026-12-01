@@ -1,17 +1,46 @@
+/**
+ * @file Tests/task.c
+ * @brief Checks preemption, sleeping workers and reuse of kernel stacks.
+ */
+
 #include "task.h"
 
+/**
+ * @brief Check register and stack restoration across a timer-driven task
+ * switch.
+ *
+ * @return One for an intact frame, zero on mismatch or timeout.
+ */
 extern uint16_t task_frame_probe(void);
+/**
+ * @brief Flag set while the assembly register probe awaits preemption.
+ */
 extern volatile uint16_t task_probe_active;
+/**
+ * @brief Acknowledgment from the peer that the scheduler switched stacks.
+ */
 extern volatile uint16_t task_probe_peer;
 
+/**
+ * @brief Completion marker for the first worker.
+ */
 static volatile uint16_t first_done;
+/**
+ * @brief Completion marker for the second worker.
+ */
 static volatile uint16_t second_done;
+/**
+ * @brief Flag allowing held workers to complete.
+ */
 static volatile uint16_t release_workers;
+/**
+ * @brief Count of held workers that have completed.
+ */
 static volatile uint16_t workers_done;
 
-/*
- * SYNOPSIS:    Run until IRQ0 gives the other worker a turn.
- * STRATEGY:    Keep a value on this stack across preemption and timed sleep.
+/**
+ * @brief Verify register and stack contents across preemption and a timed
+ * sleep.
  */
 static void first_worker(void)
 {
@@ -25,6 +54,9 @@ static void first_worker(void)
     }
 }
 
+/**
+ * @brief Signal the frame probe from a second scheduled stack.
+ */
 static void second_worker(void)
 {
     uint32_t start = timer_read();
@@ -37,20 +69,24 @@ static void second_worker(void)
     second_done = 1;
 }
 
+/**
+ * @brief Hold a worker slot until the test releases the group.
+ */
 static void held_worker(void)
 {
     while (release_workers == 0) {
         task_sleep(1);
     }
-    /* Serialize the count without involving BIOS services. */
+    // Prevent preemption between reading and incrementing the shared count.
     __asm__ volatile ("cli" : : : "memory");
     ++workers_done;
     __asm__ volatile ("sti" : : : "memory");
 }
 
-/*
- * SYNOPSIS:    Check preemption, idle wakeup, and reuse of exited task slots.
- * RETURN:      Zero for success, or the failing check number.
+/**
+ * @brief Exercise preemption, tick deadlines and reuse of worker stacks.
+ *
+ * @return Zero on success or the number of the failed check.
  */
 uint16_t task_test(void)
 {
@@ -69,7 +105,7 @@ uint16_t task_test(void)
         return 2;
     }
 
-    /* Give workers that have recorded completion time to return and exit. */
+    // Give workers that have recorded completion time to return and exit.
     task_sleep(8);
     release_workers = workers_done = 0;
     full = task_create(held_worker) && task_create(held_worker) &&

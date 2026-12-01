@@ -1,146 +1,323 @@
+/**
+ * @file vfs.h
+ * @brief Defines filesystem driver callbacks, open descriptions and directory
+ * records.
+ */
+
 #ifndef CUPID16_VFS_H
 #define CUPID16_VFS_H
 
 #include <stdint.h>
 
+/**
+ * @brief Number of open descriptions available in each VFS table.
+ */
 #define VFS_DESCRIPTOR_COUNT 8u
+/**
+ * @brief Maximum component bytes in a VFS directory record.
+ */
 #define VFS_NAME_MAX 30u
 
+/**
+ * @brief Filesystem-independent status returned by a driver or file table.
+ */
 enum vfs_status {
-    VFS_OK,
-    VFS_END,
-    VFS_UNMOUNTED,
-    VFS_BUSY,
-    VFS_BAD_DESCRIPTOR,
-    VFS_TABLE_FULL,
-    VFS_BAD_PATH,
-    VFS_NOT_FOUND,
-    VFS_NOT_DIRECTORY,
-    VFS_NOT_FILE,
-    VFS_CORRUPT,
-    VFS_IO,
-    VFS_BAD_SEEK,
-    VFS_READ_ONLY,
-    VFS_NO_SPACE,
-    VFS_FILE_LIMIT,
-    VFS_EXISTS,
-    VFS_SHORT_BUFFER,
-    VFS_INVALID,
-    VFS_NOT_EMPTY,
-    VFS_TOO_MANY_LINKS,
+    VFS_OK,             ///< Operation completed.
+    VFS_END,            ///< End of file or directory.
+    VFS_UNMOUNTED,      ///< No volume attached.
+    VFS_BUSY,           ///< Volume or directory has live references.
+    VFS_BAD_DESCRIPTOR, ///< Descriptor is invalid or closed.
+    VFS_TABLE_FULL,     ///< No descriptor slot is available.
+    VFS_BAD_PATH,       ///< Invalid pathname or component length.
+    VFS_NOT_FOUND,      ///< Name could not be resolved.
+    VFS_NOT_DIRECTORY,  ///< A directory was required.
+    VFS_NOT_FILE,       ///< A regular file was required.
+    VFS_CORRUPT,        ///< Invalid filesystem metadata.
+    VFS_IO,             ///< Device transfer failed.
+    VFS_BAD_SEEK,       ///< Invalid seek origin or resulting position.
+    VFS_READ_ONLY,      ///< Volume does not allow writes.
+    VFS_NO_SPACE,       ///< Storage allocation failed.
+    VFS_FILE_LIMIT,     ///< File or directory size limit reached.
+    VFS_EXISTS,         ///< Requested new name already exists.
+    VFS_SHORT_BUFFER,   ///< Result buffer is too small.
+    VFS_INVALID,        ///< Invalid operation or argument.
+    VFS_NOT_EMPTY,      ///< Directory still contains entries.
+    VFS_TOO_MANY_LINKS, ///< Directory link limit reached.
 };
 
+/**
+ * @brief Reference position for a signed seek displacement.
+ */
 enum vfs_origin {
-    VFS_FROM_START,
-    VFS_FROM_CURRENT,
-    VFS_FROM_END,
+    VFS_FROM_START,   ///< Beginning of the file.
+    VFS_FROM_CURRENT, ///< Current open-file position.
+    VFS_FROM_END,     ///< Current size of the file.
 };
 
-/** Open flags shared with the native file ABI. */
+/**
+ * @brief Open flags shared with the native file ABI.
+ */
 enum vfs_open_flags {
-    VFS_READ = 0,
-    VFS_WRITE = 0001,
-    VFS_RDWR = 0002,
-    VFS_ACCESS = 0003,
-    VFS_CREATE = 0100,
-    VFS_EXCLUSIVE = 0200,
-    VFS_TRUNCATE = 01000,
-    VFS_APPEND = 02000,
-    VFS_DIRECTORY = 020000,
-    VFS_REGULAR = 040000,
+    VFS_READ = 0,           ///< Read-only access.
+    VFS_WRITE = 0001,       ///< Write-only access.
+    VFS_RDWR = 0002,        ///< Read and write access.
+    VFS_ACCESS = 0003,      ///< Mask for the access mode.
+    VFS_CREATE = 0100,      ///< Create a missing file.
+    VFS_EXCLUSIVE = 0200,   ///< Require creation of a new name.
+    VFS_TRUNCATE = 01000,   ///< Truncate the regular file on open.
+    VFS_APPEND = 02000,     ///< Start each write at the current EOF.
+    VFS_DIRECTORY = 020000, ///< Require a directory.
+    VFS_REGULAR = 040000,   ///< Require a regular file.
 };
 
+/**
+ * @brief One directory record returned by the mounted driver.
+ */
 struct vfs_dirent {
-    uint32_t offset;
-    uint16_t inode;
-    char name[VFS_NAME_MAX + 1u];
+    uint32_t offset;              ///< Byte offset of the directory entry.
+    uint16_t inode;               ///< Inode number named by the entry.
+    char name[VFS_NAME_MAX + 1u]; ///< Null-terminated component name.
 };
 
-/** @brief Metadata returned by a filesystem for a path or an open inode. */
+/**
+ * @brief Metadata returned by a filesystem for a path or an open inode.
+ */
 struct vfs_metadata {
-    uint32_t size;     /**< Logical size in bytes. */
-    uint32_t modified; /**< Modification time in seconds since the Unix epoch. */
-    uint16_t inode;    /**< Inode number on the mounted volume. */
-    uint16_t mode;     /**< File type and access bits. */
-    uint16_t links;    /**< Number of names referring to the inode. */
-    uint16_t uid;      /**< Owner ID. */
-    uint16_t gid;      /**< Group ID. */
-    uint16_t device;   /**< Device number stored in a special file. */
+    uint32_t size;     ///< Logical size in bytes.
+    uint32_t modified; ///< Modification time in seconds since the Unix epoch.
+    uint16_t inode;    ///< Inode number on the mounted volume.
+    uint16_t mode;     ///< File type and access bits.
+    uint16_t links;    ///< Number of names referring to the inode.
+    uint16_t uid;      ///< Owner ID.
+    uint16_t gid;      ///< Group ID.
+    uint16_t device;   ///< Device number stored in a special file.
 };
 
 /**
  * @brief Checks references outside the table performing a directory removal.
+ *
  * @param[in] inode Directory inode on the mounted volume.
  * @return Nonzero while an outside reference is live.
  */
 typedef int (*vfs_inode_busy)(uint16_t inode);
 
 /**
- * Driver methods for files and directories. A read lends bytes until the next
+ * @brief Driver methods for files and directories. A read lends bytes until the
+ * next
  * driver call. A successful write returns the next file position.
  */
 struct vfs_driver {
+    /**
+     * @brief Resolve or create an inode and apply the open flags.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] path Null-terminated pathname.
+     * @param[in] flags Access mode and open flags.
+     * @param[in] mode Permission bits for a new inode.
+     * @param[out] number Resolved inode number.
+     * @return VFS_OK or an open error.
+     */
     enum vfs_status (*open)(void *volume, uint16_t cwd, const char *path, uint16_t flags,
                             uint16_t mode, uint16_t *number);
+    /**
+     * @brief Lend a contiguous span starting at a file offset.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] number Inode number returned by open.
+     * @param[in] position Starting byte offset.
+     * @param[out] data Borrowed bytes valid until the next driver call.
+     * @param[out] count Number of bytes available at data.
+     * @return VFS_OK, VFS_END at EOF, or a read error.
+     */
     enum vfs_status (*read)(void *volume, uint16_t number, uint32_t position,
                             const uint8_t **data, uint16_t *count);
+    /**
+     * @brief Read the current logical length of an inode.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] number Inode number returned by open.
+     * @param[out] size Logical length in bytes.
+     * @return VFS_OK or a lookup error.
+     */
     enum vfs_status (*size)(void *volume, uint16_t number, uint32_t *size);
+    /**
+     * @brief Write the supplied bytes and update the open file position.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] number Inode number returned by open.
+     * @param[in,out] position Byte offset, advanced on success.
+     * @param[in] append Nonzero to select the current EOF as the starting offset.
+     * @param[in] data Source buffer containing count bytes.
+     * @param[in] count Number of bytes to write.
+     * @return VFS_OK or a write error.
+     */
     enum vfs_status (*write)(void *volume, uint16_t number, uint32_t *position,
                              uint16_t append, const uint8_t *data, uint16_t count);
+    /**
+     * @brief Read the next live directory entry.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] number Inode number returned by open.
+     * @param[in,out] position Byte offset, advanced on success.
+     * @param[out] entry Directory record on success.
+     * @return VFS_OK, VFS_END after the last entry, or a read error.
+     */
     enum vfs_status (*next)(void *volume, uint16_t number, uint32_t *position,
                             struct vfs_dirent *entry);
+    /**
+     * @brief Resolve a directory inode to an absolute path.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[out] path Destination for the null-terminated absolute path.
+     * @param[in] size Capacity of path in bytes.
+     * @return VFS_OK, VFS_SHORT_BUFFER, or a lookup error.
+     */
     enum vfs_status (*getcwd)(void *volume, uint16_t cwd, char *path, uint16_t size);
+    /**
+     * @brief Create a directory relative to the supplied working directory.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] path Null-terminated pathname.
+     * @param[in] mode Permission bits for a new inode.
+     * @return VFS_OK or a creation error.
+     */
     enum vfs_status (*mkdir)(void *volume, uint16_t cwd, const char *path, uint16_t mode);
+    /**
+     * @brief Remove an empty directory after checking for outstanding references.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] path Null-terminated pathname.
+     * @param[in] in_use Callback for checking references to a candidate inode.
+     * @param[in] context Opaque argument forwarded to in_use.
+     * @return VFS_OK or a removal error.
+     */
     enum vfs_status (*rmdir)(void *volume, uint16_t cwd, const char *path,
                              int (*in_use)(const void *context, uint16_t inode),
                              const void *context);
+    /**
+     * @brief Look up attributes for the object named by a path.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] path Null-terminated pathname.
+     * @param[out] metadata Destination for the inode attributes.
+     * @return VFS_OK or a lookup error.
+     */
     enum vfs_status (*path_info)(void *volume, uint16_t cwd, const char *path,
                                  struct vfs_metadata *metadata);
+    /**
+     * @brief Read attributes for an already open inode.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] inode Inode number to inspect.
+     * @param[out] metadata Destination for the inode attributes.
+     * @return VFS_OK or an inode error.
+     */
     enum vfs_status (*inode_info)(void *volume, uint16_t inode, struct vfs_metadata *metadata);
 };
 
+/**
+ * @brief Open file description owned by a VFS table slot.
+ */
 struct vfs_descriptor {
-    uint32_t position;
-    uint16_t number;
-    uint16_t flags;
-    uint16_t used;
-};
-
-/** Start with zeroed storage and serialize all access to the mount and table. */
-struct vfs_table {
-    const struct vfs_driver *driver;
-    void *volume;
-    struct vfs_descriptor files[VFS_DESCRIPTOR_COUNT];
+    uint32_t position; ///< Next byte to read or write.
+    uint16_t number;   ///< Inode number on the mounted volume.
+    uint16_t flags;    ///< Access and append flags.
+    uint16_t used;     ///< Nonzero while the slot is open.
 };
 
 /**
- * Attach a prepared volume. Keep it and its driver valid until unmounting.
- * @return VFS_BUSY if a volume is already attached.
+ * @brief Mounted filesystem and the open descriptions that refer to it.
+ */
+struct vfs_table {
+    const struct vfs_driver *driver;                   ///< Borrowed driver, or null when unmounted.
+    void *volume;                                      ///< Driver-specific mount context.
+    struct vfs_descriptor files[VFS_DESCRIPTOR_COUNT]; ///< Fixed set of open descriptions.
+};
+
+/**
+ * @brief Attach a prepared volume and its driver to a descriptor table.
+ *
+ * @param[in,out] table Zero-initialized or previously unmounted table.
+ * @param[in] driver Borrowed driver valid until unmount.
+ * @param[in] volume Borrowed driver state valid until unmount.
+ * @return VFS_OK on success or VFS_BUSY if already mounted.
  */
 enum vfs_status vfs_mount(struct vfs_table *table, const struct vfs_driver *driver, void *volume);
 
-/** Detach a volume after all its descriptors have been closed. */
+/**
+ * @brief Detach a volume after its last descriptor closes.
+ *
+ * @param[in,out] table Table to detach.
+ * @return VFS_OK, VFS_UNMOUNTED or VFS_BUSY if descriptors remain open.
+ */
 enum vfs_status vfs_unmount(struct vfs_table *table);
 
-/** Open a regular file with its own position, initially zero. */
+/**
+ * @brief Open a regular file read-only from the volume root.
+ *
+ * @param[in,out] table Mounted table to receive the open description.
+ * @param[in] path NUL-terminated path.
+ * @param[out] descriptor Allocated descriptor, initially positioned at zero.
+ * @return VFS_OK or an open error.
+ */
 enum vfs_status vfs_open(struct vfs_table *table, const char *path, uint16_t *descriptor);
 
-/** Open or create a regular file with the requested access and attributes. */
+/**
+ * @brief Open a path from the volume root with explicit flags.
+ *
+ * @param[in,out] table Mounted descriptor table.
+ * @param[in] path NUL-terminated path.
+ * @param[in] flags Access mode and open flags.
+ * @param[in] mode Creation mode when creating a file.
+ * @param[out] descriptor Allocated descriptor on success.
+ * @return VFS_OK or an open error.
+ */
 enum vfs_status vfs_open_mode(struct vfs_table *table, const char *path, uint16_t flags,
                               uint16_t mode, uint16_t *descriptor);
 
-/** Open a path relative to cwd. Directory zero selects the volume root. */
+/**
+ * @brief Open a path relative to a working directory.
+ *
+ * @param[in,out] table Mounted descriptor table.
+ * @param[in] cwd Base directory inode for relative paths. Zero selects root.
+ * @param[in] path NUL-terminated path.
+ * @param[in] flags Access mode and open flags.
+ * @param[in] mode Creation mode when creating a file.
+ * @param[out] descriptor Allocated descriptor on success.
+ * @return VFS_OK or an open error.
+ */
 enum vfs_status vfs_open_at(struct vfs_table *table, uint16_t cwd, const char *path,
                             uint16_t flags, uint16_t mode, uint16_t *descriptor);
 
-/** Validate a new working directory before changing the caller's directory number. */
+/**
+ * @brief Resolve a directory and update the caller's working inode.
+ *
+ * @param[in,out] table Mounted filesystem.
+ * @param[in,out] cwd Current working inode for resolving relative paths.
+ * @param[in] path Directory path.
+ * @return VFS_OK or a lookup error, leaving cwd unchanged on failure.
+ */
 enum vfs_status vfs_chdir(struct vfs_table *table, uint16_t *cwd, const char *path);
 
-/** Return a working directory's physical path relative to the volume root. */
+/**
+ * @brief Reconstruct the absolute path to a directory.
+ *
+ * @param[in,out] table Mounted filesystem.
+ * @param[in] cwd Directory inode to resolve.
+ * @param[out] path Writable path buffer.
+ * @param[in] size Capacity including the terminating NUL.
+ * @return VFS_OK or a filesystem or capacity error.
+ */
 enum vfs_status vfs_getcwd(struct vfs_table *table, uint16_t cwd, char *path, uint16_t size);
 
 /**
  * @brief Creates a directory with entries for itself and its parent.
+ *
  * @param[in,out] table Mounted filesystem and its open descriptions.
  * @param[in] cwd Working inode for relative paths. Zero selects the root.
  * @param[in] path Path of the new directory.
@@ -150,19 +327,21 @@ enum vfs_status vfs_getcwd(struct vfs_table *table, uint16_t cwd, char *path, ui
 enum vfs_status vfs_mkdir(struct vfs_table *table, uint16_t cwd, const char *path, uint16_t mode);
 
 /**
- * @brief Removes an empty directory with no live references.
- * @param[in,out] table Mounted filesystem and its open descriptions.
- * @param[in] cwd Working inode for relative paths. Zero selects the root.
- * @param[in] path Path of the directory to remove.
- * @param[in] busy Optional callback to check other tables and working directories.
- * @return VFS_OK on success, or a filesystem error.
- * @retval VFS_BUSY The directory is open or in use as a working directory.
- * @retval VFS_NOT_EMPTY The directory contains entries other than dot entries.
+ * @brief Remove an empty directory after checking live inode references.
+ *
+ * @param[in,out] table Mounted filesystem and open descriptions.
+ * @param[in] cwd Working inode for relative paths. Zero selects root.
+ * @param[in] path Directory to remove.
+ * @param[in] busy Optional callback checking other descriptors and working
+ *     directories.
+ * @return VFS_OK on success, VFS_BUSY when in use, VFS_NOT_EMPTY when
+ *     populated, or another filesystem error.
  */
 enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *path, vfs_inode_busy busy);
 
 /**
  * @brief Checks the table for an open description of the inode.
+ *
  * @param[in] table Descriptor table for the volume.
  * @param[in] inode Inode number on that volume.
  * @return Nonzero while at least one description holds the inode.
@@ -171,6 +350,7 @@ int vfs_is_open(const struct vfs_table *table, uint16_t inode);
 
 /**
  * @brief Reads the metadata of the object named by a path.
+ *
  * @param[in,out] table Filesystem mount.
  * @param[in] cwd Working inode for relative paths. Zero selects the root.
  * @param[in] path Path to look up.
@@ -182,6 +362,7 @@ enum vfs_status vfs_stat(struct vfs_table *table, uint16_t cwd, const char *path
 
 /**
  * @brief Reads current metadata for an open descriptor.
+ *
  * @param[in,out] table Filesystem mount and open descriptions.
  * @param[in] descriptor Open descriptor in the table.
  * @param[out] metadata Result on success.
@@ -190,40 +371,96 @@ enum vfs_status vfs_stat(struct vfs_table *table, uint16_t cwd, const char *path
 enum vfs_status vfs_fstat(struct vfs_table *table, uint16_t descriptor,
                           struct vfs_metadata *metadata);
 
-/** Return the next directory entry and advance the open description. */
+/**
+ * @brief Copy the next occupied directory entry and advance its position.
+ *
+ * @param[in,out] table Mounted descriptor table.
+ * @param[in] descriptor Open, readable directory descriptor.
+ * @param[out] entry Copied entry on success.
+ * @return VFS_OK with an entry, VFS_END at the end, or a descriptor or driver
+ *     error.
+ */
 enum vfs_status vfs_next(struct vfs_table *table, uint16_t descriptor, struct vfs_dirent *entry);
 
-/** Check the descriptor's access mode before inspecting a caller's buffer. */
+/**
+ * @brief Check whether an open descriptor permits reading.
+ *
+ * @param[in] table Mounted descriptor table.
+ * @param[in] descriptor Descriptor number to test.
+ * @return Nonzero when readable.
+ */
 int vfs_can_read(struct vfs_table *table, uint16_t descriptor);
+/**
+ * @brief Check whether an open descriptor permits writing.
+ *
+ * @param[in] table Mounted descriptor table.
+ * @param[in] descriptor Descriptor number to test.
+ * @return Nonzero when writable.
+ */
 int vfs_can_write(struct vfs_table *table, uint16_t descriptor);
 
 /**
- * Copy up to the requested number of bytes and advance the descriptor.
- * @param buffer Caller storage outside the mounted volume.
- * @param count Receives the bytes actually copied. A short read can end
- *        at EOF or at an error, which the next read at that position reports.
- * @return VFS_END if a nonempty request starts at EOF.
+ * @brief Copy bytes from an open file and advance its shared position.
+ *
+ * @param[in,out] table Mounted descriptor table.
+ * @param[in] descriptor Open readable descriptor.
+ * @param[out] buffer Caller storage outside the volume buffer, with room for
+ *     requested bytes.
+ * @param[in] requested Maximum bytes to copy.
+ * @param[out] count Bytes copied. After a partial read the next read retries
+ *     at the new position.
+ * @return VFS_OK for a successful or partial read, VFS_END if a nonempty
+ *     request starts at EOF, or an error before any bytes were copied.
  */
 enum vfs_status vfs_read(struct vfs_table *table, uint16_t descriptor, uint8_t *buffer,
                          uint16_t requested, uint16_t *count);
 
-/** Write a chunk, advancing the shared position after a successful write. */
+/**
+ * @brief Write bytes at the shared file position or at EOF for append mode.
+ *
+ * @param[in,out] table Mounted descriptor table.
+ * @param[in] descriptor Open writable descriptor.
+ * @param[in] buffer Source range of at least count bytes.
+ * @param[in] count Bytes to write.
+ * @return VFS_OK on success or a descriptor or filesystem error.
+ */
 enum vfs_status vfs_write(struct vfs_table *table, uint16_t descriptor,
                           const uint8_t *buffer, uint16_t count);
 
 /**
- * Set the descriptor position relative to the start, current position, or EOF.
- * Seeking past EOF is allowed. Out-of-range seeks leave the position unchanged.
- * @param position Receives the new position on success.
+ * @brief Set an open description's position, allowing seeks past EOF.
+ *
+ * @param[in,out] table Mounted descriptor table.
+ * @param[in] descriptor Open descriptor.
+ * @param[in] offset Signed displacement in the descriptor's cursor units.
+ * @param[in] origin Start, current position or end.
+ * @param[out] position New position on success.
+ * @return VFS_OK or an error with the previous position retained.
  */
 enum vfs_status vfs_seek(struct vfs_table *table, uint16_t descriptor, int32_t offset,
                          enum vfs_origin origin, uint32_t *position);
 
-/** Seek within an ABI's offset range without changing position on failure. */
+/**
+ * @brief Seek within the offset range supported by a caller's ABI.
+ *
+ * @param[in,out] table Mounted descriptor table.
+ * @param[in] descriptor Open descriptor.
+ * @param[in] offset Signed displacement in cursor units.
+ * @param[in] origin Start, current position or end.
+ * @param[in] limit Largest permitted result, inclusive.
+ * @param[out] position New position on success.
+ * @return VFS_OK or an error with the previous position retained.
+ */
 enum vfs_status vfs_seek_bounded(struct vfs_table *table, uint16_t descriptor, int32_t offset,
                                  enum vfs_origin origin, uint32_t limit, uint32_t *position);
 
-/** Release a descriptor so a subsequent open can reuse the slot. */
+/**
+ * @brief Release a descriptor slot.
+ *
+ * @param[in,out] table Mounted descriptor table.
+ * @param[in] descriptor Descriptor to close.
+ * @return VFS_OK or VFS_BAD_DESCRIPTOR.
+ */
 enum vfs_status vfs_close(struct vfs_table *table, uint16_t descriptor);
 
 #endif

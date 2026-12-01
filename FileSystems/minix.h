@@ -1,113 +1,172 @@
+/**
+ * @file minix.h
+ * @brief Defines the sector interface and cached state of a mounted MINIX V1
+ * volume.
+ */
+
 #ifndef CUPID16_MINIX_H
 #define CUPID16_MINIX_H
 
 #include <stdint.h>
 #include "vfs.h"
 
+/**
+ * @brief Number of bytes available for a name in a disk directory entry.
+ */
 #define MINIX_NAME_MAX VFS_NAME_MAX
+/**
+ * @brief Bytes in a supported MINIX V1 block and zone.
+ */
 #define MINIX_BLOCK_SIZE 1024u
 
+/**
+ * @brief Outcome of a MINIX volume or inode operation.
+ */
 enum minix_status {
-    MINIX_OK,
-    MINIX_END,
-    MINIX_IO,
-    MINIX_FORMAT,
-    MINIX_CORRUPT,
-    MINIX_PATH,
-    MINIX_MISSING,
-    MINIX_NOT_DIRECTORY,
-    MINIX_NOT_FILE,
-    MINIX_READ_ONLY,
-    MINIX_UNCLEAN,
-    MINIX_NO_SPACE,
-    MINIX_LIMIT,
-    MINIX_EXISTS,
-    MINIX_INVALID,
-    MINIX_BUSY,
-    MINIX_NOT_EMPTY,
-    MINIX_TOO_MANY_LINKS,
+    MINIX_OK,             ///< Operation completed.
+    MINIX_END,            ///< End of file or directory.
+    MINIX_IO,             ///< Sector transfer failed.
+    MINIX_FORMAT,         ///< Unsupported superblock format.
+    MINIX_CORRUPT,        ///< Invalid on-disk structure or reference.
+    MINIX_PATH,           ///< Invalid path component or length.
+    MINIX_MISSING,        ///< No matching directory entry.
+    MINIX_NOT_DIRECTORY,  ///< A directory was required.
+    MINIX_NOT_FILE,       ///< A regular file was required.
+    MINIX_READ_ONLY,      ///< Mount lacks a sector writer.
+    MINIX_UNCLEAN,        ///< Volume state prevents writes.
+    MINIX_NO_SPACE,       ///< No free inode or data zone.
+    MINIX_LIMIT,          ///< Operation exceeds a file or directory limit.
+    MINIX_EXISTS,         ///< Name already exists.
+    MINIX_INVALID,        ///< Invalid directory operation.
+    MINIX_BUSY,           ///< Directory is still in use.
+    MINIX_NOT_EMPTY,      ///< Directory contains children.
+    MINIX_TOO_MANY_LINKS, ///< Directory link count would overflow.
 };
 
+/**
+ * @brief Read one 512-byte logical sector.
+ *
+ * @param[in] sector Zero-based device sector number.
+ * @param[out] destination Buffer with room for 512 bytes.
+ * @return Nonzero on a complete transfer, zero on failure.
+ */
 typedef uint16_t (*minix_sector_reader)(uint16_t sector, void *destination);
+/**
+ * @brief Write one 512-byte logical sector.
+ *
+ * @param[in] sector Zero-based device sector number.
+ * @param[in] source Buffer containing 512 bytes.
+ * @return Nonzero on a complete transfer, zero on failure.
+ */
 typedef uint16_t (*minix_sector_writer)(uint16_t sector, const void *source);
 
+/**
+ * @brief Host representation of a decoded MINIX V1 disk inode.
+ */
 struct minix_inode {
-    uint16_t number;
-    uint16_t mode;
-    uint32_t size;
-    uint16_t zones[9];
-    uint8_t links; /**< Number of on-disk directory references. */
-    uint8_t gid;   /**< Group ID stored in the V1 inode. */
-    uint16_t uid;  /**< Owner ID stored in the V1 inode. */
-    uint32_t modified; /**< Modification time stored in the V1 inode. */
+    uint16_t number;   ///< One-based inode number.
+    uint16_t mode;     ///< File type and access bits.
+    uint32_t size;     ///< Logical length in bytes.
+    uint16_t zones[9]; ///< Seven direct zones, one indirect and one double-indirect root.
+    uint8_t links;     ///< Directory link count.
+    uint8_t gid;       ///< Owning group ID.
+    uint16_t uid;      ///< Owning user ID.
+    uint32_t modified; ///< Modification time in seconds since the Unix epoch.
 };
 
+/**
+ * @brief Mounted volume geometry with separate data and bitmap caches.
+ */
 struct minix_volume {
-    minix_sector_reader read_sector;
-    minix_sector_writer write_sector;
-    uint16_t device_blocks;
-    uint16_t cached;
-    uint16_t cached_bitmap_sector;
-    uint16_t inode_count;
-    uint16_t zone_count;
-    uint16_t zone_map;
-    uint16_t inode_table;
-    uint16_t first_data;
-    uint16_t state;
-    uint32_t max_size;
-    struct minix_inode open_inode;
-    uint8_t buffer[MINIX_BLOCK_SIZE];
-    uint8_t bitmap[MINIX_BLOCK_SIZE / 2u];
+    minix_sector_reader read_sector;  ///< Reads one 512-byte sector.
+    minix_sector_writer write_sector; ///< Optional writer for one 512-byte sector.
+    uint16_t device_blocks;           ///< Device capacity in 1 KiB blocks.
+    uint16_t cached;                  ///< Block in buffer, or UINT16_MAX if invalid.
+    uint16_t cached_bitmap_sector;    ///< Sector in bitmap, or UINT16_MAX if invalid.
+    uint16_t inode_count;             ///< Number of disk inodes.
+    uint16_t zone_count;              ///< Upper bound on zone numbers.
+    uint16_t zone_map;                ///< First zone bitmap block.
+    uint16_t inode_table;             ///< First inode table block.
+    uint16_t first_data;              ///< Lowest allocatable data zone.
+    uint16_t state;                   ///< Cached superblock state bits.
+    uint32_t max_size;                ///< Maximum file size in bytes.
+    struct minix_inode open_inode; ///< Streaming inode cache, cleared by setting its number to zero.
+    uint8_t buffer[MINIX_BLOCK_SIZE];      ///< Cached data or metadata block.
+    uint8_t bitmap[MINIX_BLOCK_SIZE / 2u]; ///< Separate sector for allocation checks.
 };
 
+/**
+ * @brief VFS callbacks for a mounted MINIX V1 volume.
+ */
 extern const struct vfs_driver minix_vfs_driver;
 
 /**
- * Open a MINIX V1 volume with 30-byte directory names and 1 KiB zones.
- * @param sectors Device capacity in 512-byte sectors.
- * @param read_sector Returns one on success or zero on failure.
- * @param write_sector Writes one sector and returns one on success. Use zero
- *        to open the volume for reading.
- * @return The mount status. Use the volume after a successful mount.
+ * @brief Validate and open a MINIX V1 volume with 30-byte names and 1 KiB
+ * zones.
+ *
+ * @param[out] volume Caller-owned volume state and sector cache.
+ * @param[in] sectors Device capacity in 512-byte sectors.
+ * @param[in] read_sector Callback for one sector. Nonzero signals success.
+ * @param[in] write_sector Optional single-sector write callback. Null selects
+ *     read-only access.
+ * @return MINIX_OK on success or a mount error. Use the volume only after
+ *     success.
  */
 enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
                               minix_sector_reader read_sector, minix_sector_writer write_sector);
 
 /**
- * Resolve an absolute path from the root inode. A trailing slash requires
- * a directory.
- * @param inode Receives the inode on success.
+ * @brief Resolve an absolute path starting at the volume root.
+ *
+ * @param[in,out] volume Mounted volume and its cache.
+ * @param[in] path NUL-terminated path. A trailing slash requires a directory.
+ * @param[out] inode Resolved inode on success.
+ * @return MINIX_OK on success or a lookup error.
  */
 enum minix_status minix_lookup(struct minix_volume *volume, const char *path,
                                struct minix_inode *inode);
 
 /**
- * Copy the next occupied directory entry.
- * @param position Start at zero and retain the updated position between calls.
- * @return MINIX_END when the directory is exhausted.
+ * @brief Read the next occupied directory entry.
+ *
+ * @param[in,out] volume Mounted volume and its cache.
+ * @param[in] directory Directory inode on that volume.
+ * @param[in,out] position Entry cursor. Start at zero and reuse the updated
+ *     value.
+ * @param[out] entry Copied entry on success.
+ * @return MINIX_OK with an entry, MINIX_END at the end, or a filesystem error.
  */
 enum minix_status minix_next(struct minix_volume *volume,
                              const struct minix_inode *directory, uint32_t *position,
                              struct vfs_dirent *entry);
 
 /**
- * Read from a regular file up to the next block boundary or end of file.
- * @param data Receives bytes valid until the next operation on the volume.
- * @param count Receives the number of bytes available at the given position.
- * @return MINIX_END when the position is at or beyond the end of the file.
+ * @brief Borrow a portion of a regular file up to EOF or the next block
+ * boundary.
+ *
+ * @param[in,out] volume Mounted volume providing the read buffer.
+ * @param[in] inode Regular file on that volume.
+ * @param[in] position Starting byte offset.
+ * @param[out] data Borrowed bytes valid until the next operation on the
+ *     volume.
+ * @param[out] count Number of bytes available at data.
+ * @return MINIX_OK on success, MINIX_END at or beyond EOF, or a filesystem
+ *     error.
  */
 enum minix_status minix_read(struct minix_volume *volume, const struct minix_inode *inode,
                              uint32_t position, const uint8_t **data, uint16_t *count);
 
 /**
- * Append up to 1 KiB to a regular file, creating it if necessary. Serialize
- * access and look up the parent directory again after an append.
- * @param directory Parent directory from this volume.
- * @param name One filename component.
- * @param data Bytes to append. Keep them outside the volume buffer.
- * @param count Number of bytes. Zero creates an empty file if absent.
- * @return The append status. After an I/O failure, reopen the volume and
- *         check its state before attempting another write.
+ * @brief Append at most one block, creating the file if necessary.
+ *
+ * @param[in,out] volume Writable volume under serialized access.
+ * @param[in] directory Parent inode. Look it up again after appending.
+ * @param[in] name Single filename component.
+ * @param[in] data Source bytes outside the volume buffer.
+ * @param[in] count Byte count up to MINIX_BLOCK_SIZE. Zero creates an empty
+ *     file when absent.
+ * @return MINIX_OK on success or a filesystem error. After an I/O failure,
+ *     remount and check the volume before another write.
  */
 enum minix_status minix_append(struct minix_volume *volume, const struct minix_inode *directory,
                                 const char *name, const uint8_t *data, uint16_t count);

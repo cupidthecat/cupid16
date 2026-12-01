@@ -1,25 +1,58 @@
 /**
- * @file exec.c
+ * @file Kernel/exec.c
  * @brief Loads real-mode executable segments and builds the initial stack.
  */
 #include "exec.h"
 #include "arena.h"
 #include "process.h"
 
+/**
+ * @brief Base executable header length in bytes.
+ */
 #define HEADER_SIZE 32u
 /**
  * @brief Header length in bytes for near executables with relocations.
  */
 #define RELOCATION_HEADER_SIZE 48u
+/**
+ * @brief Header length in bytes with far text and packed sizes.
+ */
 #define EXTENDED_HEADER_SIZE 64u
+/**
+ * @brief Total length and distance ranges used by the packed decoder.
+ */
 #define PACKED_TABLE_SIZE 52u
+/**
+ * @brief Prefix index terminating a packed section.
+ */
 #define PACKED_END 16u
+/**
+ * @brief Prefix index introducing a literal run.
+ */
 #define PACKED_LITERALS 17u
+/**
+ * @brief Byte capacity for arguments assembled by the monitor.
+ */
 #define STARTUP_SIZE 112u
+/**
+ * @brief Bytes required for argc and two empty vector terminators.
+ */
 #define MIN_STARTUP_SIZE 6u
+/**
+ * @brief Default heap reservation in bytes.
+ */
 #define DEFAULT_HEAP 4096u
+/**
+ * @brief Default stack reservation in bytes.
+ */
 #define DEFAULT_STACK 4096u
+/**
+ * @brief Minimum stack headroom in bytes during image validation.
+ */
 #define STACK_FLOOR 256u
+/**
+ * @brief Maximum byte extent accepted for the near data allocation.
+ */
 #define DATA_LIMIT 0xfff0ul
 
 /**
@@ -67,48 +100,107 @@ struct aout_image {
     uint16_t stack_hint; ///< Stack reservation passed to the program in DX.
 };
 
+/**
+ * @brief Location of the startup bytes to copy into a new image.
+ */
 struct startup_source {
-    const uint8_t *near_data;
-    uint16_t segment;
-    uint16_t offset;
-    uint16_t length;
+    const uint8_t *near_data; ///< Kernel buffer, or null to copy from application memory.
+    uint16_t segment;         ///< Source segment when near_data is null.
+    uint16_t offset;          ///< Byte offset within the source segment.
+    uint16_t length;          ///< Size of the packed startup block in bytes.
 };
 
-/** @brief Backward input cursor over one packed segment. */
+/**
+ * @brief Backward input cursor over one packed segment.
+ */
 struct packed_input {
-    struct vfs_table *table;  /**< Table holding the executable open. */
-    uint32_t start;          /**< Offset of the segment in the file. */
-    uint16_t descriptor;     /**< Executable descriptor in the table. */
-    uint16_t remaining;      /**< Unconsumed bytes, including the current window. */
-    uint16_t buffered;       /**< Unconsumed bytes in the transfer buffer. */
-    uint8_t bits;            /**< Partial bit byte ending in a marker bit. */
-    enum exec_status status; /**< First input error, or EXEC_OK. */
+    struct vfs_table *table; ///< Table holding the executable open.
+    uint32_t start;          ///< Offset of the segment in the file.
+    uint16_t descriptor;     ///< Executable descriptor in the table.
+    uint16_t remaining;      ///< Unconsumed bytes, including the current window.
+    uint16_t buffered;       ///< Unconsumed bytes in the transfer buffer.
+    uint8_t bits;            ///< Partial bit byte ending in a marker bit.
+    enum exec_status status; ///< First input error, or EXEC_OK.
 };
 
-/** @brief One range of lengths or distances in the packed segment. */
+/**
+ * @brief One range of lengths or distances in the packed segment.
+ */
 struct packed_range {
-    uint16_t first; /**< First value, or zero if outside the segment range. */
-    uint8_t width;  /**< Extra bits that select a value within the range. */
+    uint16_t first; ///< First value, or zero if outside the segment range.
+    uint8_t width;  ///< Extra bits that select a value within the range.
 };
 
+/**
+ * @brief Copy kernel bytes to a segmented destination.
+ *
+ * @param[in] segment Destination segment address.
+ * @param[in] offset Destination byte offset.
+ * @param[in] data Kernel source buffer.
+ * @param[in] count Number of bytes to copy.
+ */
 extern void exec_copy_to(uint16_t segment, uint16_t offset, const void *data, uint16_t count);
+/**
+ * @brief Copy bytes from a segmented source into kernel memory.
+ *
+ * @param[out] data Kernel destination buffer.
+ * @param[in] segment Source segment.
+ * @param[in] offset Source byte offset.
+ * @param[in] count Number of bytes to copy.
+ */
 extern void exec_copy_from(void *data, uint16_t segment, uint16_t offset, uint16_t count);
+/**
+ * @brief Copy between disjoint segmented byte ranges.
+ *
+ * @param[in] destination Destination segment.
+ * @param[in] destination_offset Destination byte offset.
+ * @param[in] source Source segment.
+ * @param[in] source_offset Source byte offset.
+ * @param[in] count Number of bytes to copy.
+ */
 extern void exec_copy_between(uint16_t destination, uint16_t destination_offset,
                               uint16_t source, uint16_t source_offset, uint16_t count);
+/**
+ * @brief Zero a segment starting at offset zero.
+ *
+ * @param[in] segment Destination segment address.
+ * @param[in] count Number of bytes to clear.
+ */
 extern void exec_clear(uint16_t segment, uint16_t count);
 
+/**
+ * @brief Shared staging buffer for image reads, decoding and relocation.
+ */
 static uint8_t transfer[512];
 
+/**
+ * @brief Decode a two-byte executable field.
+ *
+ * @param[in] field First byte of a little-endian image field.
+ * @return Unsigned field value.
+ */
 static uint16_t get_word(const uint8_t *field)
 {
     return field[0] | ((uint16_t)field[1] << 8);
 }
 
+/**
+ * @brief Decode a four-byte executable field.
+ *
+ * @param[in] field First byte of a little-endian image field.
+ * @return Unsigned field value.
+ */
 static uint32_t get_long(const uint8_t *field)
 {
     return get_word(field) | ((uint32_t)get_word(field + 2) << 16);
 }
 
+/**
+ * @brief Encode a two-byte executable field.
+ *
+ * @param[out] field Destination for the little-endian word.
+ * @param[in] value Value to encode.
+ */
 static void set_word(uint8_t *field, uint16_t value)
 {
     field[0] = (uint8_t)value;
@@ -203,7 +295,16 @@ static uint16_t decode_header(const uint8_t *header, uint16_t argument_bytes,
     return 1;
 }
 
-/** Build argc, the argv offsets, a null environment pointer, and the strings. */
+/**
+ * @brief Build argc, the argv offsets, a null environment pointer, and the
+ * strings.
+ *
+ * @param[in] argc Number of argument strings, including the executable name.
+ * @param[in] argv Array of argc null-terminated strings.
+ * @param[out] startup Destination for STARTUP_SIZE bytes.
+ * @return Packed size in bytes, or zero if the arguments exceed the loader
+ *     limits.
+ */
 static uint16_t build_startup(uint16_t argc, const char *const *argv, uint8_t *startup)
 {
     uint16_t index;
@@ -230,6 +331,15 @@ static uint16_t build_startup(uint16_t argc, const char *const *argv, uint8_t *s
     return used;
 }
 
+/**
+ * @brief Read the entire requested range before interpreting an image field.
+ *
+ * @param[in,out] table Mounted file table containing the executable.
+ * @param[in] descriptor Open executable at the current file position.
+ * @param[out] buffer Buffer with room for size bytes.
+ * @param[in] size Required byte count.
+ * @return EXEC_OK, EXEC_BAD_IMAGE on early EOF, or EXEC_IO on failure.
+ */
 static enum exec_status read_exact(struct vfs_table *table, uint16_t descriptor,
                                    uint8_t *buffer, uint16_t size)
 {
@@ -247,6 +357,15 @@ static enum exec_status read_exact(struct vfs_table *table, uint16_t descriptor,
     return EXEC_OK;
 }
 
+/**
+ * @brief Copy an uncompressed executable section into its allocated segment.
+ *
+ * @param[in,out] table Mounted file table containing the executable.
+ * @param[in] descriptor Open executable at the current file position.
+ * @param[in] segment Destination segment address.
+ * @param[in] size Unpacked length in bytes.
+ * @return EXEC_OK on success, or a loader error.
+ */
 static enum exec_status load_raw(struct vfs_table *table, uint16_t descriptor,
                                  uint16_t segment, uint16_t size)
 {
@@ -267,7 +386,13 @@ static enum exec_status load_raw(struct vfs_table *table, uint16_t descriptor,
     return EXEC_OK;
 }
 
-/** @brief Fills the scratch window immediately before the backward input cursor. */
+/**
+ * @brief Fills the scratch window immediately before the backward input
+ * cursor.
+ *
+ * @param[in,out] input Backward input cursor and sticky decoder status.
+ * @return Available byte count, or zero on failure.
+ */
 static uint16_t packed_window(struct packed_input *input)
 {
     uint16_t count;
@@ -294,6 +419,12 @@ static uint16_t packed_window(struct packed_input *input)
     return input->buffered;
 }
 
+/**
+ * @brief Consume the next byte in backward decoding order.
+ *
+ * @param[in,out] input Backward input cursor and sticky decoder status.
+ * @return Byte read, or zero when the input reports an error.
+ */
 static uint8_t packed_byte(struct packed_input *input)
 {
     if (packed_window(input) == 0) {
@@ -303,7 +434,12 @@ static uint8_t packed_byte(struct packed_input *input)
     return transfer[--input->buffered];
 }
 
-/** @brief Reads a bit, using the marker to detect an exhausted bit byte. */
+/**
+ * @brief Reads a bit, using the marker to detect an exhausted bit byte.
+ *
+ * @param[in,out] input Backward input cursor and sticky decoder status.
+ * @return Decoded bit. Consult the input status for a read error.
+ */
 static uint16_t packed_bit(struct packed_input *input)
 {
     uint8_t value = input->bits;
@@ -317,6 +453,13 @@ static uint16_t packed_bit(struct packed_input *input)
     return value >> 7;
 }
 
+/**
+ * @brief Read a packed value of up to 15 bits.
+ *
+ * @param[in,out] input Backward input cursor and sticky decoder status.
+ * @param[in] count Field width in bits.
+ * @return Decoded unsigned value. Consult the input status for a read error.
+ */
 static uint16_t packed_bits(struct packed_input *input, uint16_t count)
 {
     uint16_t value = 0;
@@ -331,7 +474,12 @@ static uint16_t packed_bits(struct packed_input *input, uint16_t count)
     return value;
 }
 
-/** @brief Reads the lengths table and the three distance tables. */
+/**
+ * @brief Reads the lengths table and the three distance tables.
+ *
+ * @param[in,out] input Backward input cursor and sticky decoder status.
+ * @param[out] ranges Destination for PACKED_TABLE_SIZE entries.
+ */
 static void packed_ranges(struct packed_input *input, struct packed_range *ranges)
 {
     uint32_t first = 1;
@@ -349,6 +497,13 @@ static void packed_ranges(struct packed_input *input, struct packed_range *range
     }
 }
 
+/**
+ * @brief Decode the extra bits for a length or distance range.
+ *
+ * @param[in,out] input Backward input cursor and sticky decoder status.
+ * @param[in] range Range base and extra-bit width.
+ * @return Base plus extra bits, or zero if the range overflows.
+ */
 static uint16_t packed_value(struct packed_input *input, const struct packed_range *range)
 {
     uint16_t extra = packed_bits(input, range->width);
@@ -362,6 +517,15 @@ static uint16_t packed_value(struct packed_input *input, const struct packed_ran
     return range->first + extra;
 }
 
+/**
+ * @brief Copy literal bytes backward into the unfilled output range.
+ *
+ * @param[in,out] input Backward input cursor and sticky decoder status.
+ * @param[in] segment Destination segment address.
+ * @param[in] end Exclusive destination end offset.
+ * @param[in] length Number of literal bytes.
+ * @return EXEC_OK on success, or a loader error.
+ */
 static enum exec_status copy_literals(struct packed_input *input, uint16_t segment,
                                       uint16_t end, uint16_t length)
 {
@@ -384,7 +548,15 @@ static enum exec_status copy_literals(struct packed_input *input, uint16_t segme
     return EXEC_OK;
 }
 
-/** @brief Expands a match in backward steps that keep source and destination disjoint. */
+/**
+ * @brief Expands a match in backward steps that keep source and destination
+ * disjoint.
+ *
+ * @param[in] segment Destination segment address.
+ * @param[in] end Exclusive destination end offset.
+ * @param[in] length Number of bytes to reproduce.
+ * @param[in] distance Positive distance in bytes to previously decoded output.
+ */
 static void copy_match(uint16_t segment, uint16_t end, uint16_t length, uint16_t distance)
 {
     uint16_t chunk;
@@ -406,7 +578,8 @@ static void copy_match(uint16_t segment, uint16_t end, uint16_t length, uint16_t
  *
  * @param[in,out] input File bounds and backward input cursor.
  * @param[in] segment Destination segment, separate from kernel memory.
- * @param[in] size Required output length. The destination holds at least this many bytes.
+ * @param[in] size Required output length. The destination holds at least this
+ *     many bytes.
  * @return EXEC_OK after consuming the stream and producing exactly size bytes.
  */
 static enum exec_status unpack_segment(struct packed_input *input, uint16_t segment, uint16_t size)
@@ -481,6 +654,16 @@ static enum exec_status unpack_segment(struct packed_input *input, uint16_t segm
     }
 }
 
+/**
+ * @brief Load a raw section or expand its packed representation.
+ *
+ * @param[in,out] table Mounted file table containing the executable.
+ * @param[in] descriptor Open executable at the current file position.
+ * @param[in] segment Destination segment address.
+ * @param[in] size Unpacked length in bytes.
+ * @param[in] stored Packed byte length, or zero for raw storage.
+ * @return EXEC_OK on success, or a loader error.
+ */
 static enum exec_status load_segment(struct vfs_table *table, uint16_t descriptor,
                                      uint16_t segment, uint16_t size, uint16_t stored)
 {
@@ -503,7 +686,8 @@ static enum exec_status load_segment(struct vfs_table *table, uint16_t descripto
 }
 
 /**
- * @brief Replace segment words in one initialized section with their load addresses.
+ * @brief Replace segment words in one initialized section with their load
+ * addresses.
  *
  * @param[in,out] table Descriptor table for the open executable.
  * @param[in] descriptor File positioned at the first relocation for this section.
@@ -554,6 +738,13 @@ static enum exec_status relocate_section(struct vfs_table *table, uint16_t descr
     return EXEC_OK;
 }
 
+/**
+ * @brief Read a near word from the initial application stack.
+ *
+ * @param[in] image Prepared image containing the startup block.
+ * @param[in] offset Byte offset relative to the startup block.
+ * @return Word at the requested position.
+ */
 static uint16_t startup_word(const struct exec_image *image, uint16_t offset)
 {
     uint16_t value;
@@ -562,7 +753,15 @@ static uint16_t startup_word(const struct exec_image *image, uint16_t offset)
     return value;
 }
 
-/** Find the last terminated string boundary without copying the whole block to the kernel. */
+/**
+ * @brief Find the last terminated string boundary without copying the whole
+ * block to the kernel.
+ *
+ * @param[in] image Prepared image containing the startup block.
+ * @param[in] first First startup byte to search.
+ * @param[in] end Exclusive end of the startup range.
+ * @return Offset of the last terminator, or zero if none was found.
+ */
 static uint16_t last_terminator(const struct exec_image *image, uint16_t first, uint16_t end)
 {
     uint16_t count;
@@ -583,7 +782,14 @@ static uint16_t last_terminator(const struct exec_image *image, uint16_t first, 
     return 0;
 }
 
-/** Check the two vectors and turn their relative string offsets into near pointers. */
+/**
+ * @brief Check the two vectors and turn their relative string offsets into
+ * near pointers.
+ *
+ * @param[in] image Prepared image containing the startup block.
+ * @param[in] length Byte length of the packed startup block.
+ * @return One on success, zero for a malformed startup block.
+ */
 static uint16_t rebase_startup(const struct exec_image *image, uint16_t length)
 {
     uint16_t argc = startup_word(image, 0);
@@ -647,7 +853,8 @@ static void release_image(const struct exec_image *image) {
  * @param[in,out] table Descriptor table containing the executable.
  * @param[in] descriptor Open file positioned at its header.
  * @param[in] source Argument and environment block to copy into the new stack.
- * @param[out] image Receives the allocated segments and initial registers on success.
+ * @param[out] image Receives the allocated segments and initial registers on
+ *     success.
  * @return EXEC_OK on success, or the error that prevented loading. A failed
  * load releases all allocations made for this image.
  */

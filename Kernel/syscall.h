@@ -1,43 +1,82 @@
+/**
+ * @file syscall.h
+ * @brief Defines the descriptor table and memory bounds used during system calls.
+ */
+
 #ifndef CUPID16_SYSCALL_H
 #define CUPID16_SYSCALL_H
 
 #include "vfs.h"
 
+/**
+ * @brief Descriptor slots per application, including the standard streams.
+ */
 #define APP_FD_COUNT (VFS_DESCRIPTOR_COUNT + 3u)
 
+/**
+ * @brief Binding from a process descriptor to its backing resource.
+ */
 struct app_descriptor {
-    uint8_t kind;
-    uint8_t slot;
+    uint8_t kind; ///< Resource kind.
+    uint8_t slot; ///< Shared table index for files and pipes.
 };
 
+/**
+ * @brief Per-process pathname, descriptor and near-memory state.
+ */
 struct syscall_state {
-    struct app_descriptor descriptors[APP_FD_COUNT];
-    uint16_t cwd;
-    uint16_t data_segment;
-    uint16_t data_extent;
-    uint16_t heap_floor;
-    uint16_t heap_ceiling;
-    uint16_t program_break;
+    struct app_descriptor descriptors[APP_FD_COUNT]; ///< Bindings indexed by application descriptor.
+    uint16_t cwd;                  ///< Working directory inode.
+    uint16_t data_segment;         ///< Segment allowed for user buffers.
+    uint16_t data_extent;          ///< Data allocation size in bytes.
+    uint16_t heap_floor;           ///< Lowest permitted program break.
+    uint16_t heap_ceiling;         ///< Upper limit reserved for the stack.
+    uint16_t program_break;        ///< First byte beyond the current heap.
 };
 
+/**
+ * @brief Borrowed syscall state of the process selected to run.
+ */
 extern struct syscall_state *syscall_active;
 
 /**
- * Give a foreground application its own descriptor table on the same volume.
- * @param scratch Kernel buffer with at least 512 bytes, borrowed until exit.
+ * @brief Initialize the root process's standard streams and backing file
+ * tables.
+ *
+ * @param[in] mount Mounted source of the driver and volume references.
+ * @param[in] scratch Kernel buffer of at least 512 bytes, borrowed until group
+ *     exit.
  */
 void syscall_begin(const struct vfs_table *mount, uint8_t *scratch);
 
-/** Set the new application's data and heap bounds without changing its open files. */
+/**
+ * @brief Set data bounds and reset the break for a newly installed image.
+ *
+ * @param[in] segment Data segment of the active process.
+ * @param[in] extent Allocated bytes in that segment.
+ * @param[in] data_end First offset after initialized data and BSS.
+ * @param[in] heap_limit Exclusive upper boundary reserved for the application
+ *     stack.
+ */
 void syscall_set_memory(uint16_t segment, uint16_t extent, uint16_t data_end, uint16_t heap_limit);
 
-/** Inherit handles with shared positions and a private descriptor table. */
+/**
+ * @brief Copy descriptor bindings and retain their shared file positions and
+ * endpoints.
+ *
+ * @param[out] child Private syscall state for the new child.
+ * @param[in] segment Base segment of the child's copied data.
+ */
 void syscall_clone(struct syscall_state *child, uint16_t segment);
 
-/** Close the current process's remaining descriptors. */
+/**
+ * @brief Drop all descriptors still held by the active process.
+ */
 void syscall_close_all(void);
 
-/** Detach the backing volume after the foreground group finishes. */
+/**
+ * @brief Detach the backing volume after the foreground group finishes.
+ */
 void syscall_end(void);
 
 #endif

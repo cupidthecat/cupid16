@@ -1,23 +1,40 @@
+/**
+ * @file Kernel/arena.c
+ * @brief Allocates fixed and movable blocks from conventional memory.
+ */
+
 #include "arena.h"
 
-/* The loader, kernel, stack, and BIOS tables occupy lower addresses. */
+/**
+ * @brief First allocatable paragraph above the BIOS, loader and kernel stack.
+ */
 #define FIRST_SEGMENT 0x2000u
+/**
+ * @brief Number of 16-byte paragraphs in one KiB.
+ */
 #define PARAGRAPHS_PER_KIB 64u
+/**
+ * @brief Conventional memory ceiling below video memory, in KiB.
+ */
 #define CONVENTIONAL_LIMIT_KIB 640u
+/**
+ * @brief Paragraphs in a full 64 KiB real-mode segment.
+ */
 #define MAX_SEGMENT_PARAGRAPHS 4096u
 
-/* Live blocks are sorted by segment. Free space is represented by the gaps. */
 struct arena kernel_arena;
 
+/**
+ * @brief Move a block toward lower memory starting at offset zero in both
+ * segments.
+ *
+ * @param[in] destination Destination segment.
+ * @param[in] source Source segment.
+ * @param[in] paragraphs Number of 16-byte paragraphs to copy.
+ */
 extern void arena_move_paragraphs(uint16_t destination, uint16_t source,
                                   uint16_t paragraphs);
 
-/*
- * SYNOPSIS:    Set the arena limit from the BIOS conventional-memory report.
- * PASS:        arena            - arena to initialize
- *              conventional_kib - usable memory below the video range
- * STRATEGY:    Reserve everything below the end of the kernel stack segment.
- */
 void arena_init(struct arena *arena, uint16_t conventional_kib)
 {
     if (conventional_kib > CONVENTIONAL_LIMIT_KIB) {
@@ -31,9 +48,13 @@ void arena_init(struct arena *arena, uint16_t conventional_kib)
     arena->last_handle = 0;
 }
 
-/*
- * SYNOPSIS:    Find the first gap large enough for an allocation.
- * RETURN:      Base segment and insertion index, or zero if no gap fits.
+/**
+ * @brief Find the first free run large enough for a block.
+ *
+ * @param[in] arena Arena with blocks in segment order.
+ * @param[in] paragraphs Required contiguous paragraphs.
+ * @param[out] insertion Block index at which to insert the allocation.
+ * @return Base segment, or zero when no gap fits.
  */
 static uint16_t find_gap(const struct arena *arena, uint16_t paragraphs,
                          uint16_t *insertion)
@@ -52,9 +73,14 @@ static uint16_t find_gap(const struct arena *arena, uint16_t paragraphs,
     return paragraphs <= arena->end_segment - segment ? segment : 0;
 }
 
-/*
- * SYNOPSIS:    Insert a block in segment order.
- * STRATEGY:    Retry a fragmented movable request after compacting the arena.
+/**
+ * @brief Insert a fixed or movable allocation in segment order.
+ *
+ * @param[in,out] arena Arena under exclusive access.
+ * @param[in] paragraphs Size in paragraphs, at most 4096.
+ * @param[in] owner Nonzero allocation owner.
+ * @param[in] handle Zero for a fixed block, otherwise its new movable handle.
+ * @return Base segment, or zero on failure.
  */
 static uint16_t allocate(struct arena *arena, uint16_t paragraphs, uint16_t owner,
                          arena_handle handle)
@@ -88,17 +114,17 @@ static uint16_t allocate(struct arena *arena, uint16_t paragraphs, uint16_t owne
     return segment;
 }
 
-/*
- * SYNOPSIS:    Reserve a contiguous run of fixed paragraphs.
- * PASS:        paragraphs - count of 16-byte paragraphs, at most 4096
- *              owner      - nonzero owner identifier
- * RETURN:      Base segment, or zero if the request cannot be satisfied.
- */
 uint16_t arena_alloc(struct arena *arena, uint16_t paragraphs, uint16_t owner)
 {
     return allocate(arena, paragraphs, owner, 0);
 }
 
+/**
+ * @brief Remove one entry and shift later entries down.
+ *
+ * @param[in,out] arena Arena containing the block.
+ * @param[in] block Entry within the arena's live block array.
+ */
 static void remove_block(struct arena *arena, struct arena_block *block)
 {
     const struct arena_block *end = arena->blocks + --arena->block_count;
@@ -109,13 +135,6 @@ static void remove_block(struct arena *arena, struct arena_block *block)
     }
 }
 
-/*
- * SYNOPSIS:    Release an owned block at its base segment.
- * PASS:        arena   - initialized arena
- *              segment - exact base of the allocation
- *              owner   - identifier supplied during allocation
- * RETURN:      One on release, zero for an invalid base or owner.
- */
 uint16_t arena_release(struct arena *arena, uint16_t segment, uint16_t owner)
 {
     struct arena_block *blocks = arena->blocks;
@@ -131,13 +150,6 @@ uint16_t arena_release(struct arena *arena, uint16_t segment, uint16_t owner)
     return 0;
 }
 
-/*
- * SYNOPSIS:    Reserve movable paragraphs and assign an owned handle.
- * PASS:        paragraphs - count of 16-byte paragraphs, at most 4096
- *              owner      - nonzero owner identifier
- * RETURN:      Handle, or zero if the request cannot be satisfied.
- * STRATEGY:    Issue each handle once per initialized arena.
- */
 arena_handle arena_alloc_movable(struct arena *arena, uint16_t paragraphs, uint16_t owner)
 {
     arena_handle handle;
@@ -153,6 +165,14 @@ arena_handle arena_alloc_movable(struct arena *arena, uint16_t paragraphs, uint1
     return handle;
 }
 
+/**
+ * @brief Look up a movable allocation by handle and owner.
+ *
+ * @param[in] arena Arena to search.
+ * @param[in] handle Nonzero movable handle.
+ * @param[in] owner Allocation owner.
+ * @return Borrowed block entry, or null if no match exists.
+ */
 static struct arena_block *find_handle(struct arena *arena, arena_handle handle,
                                        uint16_t owner)
 {
@@ -169,12 +189,6 @@ static struct arena_block *find_handle(struct arena *arena, arena_handle handle,
     return 0;
 }
 
-/*
- * SYNOPSIS:    Pin a movable block and get its current address.
- * RETURN:      Base segment, or zero for an invalid handle, wrong owner, or
- *              saturated lock count.
- * STRATEGY:    Keep the address valid until the matching unlock.
- */
 uint16_t arena_lock(struct arena *arena, arena_handle handle, uint16_t owner)
 {
     struct arena_block *block = find_handle(arena, handle, owner);
@@ -186,10 +200,6 @@ uint16_t arena_lock(struct arena *arena, arena_handle handle, uint16_t owner)
     return block->segment;
 }
 
-/*
- * SYNOPSIS:    Drop one lock on a movable block.
- * RETURN:      One if a lock was dropped, zero for an invalid request.
- */
 uint16_t arena_unlock(struct arena *arena, arena_handle handle, uint16_t owner)
 {
     struct arena_block *block = find_handle(arena, handle, owner);
@@ -201,11 +211,6 @@ uint16_t arena_unlock(struct arena *arena, arena_handle handle, uint16_t owner)
     return 1;
 }
 
-/*
- * SYNOPSIS:    Release an unlocked movable block owned by the caller.
- * RETURN:      One on release, zero if the block is locked or the handle
- *              does not belong to the caller.
- */
 uint16_t arena_release_movable(struct arena *arena, arena_handle handle, uint16_t owner)
 {
     struct arena_block *block = find_handle(arena, handle, owner);
@@ -217,12 +222,6 @@ uint16_t arena_release_movable(struct arena *arena, arena_handle handle, uint16_
     return 1;
 }
 
-/*
- * SYNOPSIS:    Pack movable blocks toward the start of the arena.
- * STRATEGY:    Walk in segment order. Fixed and locked blocks mark the
- *              boundaries of each run. Move bytes before changing the handle's
- *              segment. Callers serialize the entire operation.
- */
 void arena_compact(struct arena *arena)
 {
     uint16_t segment = FIRST_SEGMENT;
@@ -238,7 +237,6 @@ void arena_compact(struct arena *arena)
     }
 }
 
-/* RETURN: Paragraphs free across all gaps, whether or not they are adjacent. */
 uint16_t arena_available(const struct arena *arena)
 {
     uint16_t available = arena->end_segment - FIRST_SEGMENT;
@@ -250,7 +248,6 @@ uint16_t arena_available(const struct arena *arena)
     return available;
 }
 
-/* RETURN: Paragraphs in the largest contiguous gap. */
 uint16_t arena_largest(const struct arena *arena)
 {
     uint16_t segment = FIRST_SEGMENT;

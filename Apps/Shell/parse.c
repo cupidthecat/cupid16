@@ -1,10 +1,27 @@
+/**
+ * @file parse.c
+ * @brief Scans shell operators and expands quoted words into argument storage.
+ */
+
 #include "shell.h"
 
+/**
+ * @brief Test the first character of a shell variable name.
+ *
+ * @param[in] ch Input character.
+ * @return Nonzero for an ASCII letter or underscore.
+ */
 static int name_start(char ch)
 {
     return ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 }
 
+/**
+ * @brief Test a character after the start of a variable name.
+ *
+ * @param[in] ch Input character.
+ * @return Nonzero for an ASCII letter, digit or underscore.
+ */
 static int name_byte(char ch)
 {
     return name_start(ch) || (ch >= '0' && ch <= '9');
@@ -22,13 +39,25 @@ size_t shell_name(const char *text)
     return length;
 }
 
+/**
+ * @brief Recognize unquoted token separators and operators.
+ *
+ * @param[in] ch Input character.
+ * @return Nonzero at a token boundary.
+ */
 static int word_boundary(char ch)
 {
     return ch == 0 || ch == ' ' || ch == '\t' || ch == '|' || ch == '&' ||
            ch == ';' || ch == '<' || ch == '>';
 }
 
-/** Keep quoted or escaped operators inside their word. */
+/**
+ * @brief Keep quoted or escaped operators inside their word.
+ *
+ * @param[in] text Null-terminated input string.
+ * @return Borrowed pointer just past the word, or null for an incomplete quote
+ *     or escape.
+ */
 static const char *word_end(const char *text)
 {
     char quote = 0;
@@ -144,6 +173,14 @@ const struct token *shell_pipeline(const struct token *token, struct pipeline *p
     } while (1);
 }
 
+/**
+ * @brief Append a byte and advance the output cursor.
+ *
+ * @param[in] ch Input character.
+ * @param[in,out] out Next writable byte in the expansion buffer.
+ * @param[in] limit Exclusive upper bound of the expansion buffer.
+ * @return One on success, zero if the expansion cannot fit.
+ */
 static int put(char ch, char **out, const char *limit)
 {
     if (*out == limit) {
@@ -153,6 +190,14 @@ static int put(char ch, char **out, const char *limit)
     return 1;
 }
 
+/**
+ * @brief Append a variable's value without its terminator.
+ *
+ * @param[in] text Value to copy, or null for an unset variable.
+ * @param[in,out] out Next writable byte in the expansion buffer.
+ * @param[in] limit Exclusive upper bound of the expansion buffer.
+ * @return One on success, zero if the expansion cannot fit.
+ */
 static int put_value(const char *text, char **out, const char *limit)
 {
     while (*text != 0) {
@@ -163,6 +208,14 @@ static int put_value(const char *text, char **out, const char *limit)
     return 1;
 }
 
+/**
+ * @brief Append the unsigned decimal spelling of a shell value.
+ *
+ * @param[in] value Number to append.
+ * @param[in,out] out Next writable byte in the expansion buffer.
+ * @param[in] limit Exclusive upper bound of the expansion buffer.
+ * @return One on success, zero if the expansion cannot fit.
+ */
 static int put_number(unsigned value, char **out, const char *limit)
 {
     char digits[6];
@@ -176,7 +229,17 @@ static int put_number(unsigned value, char **out, const char *limit)
     return put_value(next, out, limit);
 }
 
-/** Expand a simple variable, positional argument, or process status. */
+/**
+ * @brief Expand a simple variable, positional argument, or process status.
+ *
+ * @param[in,out] cursor First byte after the dollar sign, advanced over the
+ *     reference.
+ * @param[in] end End of the source word.
+ * @param[in] shell Positional arguments and special values.
+ * @param[in,out] out Next writable byte in the expansion buffer.
+ * @param[in] limit Exclusive upper bound of the expansion buffer.
+ * @return One on success, zero for invalid syntax or insufficient space.
+ */
 static int parameter(const char **cursor, const char *end, const struct shell *shell,
                      char **out, const char *limit)
 {

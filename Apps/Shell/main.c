@@ -1,3 +1,8 @@
+/**
+ * @file main.c
+ * @brief Executes shell command lists, redirections, builtins and pipelines.
+ */
+
 #include "shell.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -5,33 +10,81 @@
 #include <string.h>
 #include <sys/wait.h>
 
+/**
+ * @brief Path storage including the null terminator.
+ */
 #define PATH_BYTES (CUPID16_PATH_MAX + 1u)
 
-enum builtin { EXTERNAL, ASSIGN, ECHO, TRUE, FALSE, EXIT, EXPORT, UNSET, CD, PWD };
+/**
+ * @brief Action selected from the first word after leading assignments.
+ */
+enum builtin {
+    EXTERNAL, ///< Find and execute a program.
+    ASSIGN,   ///< Install assignments without running a command.
+    ECHO,     ///< Write the arguments to standard output.
+    TRUE,     ///< Succeed without other effects.
+    FALSE,    ///< Return a failure status.
+    EXIT,     ///< Request shell termination.
+    EXPORT,   ///< Expose variables to child programs.
+    UNSET,    ///< Remove named variables.
+    CD,       ///< Change the working directory.
+    PWD       ///< Print the working directory.
+};
 
+/**
+ * @brief One expanded file redirection, retained in command order.
+ */
 struct redirect {
-    const char *path;
-    enum token_kind kind;
+    const char *path;     ///< Expanded pathname in the word buffer.
+    enum token_kind kind; ///< Input, output or append operator.
 };
 
+/**
+ * @brief Expanded arguments and redirections for one pipeline stage.
+ */
 struct command {
-    char *words[SHELL_ARGS + 1u];
-    struct redirect redirects[SHELL_REDIRECTS];
-    unsigned count, assignments, redirect_count;
+    char *words[SHELL_ARGS + 1u];               ///< Argument vector with a final null pointer.
+    struct redirect redirects[SHELL_REDIRECTS]; ///< Redirections in source order.
+    unsigned count,                             ///< Number of words.
+    assignments,                            ///< Number of leading assignments.
+    redirect_count;                         ///< Number of redirections.
 };
 
+/**
+ * @brief Cursor over a command string or buffered descriptor.
+ */
 struct reader {
-    const char *text;
-    int fd;
-    size_t next, length;
-    unsigned char block[128];
+    const char *text;         ///< Next command-string byte, or null for descriptor input.
+    int fd;                   ///< Source descriptor when text is null.
+    size_t next,              ///< Next unread byte in block.
+    length;               ///< Valid byte count in block.
+    unsigned char block[128]; ///< Buffered descriptor input.
 };
 
+/**
+ * @brief Tokens borrowing their spellings from the current input line.
+ */
 static struct token tokens[SHELL_TOKENS];
+/**
+ * @brief Expanded commands for the pipeline about to run.
+ */
 static struct command commands[SHELL_STAGES];
+/**
+ * @brief Current command line with a trailing null byte.
+ */
 static char line[SHELL_LINE_BYTES + 1u];
+/**
+ * @brief Shared storage for the current pipeline's expanded words and paths.
+ */
 static char words[SHELL_WORD_BYTES];
 
+/**
+ * @brief Compare two null-terminated strings.
+ *
+ * @param[in] first First string.
+ * @param[in] second Second string.
+ * @return Nonzero when all bytes match.
+ */
 static int equal(const char *first, const char *second)
 {
     while (*first != 0 && *first == *second) {
@@ -41,7 +94,13 @@ static int equal(const char *first, const char *second)
     return *first == *second;
 }
 
-/** Write a complete string, even if a pipe accepts it in several writes. */
+/**
+ * @brief Write a complete string, even if a pipe accepts it in several writes.
+ *
+ * @param[in] fd Destination descriptor.
+ * @param[in] text Null-terminated string to write.
+ * @return One on success, zero on failure.
+ */
 static int output(int fd, const char *text)
 {
     const char *end = text;
@@ -60,6 +119,14 @@ static int output(int fd, const char *text)
     return 1;
 }
 
+/**
+ * @brief Print a shell diagnostic to standard error.
+ *
+ * @param[in] subject Optional name to prefix to the message.
+ * @param[in] message Diagnostic text.
+ * @param[in] status Exit status for this error.
+ * @return The supplied exit status.
+ */
 static unsigned error(const char *subject, const char *message, unsigned status)
 {
     output(STDERR_FILENO, "sh: ");
@@ -72,7 +139,12 @@ static unsigned error(const char *subject, const char *message, unsigned status)
     return status;
 }
 
-/** Return a byte, -1 at EOF, or -2 on a read error. */
+/**
+ * @brief Consume one byte from the command string or input descriptor.
+ *
+ * @param[in,out] reader Input source and its current position.
+ * @return Unsigned byte, -1 at EOF, or -2 on read failure.
+ */
 static int next_byte(struct reader *reader)
 {
     ssize_t count;
@@ -81,7 +153,7 @@ static int next_byte(struct reader *reader)
         return *reader->text != 0 ? (unsigned char)*reader->text++ : -1;
     }
     if (reader->next == reader->length) {
-        /* Leave later terminal input for commands that read stdin. */
+        // Leave later terminal input for commands that read stdin.
         count = read(reader->fd, reader->block,
                      reader->fd == STDIN_FILENO ? 1u : sizeof reader->block);
         if (count <= 0) {
@@ -93,7 +165,14 @@ static int next_byte(struct reader *reader)
     return reader->block[reader->next++];
 }
 
-/** Read one complete line and drain an oversized or binary line before returning. */
+/**
+ * @brief Read one complete line and drain an oversized or binary line before
+ * returning.
+ *
+ * @param[in,out] reader Input source and its current position.
+ * @return One for a complete line, zero for invalid input, -1 at EOF, or -2 on
+ *     read failure.
+ */
 static int read_line(struct reader *reader)
 {
     size_t length = 0;
@@ -117,7 +196,14 @@ static int read_line(struct reader *reader)
     return !invalid;
 }
 
-/** Expand just the pipeline about to run, using its current environment and status. */
+/**
+ * @brief Expand just the pipeline about to run, using its current environment
+ * and status.
+ *
+ * @param[in] pipeline Parsed stages to expand.
+ * @param[in] shell Variables, arguments and status used for expansion.
+ * @return Zero if expanded words exceed the shared buffer, or one on success.
+ */
 static int expand(const struct pipeline *pipeline, const struct shell *shell)
 {
     char *out = words;
@@ -156,6 +242,13 @@ static int expand(const struct pipeline *pipeline, const struct shell *shell)
     return 1;
 }
 
+/**
+ * @brief Look up the first command word after any leading assignments.
+ *
+ * @param[in] command Expanded words, leading assignments and redirections.
+ * @return Builtin kind, ASSIGN for assignments alone, or EXTERNAL for another
+ *     program.
+ */
 static enum builtin identify(const struct command *command)
 {
     static const char *const names[] = { "echo", "true", "false", "exit", "export", "unset", "cd", "pwd" };
@@ -176,6 +269,14 @@ static enum builtin identify(const struct command *command)
     return EXTERNAL;
 }
 
+/**
+ * @brief Validate an optional exit status and request shell termination.
+ *
+ * @param[in,out] shell Shell state for this invocation.
+ * @param[in] args Null-terminated arguments beginning with the builtin name.
+ * @return Requested status, previous status if omitted, or two for invalid
+ *     arguments.
+ */
 static unsigned exit_shell(struct shell *shell, char *const args[])
 {
     const char *digit = args[1];
@@ -196,6 +297,13 @@ static unsigned exit_shell(struct shell *shell, char *const args[])
     return status;
 }
 
+/**
+ * @brief Install the leading variable assignments in order.
+ *
+ * @param[in] command Expanded words, leading assignments and redirections.
+ * @param[in] exported Nonzero to export the assigned variables.
+ * @return One on success, zero on failure.
+ */
 static int assign(const struct command *command, int exported)
 {
     unsigned index;
@@ -208,7 +316,11 @@ static int assign(const struct command *command, int exported)
     return 1;
 }
 
-/** Export the path reported by the kernel for this shell. */
+/**
+ * @brief Export the path reported by the kernel for this shell.
+ *
+ * @return One on success, zero on failure.
+ */
 static int update_pwd(void)
 {
     char value[CUPID16_PATH_MAX + 5u] = "PWD=";
@@ -216,6 +328,12 @@ static int update_pwd(void)
     return getcwd(value + 4, sizeof value - 4u) != 0 && shell_assign(value, 1);
 }
 
+/**
+ * @brief Change directory and update PWD and OLDPWD.
+ *
+ * @param[in] args Null-terminated arguments beginning with the builtin name.
+ * @return Zero on success, one on failure, or two for extra operands.
+ */
 static unsigned change_directory(char *const args[])
 {
     char old[CUPID16_PATH_MAX + 8u] = "OLDPWD=";
@@ -245,6 +363,12 @@ static unsigned change_directory(char *const args[])
     return 0;
 }
 
+/**
+ * @brief Write the absolute working directory to standard output.
+ *
+ * @param[in] args Null-terminated arguments beginning with the builtin name.
+ * @return Zero on success, one on failure, or two for extra operands.
+ */
 static unsigned print_directory(char *const args[])
 {
     char path[CUPID16_PATH_MAX + 1u];
@@ -258,7 +382,15 @@ static unsigned print_directory(char *const args[])
     return output(STDOUT_FILENO, path) && output(STDOUT_FILENO, "\n") ? 0 : 1;
 }
 
-/** Run a builtin in its current shell. Pipeline stages get their own copy. */
+/**
+ * @brief Run a builtin in its current shell. Pipeline stages get their own
+ * copy.
+ *
+ * @param[in,out] shell Shell state for this invocation.
+ * @param[in] command Expanded words, leading assignments and redirections.
+ * @param[in] kind Builtin selected for the command.
+ * @return Command exit status.
+ */
 static unsigned builtin(struct shell *shell, const struct command *command, enum builtin kind)
 {
     char *const *args = command->words + command->assignments;
@@ -299,7 +431,16 @@ static unsigned builtin(struct shell *shell, const struct command *command, enum
     }
 }
 
-/** Search PATH for a bare command name. Explicit paths go straight to execve. */
+/**
+ * @brief Search PATH for a bare command name. Explicit paths go straight to
+ * execve.
+ *
+ * @param[in] name Command name or explicit path.
+ * @param[in] args Null-terminated argument vector.
+ * @param[in] environment Null-terminated environment vector.
+ * @return 126 for an execution failure or 127 if no command was found. Success
+ *     replaces the process.
+ */
 static unsigned execute(const char *name, char *const args[], char *const environment[])
 {
     char pathname[PATH_BYTES];
@@ -341,12 +482,23 @@ static unsigned execute(const char *name, char *const args[], char *const enviro
     return failed ? error(name, "cannot execute", 126) : error(name, "command not found", 127);
 }
 
+/**
+ * @brief Select the standard stream affected by a redirection.
+ *
+ * @param[in] kind Redirection token kind.
+ * @return Standard input for input redirection, otherwise standard output.
+ */
 static int redirect_target(enum token_kind kind)
 {
     return kind == TOKEN_INPUT ? STDIN_FILENO : STDOUT_FILENO;
 }
 
-/** Apply redirections in command order after connecting any pipelines. */
+/**
+ * @brief Apply redirections in command order after connecting any pipelines.
+ *
+ * @param[in] command Expanded words, leading assignments and redirections.
+ * @return One on success, zero on failure.
+ */
 static int apply_redirects(const struct command *command)
 {
     const struct redirect *entry = command->redirects;
@@ -374,11 +526,27 @@ static int apply_redirects(const struct command *command)
     return 1;
 }
 
+/**
+ * @brief The stream was closed before builtin redirection.
+ */
 #define STREAM_CLOSED (-1)
+/**
+ * @brief No redirection has required saving this stream.
+ */
 #define STREAM_UNUSED (-2)
+/**
+ * @brief Saving the original stream failed.
+ */
 #define STREAM_ERROR (-3)
 
-/** Save a stream above the standard descriptors even if another stream is closed. */
+/**
+ * @brief Save a stream above the standard descriptors even if another stream
+ * is closed.
+ *
+ * @param[in] target Standard descriptor to preserve.
+ * @return Duplicate descriptor, STREAM_CLOSED if originally closed, or
+ *     STREAM_ERROR.
+ */
 static int save_stream(int target)
 {
     int copies[3];
@@ -398,7 +566,14 @@ static int save_stream(int target)
     return fd >= 0 ? fd : STREAM_ERROR;
 }
 
-/** Restore the shell's descriptors after running a builtin in its own process. */
+/**
+ * @brief Run a builtin and restore any redirected shell descriptors.
+ *
+ * @param[in,out] shell Shell state for this invocation.
+ * @param[in] command Expanded words, leading assignments and redirections.
+ * @param[in] kind Builtin selected for the command.
+ * @return Builtin status, or one on setup failure.
+ */
 static unsigned run_builtin(struct shell *shell, const struct command *command, enum builtin kind)
 {
     int saved[2] = {STREAM_UNUSED, STREAM_UNUSED};
@@ -435,6 +610,14 @@ static unsigned run_builtin(struct shell *shell, const struct command *command, 
     return status;
 }
 
+/**
+ * @brief Close inherited pipe endpoints after connecting standard streams.
+ *
+ * @param[in] pipes Pairs of read and write descriptors between stages.
+ * @param[in] count Number of pipe pairs.
+ * @param[in] keep_input Nonzero to retain standard input.
+ * @param[in] keep_output Nonzero to retain standard output.
+ */
 static void close_pipes(int pipes[][2], unsigned count, int keep_input, int keep_output)
 {
     unsigned pipe_index, end;
@@ -450,7 +633,15 @@ static void close_pipes(int pipes[][2], unsigned count, int keep_input, int keep
     }
 }
 
-/** Close unused pipe ends before running a stage so readers can receive EOF. */
+/**
+ * @brief Close unused pipe ends before running a stage so readers can receive
+ * EOF.
+ *
+ * @param[in,out] shell Child's copy of shell state.
+ * @param[in] stage Zero-based stage index.
+ * @param[in] count Number of stages in the pipeline.
+ * @param[in] pipes Pairs of read and write descriptors between stages.
+ */
 static _Noreturn void run_stage(struct shell *shell, unsigned stage, unsigned count, int pipes[][2])
 {
     const struct command *command = &commands[stage];
@@ -482,7 +673,14 @@ static _Noreturn void run_stage(struct shell *shell, unsigned stage, unsigned co
     _exit(execute(args[0], args, environment));
 }
 
-/** Start stages together, then reap every child and return the last stage's status. */
+/**
+ * @brief Start stages together, then reap every child and return the last
+ * stage's status.
+ *
+ * @param[in,out] shell Shell state for this invocation.
+ * @param[in] count Number of stages in the pipeline.
+ * @return Last stage's status, or a failure status if setup or wait fails.
+ */
 static unsigned run_pipeline(struct shell *shell, unsigned count)
 {
     int pipes[SHELL_STAGES - 1u][2];
@@ -500,7 +698,8 @@ static unsigned run_pipeline(struct shell *shell, unsigned count)
             return error(0, "cannot create pipe", 1);
         }
     }
-    /* Start readers first so a failed fork does not leave an upstream writer running. */
+    // Start readers first so a failed fork does not leave an upstream writer
+    // running.
     for (first = count; first != 0; --first) {
         stage = first - 1u;
         children[stage] = fork();
@@ -523,7 +722,12 @@ static unsigned run_pipeline(struct shell *shell, unsigned count)
     return status;
 }
 
-/** Check the entire list before starting a command with side effects. */
+/**
+ * @brief Check the entire list before starting a command with side effects.
+ *
+ * @param[in] token First token of the list.
+ * @return One when all pipelines parse, zero for a syntax error.
+ */
 static int valid_list(const struct token *token)
 {
     struct pipeline pipeline;
@@ -544,6 +748,11 @@ static int valid_list(const struct token *token)
     return 1;
 }
 
+/**
+ * @brief Evaluate each pipeline selected by the command-list operators.
+ *
+ * @param[in,out] shell Shell state for this invocation.
+ */
 static void execute_line(struct shell *shell)
 {
     struct pipeline pipeline;
@@ -568,6 +777,13 @@ static void execute_line(struct shell *shell)
     }
 }
 
+/**
+ * @brief Run commands from a string, script or standard input.
+ *
+ * @param[in] argc Number of command-line arguments including the shell name.
+ * @param[in] argv Null-terminated argument vector.
+ * @return Final shell status or a setup error status.
+ */
 int main(int argc, char **argv)
 {
     struct shell shell = {0};

@@ -1,3 +1,8 @@
+/**
+ * @file vfs.c
+ * @brief Resolves descriptor operations through a mounted filesystem driver.
+ */
+
 #include "vfs.h"
 
 enum vfs_status vfs_mount(struct vfs_table *table, const struct vfs_driver *driver, void *volume)
@@ -27,6 +32,13 @@ enum vfs_status vfs_unmount(struct vfs_table *table)
     return VFS_OK;
 }
 
+/**
+ * @brief Look up a live open-file slot.
+ *
+ * @param[in] table Mounted file table.
+ * @param[in] descriptor Descriptor index to check.
+ * @return Borrowed slot, or null for an invalid descriptor.
+ */
 static struct vfs_descriptor *file_at(struct vfs_table *table, uint16_t descriptor)
 {
     if (descriptor >= VFS_DESCRIPTOR_COUNT || !table->files[descriptor].used) {
@@ -97,12 +109,23 @@ enum vfs_status vfs_mkdir(struct vfs_table *table, uint16_t cwd, const char *pat
     return table->driver != 0 ? table->driver->mkdir(table->volume, cwd, path, mode) : VFS_UNMOUNTED;
 }
 
-/** @brief Holds the local table and the check for outside references during removal. */
+/**
+ * @brief Holds the local table and the check for outside references during
+ * removal.
+ */
 struct directory_use {
-    const struct vfs_table *table; /**< Table that requested the removal. */
-    vfs_inode_busy busy;          /**< Optional check for references outside the table. */
+    const struct vfs_table *table; ///< Table that requested the removal.
+    vfs_inode_busy busy;           ///< Optional check for references outside the table.
 };
 
+/**
+ * @brief Check open descriptors and caller-supplied directory references.
+ *
+ * @param[in] context Removal context containing the table and optional
+ *     callback.
+ * @param[in] inode Inode proposed for removal.
+ * @return Nonzero while the inode is referenced.
+ */
 static int directory_in_use(const void *context, uint16_t inode)
 {
     const struct directory_use *use = context;
