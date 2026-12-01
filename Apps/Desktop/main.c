@@ -1,6 +1,6 @@
 /**
  * @file main.c
- * @brief Run the desktop, compose window damage and route keyboard and pointer events.
+ * @brief Compose the desktop and route keyboard and pointer events.
  */
 #include "files.h"
 
@@ -12,21 +12,56 @@
 enum desk_bounds {
     SCREEN_WIDTH = 640,
     SCREEN_HEIGHT = 480,
-    WINDOW_LEFT = 144,
-    WINDOW_TOP = 40,
-    WINDOW_RIGHT = 632,
-    WINDOW_BOTTOM = 448,
+    WINDOW_LEFT = 4,
+    WINDOW_TOP = 32,
+    WINDOW_RIGHT = 636,
+    WINDOW_BOTTOM = 472,
     TITLE_HEIGHT = 22,
     CLOSE_SIDE = 16,
     CURSOR_WIDTH = 7,
     CURSOR_HEIGHT = 10,
     FONT_CELL = 6,
     LINE_HEIGHT = 12,
-    FILES_ROW_TOP = 44
+    FILES_ROW_TOP = 44,
+    LAUNCH_X = 13,
+    LAUNCH_Y = 9,
+    LAUNCH_WIDTH = 150,
+    LAUNCH_TITLE = 17,
+    LAUNCH_ROW = 18,
+    SHORTCUT_X = 550,
+    SHORTCUT_Y = 12,
+    SHORTCUT_WIDTH = 76,
+    SHORTCUT_HEIGHT = 36
 };
 
 /** @brief Native windows in the desktop's stacking list. */
 enum window_id { WINDOW_FILES, WINDOW_CLOCK, WINDOW_PREVIEW, WINDOW_COUNT };
+
+/** @brief Launch menu actions in display order. */
+enum launch_action { LAUNCH_FILES, LAUNCH_CLOCK, LAUNCH_EXIT, LAUNCH_COUNT };
+
+/** @brief Standard palette entries used in the desktop frame. */
+enum desk_color { INK = 0, SELECT = 1, BACKDROP = 6, PANEL = 7, SHADOW = 8, LIGHT = 15 };
+
+/** @brief Full bounds of the launcher when its menu is open. */
+static const struct video_rect launch_area = {
+    .x = LAUNCH_X,
+    .y = LAUNCH_Y,
+    .width = LAUNCH_WIDTH,
+    .height = LAUNCH_TITLE + LAUNCH_COUNT * LAUNCH_ROW + 2,
+};
+/** @brief Clickable bounds around the Files icon and its caption. */
+static const struct video_rect files_shortcut = {
+    SHORTCUT_X,
+    SHORTCUT_Y,
+    SHORTCUT_WIDTH,
+    SHORTCUT_HEIGHT,
+};
+
+/** @brief The popup's visibility and keyboard selection. */
+static uint8_t launcher_open, launch_selection;
+/** @brief The exit action ends the current desktop session. */
+static uint8_t exit_requested;
 
 /** @brief Finite set of windows hosted by this desktop process. */
 static struct video_rect bounds[WINDOW_COUNT] = {
@@ -131,19 +166,58 @@ static int intersect(struct video_rect a, struct video_rect b, struct video_rect
     return 1;
 }
 
-/** @brief Draw the launcher and keyboard shortcuts behind the windows. */
+/** @brief Draw a one-pixel bevel inside a rectangle. */
+static void bevel(const struct graphics_canvas *canvas, int16_t x, int16_t y, int16_t width,
+                  int16_t height, uint16_t upper, uint16_t lower) {
+    fill(canvas, x, y, width - 1, 1, upper);
+    fill(canvas, x, y + 1, 1, height - 2, upper);
+    fill(canvas, x, y + height - 1, width, 1, lower);
+    fill(canvas, x + width - 1, y, 1, height - 1, lower);
+}
+
+/** @brief Draw the shared popup title and leave room for its launch glyph. */
+static void paint_launch_title(const struct graphics_canvas *canvas) {
+    fill(canvas, LAUNCH_X, LAUNCH_Y, LAUNCH_WIDTH, LAUNCH_TITLE, PANEL);
+    bevel(canvas, LAUNCH_X, LAUNCH_Y, LAUNCH_WIDTH, LAUNCH_TITLE, LIGHT, SHADOW);
+    bevel(canvas, LAUNCH_X + 2, LAUNCH_Y + 2, 20, LAUNCH_TITLE - 4, LIGHT, SHADOW);
+    fill(canvas, LAUNCH_X + 7, LAUNCH_Y + 6, 10, 1, INK);
+    fill(canvas, LAUNCH_X + 7, LAUNCH_Y + 9, 10, 1, INK);
+    label(canvas, LAUNCH_X + 29, LAUNCH_Y + 5, "Cupid16", INK);
+}
+
+/** @brief Draw the backdrop, launcher title and original Files shortcut. */
 static void paint_desk(const struct graphics_canvas *canvas) {
-    fill(canvas, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 1);
-    fill(canvas, 0, 0, SCREEN_WIDTH, 32, 0);
-    fill(canvas, 0, 32, 132, 424, 3);
-    fill(canvas, 0, 456, SCREEN_WIDTH, 24, 0);
-    fill(canvas, 14, 11, 4, 12, 14);
-    label(canvas, 26, 14, "CUPID16", 15);
-    fill(canvas, 10, 64, 112, 28, 0);
-    fill(canvas, 10, 100, 112, 28, 0);
-    label(canvas, 20, 74, "F1  Files", 15);
-    label(canvas, 20, 110, "F2  Clock", 15);
-    label(canvas, 12, 465, "Tab focus   W A S D move   Z/X resize   F3 close   Esc exit", 15);
+    int16_t x = SHORTCUT_X + 24, y = SHORTCUT_Y + 1;
+    fill(canvas, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, BACKDROP);
+    paint_launch_title(canvas);
+    fill(canvas, x + 8, y, 24, 16, SELECT);
+    fill(canvas, x + 5, y + 3, 24, 16, PANEL);
+    bevel(canvas, x + 5, y + 3, 24, 16, LIGHT, INK);
+    fill(canvas, x, y + 7, 25, 15, LIGHT);
+    bevel(canvas, x, y + 7, 25, 15, PANEL, INK);
+    fill(canvas, x + 3, y + 10, 19, 1, SELECT);
+    fill(canvas, x + 3, y + 14, 16, 1, SHADOW);
+    fill(canvas, SHORTCUT_X + 21, SHORTCUT_Y + 25, 34, 10, LIGHT);
+    label(canvas, SHORTCUT_X + 23, SHORTCUT_Y + 26, "Files", INK);
+}
+
+/** @brief Draw the launcher over the window stack. */
+static void paint_launcher(const struct graphics_canvas *canvas) {
+    static const char *const items[LAUNCH_COUNT] = {"Files", "Clock", "Exit to shell"};
+    static const char *const keys[LAUNCH_COUNT] = {"F1", "F2", ""};
+    int16_t y = LAUNCH_Y + LAUNCH_TITLE;
+    unsigned item;
+
+    fill(canvas, LAUNCH_X, y, LAUNCH_WIDTH, launch_area.height - LAUNCH_TITLE, PANEL);
+    bevel(canvas, LAUNCH_X, y, LAUNCH_WIDTH, launch_area.height - LAUNCH_TITLE, LIGHT, SHADOW);
+    for (item = 0; item < LAUNCH_COUNT; ++item, y += LAUNCH_ROW) {
+        uint16_t ink = item == launch_selection ? LIGHT : INK;
+        if (item == launch_selection)
+            fill(canvas, LAUNCH_X + 1, y + 1, LAUNCH_WIDTH - 2, LAUNCH_ROW - 1, SELECT);
+        label(canvas, LAUNCH_X + 9, y + 6, items[item], ink);
+        label(canvas, LAUNCH_X + LAUNCH_WIDTH - 19, y + 6, keys[item], ink);
+    }
+    paint_launch_title(canvas);
 }
 
 /** @brief Draw a directory location, selection and its available actions. */
@@ -226,19 +300,25 @@ static void paint_preview(const struct graphics_canvas *canvas, const struct vid
 /** @brief Paint one window through its already clipped visible area. */
 static void paint_window(struct graphics_canvas canvas, uint8_t id, int focused) {
     const struct video_rect *window = &bounds[id];
-    uint16_t maximum;
+    uint16_t length, maximum;
+    int16_t close_x = window->width - CLOSE_SIDE - 4;
     const char *title = id == WINDOW_FILES ? "Files" : (id == WINDOW_CLOCK ? "Clock" : files.title);
 
     graphics_origin(&canvas, (struct graphics_point){window->x, window->y});
-    fill(&canvas, 0, 0, window->width, window->height, 0);
-    fill(&canvas, 2, 2, window->width - 4, window->height - 4, 7);
-    fill(&canvas, 2, 2, window->width - 4, 20, focused ? 11 : 8);
-    if (focused)
-        fill(&canvas, 2, 2, 4, 20, 14);
-    fill(&canvas, window->width - CLOSE_SIDE - 4, 5, CLOSE_SIDE, 14, 0);
-    label(&canvas, window->width - CLOSE_SIDE + 1, 9, "x", 15);
-    maximum = (window->width - CLOSE_SIDE - 28) / FONT_CELL;
-    filename(&canvas, 12, 9, title, maximum, focused ? 0 : 15);
+    fill(&canvas, 0, 0, window->width, window->height, PANEL);
+    bevel(&canvas, 0, 0, window->width, window->height, LIGHT, INK);
+    bevel(&canvas, 1, 1, window->width - 2, window->height - 2, LIGHT, SHADOW);
+    fill(&canvas, 2, 2, window->width - 4, TITLE_HEIGHT - 2, focused ? SHADOW : PANEL);
+    fill(&canvas, close_x, 5, CLOSE_SIDE, 14, PANEL);
+    bevel(&canvas, close_x, 5, CLOSE_SIDE, 14, LIGHT, INK);
+    label(&canvas, close_x + 5, 9, "x", INK);
+    fill(&canvas, 2, TITLE_HEIGHT, window->width - 4, 1, SHADOW);
+    fill(&canvas, 2, TITLE_HEIGHT + 1, window->width - 4, 1, LIGHT);
+    maximum = (close_x - 16) / FONT_CELL;
+    length = strlen(title);
+    if (length > maximum)
+        length = maximum;
+    filename(&canvas, (close_x - length * FONT_CELL) / 2, 8, title, maximum, focused ? LIGHT : INK);
 
     switch (id) {
         case WINDOW_FILES:
@@ -301,6 +381,11 @@ static void redraw(const struct video_rect *damage) {
         struct graphics_canvas window = canvas;
         if (intersect(canvas.clip, bounds[stacking[i]], &window.clip))
             paint_visible(window, i, i + 1u);
+    }
+    if (launcher_open) {
+        struct graphics_canvas menu = canvas;
+        if (intersect(canvas.clip, launch_area, &menu.clip))
+            paint_launcher(&menu);
     }
     paint_cursor(&canvas);
 }
@@ -428,10 +513,48 @@ static void navigate(uint8_t id, const struct video_key *key) {
     redraw(&bounds[id]);
 }
 
+/** @brief Open or dismiss the launcher and repaint its footprint. */
+static void set_launcher(uint8_t open) {
+    launcher_open = open;
+    if (open)
+        launch_selection = LAUNCH_FILES;
+    redraw(&launch_area);
+}
+
+/** @brief Dismiss the launcher and perform the selected action. */
+static void launch(unsigned item) {
+    set_launcher(0);
+    if (item == LAUNCH_FILES)
+        show_window(WINDOW_FILES);
+    else if (item == LAUNCH_CLOCK)
+        show_window(WINDOW_CLOCK);
+    else if (item == LAUNCH_EXIT)
+        exit_requested = 1;
+}
+
+/** @brief Consume keys while the launch menu has focus. */
+static void launch_key(const struct video_key *key) {
+    if (key->character == '\r') {
+        launch(launch_selection);
+    } else if (key->character == 27 || (!key->character && key->scan == 0x44)) {
+        set_launcher(0);
+    } else if (!key->character && (key->scan == 0x48 || key->scan == 0x50)) {
+        unsigned step = key->scan == 0x48 ? LAUNCH_COUNT - 1u : 1u;
+        launch_selection = (launch_selection + step) % LAUNCH_COUNT;
+        redraw(&launch_area);
+    }
+}
+
 /** @brief Dispatch one graphical keyboard event to the desktop or focused window. */
 static void dispatch(const struct video_key *key) {
     pointer.click_ready = 0;
-    if (!key->character && key->scan == 0x3b) {
+    if (launcher_open) {
+        launch_key(key);
+    } else if (key->character == 27) {
+        exit_requested = 1;
+    } else if (!key->character && key->scan == 0x44) {
+        set_launcher(1);
+    } else if (!key->character && key->scan == 0x3b) {
         show_window(WINDOW_FILES);
     } else if (!key->character && key->scan == 0x3c) {
         show_window(WINDOW_CLOCK);
@@ -449,14 +572,18 @@ static void dispatch(const struct video_key *key) {
     }
 }
 
+/** @brief Check whether the pointer hot spot lies inside a rectangle. */
+static int pointer_inside(const struct video_rect *rect) {
+    return pointer.x >= rect->x && pointer.x < rect->x + rect->width && pointer.y >= rect->y &&
+           pointer.y < rect->y + rect->height;
+}
+
 /** @brief Find the frontmost window containing the cursor's hot spot. */
 static int16_t window_at_pointer(void) {
     uint8_t i = shown;
     while (i) {
         uint8_t id = stacking[--i];
-        const struct video_rect *r = &bounds[id];
-        if (pointer.x >= r->x && pointer.x < r->x + r->width && pointer.y >= r->y &&
-            pointer.y < r->y + r->height)
+        if (pointer_inside(&bounds[id]))
             return id;
     }
     return -1;
@@ -483,17 +610,27 @@ static void redraw_selection(const struct video_rect *window, uint16_t previous,
 
 /** @brief Apply a primary-button press to the launcher or top hit window. */
 static void click_pointer(uint16_t tick) {
-    int16_t id = window_at_pointer();
     const struct video_rect *r;
-    int16_t x, y;
+    int16_t id, x, y;
     uint16_t row, previous;
-    if (id < 0) {
-        if (pointer.x >= 10 && pointer.x < 122) {
-            if (pointer.y >= 64 && pointer.y < 92)
-                show_window(WINDOW_FILES);
-            else if (pointer.y >= 100 && pointer.y < 128)
-                show_window(WINDOW_CLOCK);
+    if (launcher_open) {
+        pointer.click_ready = 0;
+        if (pointer_inside(&launch_area) && pointer.y >= LAUNCH_Y + LAUNCH_TITLE) {
+            row = (pointer.y - LAUNCH_Y - LAUNCH_TITLE) / LAUNCH_ROW;
+            if (row < LAUNCH_COUNT) {
+                launch(row);
+                return;
+            }
         }
+        set_launcher(0);
+        return;
+    }
+    id = window_at_pointer();
+    if (id < 0) {
+        if (pointer_inside(&launch_area) && pointer.y < LAUNCH_Y + LAUNCH_TITLE)
+            set_launcher(1);
+        else if (pointer_inside(&files_shortcut))
+            show_window(WINDOW_FILES);
         pointer.click_ready = 0;
         return;
     }
@@ -567,7 +704,7 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
     }
 }
 
-/** @brief Open the native desktop and return to the invoking shell on Escape. */
+/** @brief Open the desktop and restore the console when the session ends. */
 int main(int argc, char **argv) {
     struct video_event event;
     if (argc > 2) {
@@ -585,7 +722,7 @@ int main(int argc, char **argv) {
     stacking[1] = WINDOW_FILES;
     shown = 2;
     redraw(0);
-    while (!failed) {
+    while (!failed && !exit_requested) {
         struct video_key key;
         if (video_read_event(&event) < 0) {
             failed = 1;
@@ -596,8 +733,6 @@ int main(int argc, char **argv) {
             continue;
         }
         key = event.data.key;
-        if (key.character == 27)
-            break;
         if (key.character >= 'A' && key.character <= 'Z')
             key.character += 'a' - 'A';
         if (key.character == 0xe0)
