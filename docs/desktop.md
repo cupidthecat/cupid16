@@ -37,6 +37,8 @@ Click Up beside the path to open the parent folder. The scrollbar arrows move th
 
 Click the left title-bar button to open a window's system menu. The two buttons on the right minimize the window and toggle its maximized size. Drag the title to move a normal window or drag a border or corner to resize it. The outline shows where the window will land. Release the button to apply the change, or press Escape while dragging to cancel.
 
+To position a window with the keyboard, press F6 and choose Move or Size. Arrows move the outline ten pixels at a time. Ctrl+arrow moves it one pixel on keyboards that report the combination. In Size, the first horizontal arrow picks the left or right edge. The first vertical arrow picks the top or bottom edge. Reverse direction to shrink the same side. Press Enter to apply the outline or Escape to cancel. Restore a maximized window before moving or sizing it.
+
 Minimized windows remain open. Double-click a minimized icon to restore it, click it and press Enter, or choose its window from Running Applications in the Cupid16 menu. Use the arrow keys and Enter to select a window from the menu.
 
 Click a Files entry to select it and double-click to open it. The Files shortcut in the upper-right corner opens Files directly.

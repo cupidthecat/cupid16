@@ -96,6 +96,53 @@ def check_clock(monitor, screenshot):
     raise AssertionError("Clock hands and digital seconds did not advance together")
 
 
+def check_window_placement(monitor, screenshot):
+    def ctrl_arrow(arrow):
+        qmp(monitor, "input-send-event", events=[
+            key_event("ctrl", True), key_event(arrow, True),
+            key_event(arrow, False), key_event("ctrl", False),
+        ])
+
+    expect_pixels(monitor, screenshot, {(200, 86): ACTIVE})
+    type_keys(monitor, "f6")
+    expect_pixels(monitor, screenshot, {(300, 161): BLUE})
+    type_keys(monitor, "up", "up")
+    expect_pixels(monitor, screenshot, {(300, 125): BLUE})
+    type_keys(monitor, "ret")
+    expect_pixels(monitor, screenshot, {(300, 179): WHITE})
+    type_keys(monitor, "left", "up")
+    expect_pixels(monitor, screenshot, {(146, 180): WHITE, (200, 70): WHITE, (200, 80): WHITE})
+    ctrl_arrow("left")
+    ctrl_arrow("up")
+    expect_pixels(monitor, screenshot, {(145, 180): WHITE, (146, 180): DESK,
+                                        (200, 69): WHITE, (200, 70): DESK})
+    ctrl_arrow("right")
+    ctrl_arrow("down")
+    type_keys(monitor, "ret")
+    expect_pixels(monitor, screenshot, {(200, 70): WHITE, (200, 80): ACTIVE, (145, 180): DESK})
+
+    # The first arrow on each axis chooses an edge. Reversing direction shrinks that side.
+    type_keys(monitor, "f6", "up", "ret", "left", "down")
+    expect_pixels(monitor, screenshot, {(136, 180): WHITE, (200, 329): BLACK, (200, 319): BLACK})
+    type_keys(monitor, "right", "right", "f3")
+    expect_pixels(monitor, screenshot, {(154, 180): WHITE, (136, 180): DESK, (146, 180): WHITE})
+    type_keys(monitor, "esc")
+    expect_pixels(monitor, screenshot, {(200, 329): DESK, (146, 180): WHITE, (200, 80): ACTIVE})
+
+    type_keys(monitor, "f6", "up")
+    expect_pixels(monitor, screenshot, {(288, 133): BLUE})
+    type_keys(monitor, "ret", "right", "up")
+    expect_pixels(monitor, screenshot, {(200, 60): WHITE, (200, 70): WHITE, (455, 180): BLACK})
+    type_keys(monitor, "ret")
+    expect_pixels(monitor, screenshot, {(200, 60): WHITE, (200, 70): ACTIVE, (455, 180): BLACK,
+                                        (200, 319): BLACK})
+    type_keys(monitor, "f5", "f6", "down")
+    # Down from Restore skips Move and Size when the window is maximized.
+    expect_pixels(monitor, screenshot, {(152, 111): BLUE, (152, 76): PAPER, (152, 94): PAPER})
+    type_keys(monitor, "esc", "f5")
+    expect_pixels(monitor, screenshot, {(200, 60): WHITE, (455, 180): BLACK})
+
+
 def check(qemu, system, screenshot):
     with boot(qemu, system) as (serial, monitor):
         read_console(serial, PROMPT)
@@ -171,6 +218,10 @@ def check(qemu, system, screenshot):
         read_console(serial, PROMPT)
         serial.sendall(b"pwd\r")
         assert read_console(serial, PROMPT) == b"pwd\r\n/\r\n" + PROMPT
+        serial.sendall(b"desktop /etc\r")
+        check_window_placement(monitor, screenshot)
+        type_keys(monitor, "esc")
+        read_console(serial, PROMPT)
 
 
 def build_session(nasm, image, work, mode, desktop, disk_geometry):
@@ -518,8 +569,8 @@ def check_pointer(qemu, system, screenshot):
             expect_pixels(monitor, screenshot, {(280, 170): ACTIVE, (226, 442): DESK})
             cursor.move(256, 176)
             cursor.click()
-            expect_pixels(monitor, screenshot, {(386, 215): BLUE, (386, 193): PAPER})
-            cursor.move(380, 246)
+            expect_pixels(monitor, screenshot, {(386, 251): BLUE, (386, 193): PAPER})
+            cursor.move(380, 282)
             cursor.click()
             expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (280, 170): WHITE})
             cursor.move(182, 112)

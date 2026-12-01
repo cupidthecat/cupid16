@@ -5,6 +5,7 @@
 #include "Clock/dial.h"
 #include "Controls/text_field.h"
 #include "Files/files.h"
+#include "Windows/bounds.h"
 
 #include <graphics.h>
 #include <string.h>
@@ -15,10 +16,6 @@
 enum desk_bounds {
     SCREEN_WIDTH = 640,
     SCREEN_HEIGHT = 480,
-    WINDOW_LEFT = 4,
-    WINDOW_TOP = 32,
-    WINDOW_RIGHT = 636,
-    WINDOW_BOTTOM = 472,
     TITLE_HEIGHT = 22,
     CAPTION_BUTTON_WIDTH = 16,
     CAPTION_BUTTON_HEIGHT = 14,
@@ -68,7 +65,15 @@ enum window_id { WINDOW_FILES, WINDOW_CLOCK, WINDOW_PREVIEW, WINDOW_COUNT };
 enum launch_action { LAUNCH_RUNNING, LAUNCH_FILES, LAUNCH_CLOCK, LAUNCH_EXIT, LAUNCH_COUNT };
 
 /** @brief Commands in a window's system menu. */
-enum window_action { WIN_RESTORE, WIN_MINIMIZE, WIN_MAXIMIZE, WIN_CLOSE, WIN_ACTION_COUNT };
+enum window_action {
+    WIN_RESTORE,
+    WIN_MOVE,
+    WIN_SIZE,
+    WIN_MINIMIZE,
+    WIN_MAXIMIZE,
+    WIN_CLOSE,
+    WIN_ACTION_COUNT
+};
 
 /** @brief Popups that can receive input above the window stack. */
 enum menu_kind {
@@ -171,23 +176,36 @@ static const struct video_rect name_controls[NAME_CONTROLS] = {
     [NAME_CANCEL] = {174, 94, 83, 18},
 };
 
-/** @brief Resize edges held by pointer capture. Zero denotes a title-bar drag. */
-enum resize_edge { EDGE_LEFT = 1, EDGE_RIGHT = 2, EDGE_TOP = 4, EDGE_BOTTOM = 8 };
-
 /** @brief Position, capture and double-click state for the desktop pointer. */
 struct desktop_pointer {
-    int16_t x, y;                   ///< Position of the cursor's hot spot.
-    int16_t drag, grab_x, grab_y;   ///< Captured window and initial pointer position.
-    struct video_rect drag_start;   ///< Bounds at the start of a drag.
-    struct video_rect drag_outline; ///< Proposed bounds, with zero width when hidden.
-    uint8_t edges;                  ///< Edges being resized.
-    uint16_t buttons;               ///< Previous report's button levels.
-    uint16_t click_tick;            ///< Tick of the previous press on a selectable item.
-    uint16_t click_row;             ///< File row or minimized icon of the previous press.
-    uint8_t visible, click_ready;   ///< Cursor visibility and double-click eligibility.
+    int16_t x, y;                 ///< Position of the cursor's hot spot.
+    int16_t grab_x, grab_y;       ///< Hot spot at the start of a title or border drag.
+    uint16_t buttons;             ///< Previous report's button levels.
+    uint16_t click_tick;          ///< Tick of the previous press on a selectable item.
+    uint16_t click_row;           ///< File row or minimized icon of the previous press.
+    uint8_t visible, click_ready; ///< Cursor visibility and double-click eligibility.
 };
 
-static struct desktop_pointer pointer = {.x = SCREEN_WIDTH / 2, .y = SCREEN_HEIGHT / 2, .drag = -1};
+static struct desktop_pointer pointer = {.x = SCREEN_WIDTH / 2, .y = SCREEN_HEIGHT / 2};
+
+/** @brief Input that owns the pending window placement. */
+enum placement_mode {
+    PLACEMENT_IDLE, ///< Route input to menus and windows.
+    POINTER_DRAG,   ///< Track the primary button until release.
+    KEY_MOVE,       ///< Arrows shift the whole frame.
+    KEY_SIZE        ///< Arrows select and adjust resize edges.
+};
+
+/** @brief Uncommitted geometry shared by pointer and keyboard placement. */
+static struct {
+    enum placement_mode mode;  ///< A single input source controls the preview.
+    uint8_t window;            ///< Captured window while placement is active.
+    uint8_t edges;             ///< Edges held during a resize.
+    struct video_rect outline; ///< Visible proposal, empty at the original bounds.
+} placement;
+
+/** @brief Space beside the launcher for keyboard placement instructions. */
+static const struct video_rect placement_hint = {176, 9, 362, 17};
 
 /** @brief Return the rectangular footprint of the arrow hot spot. */
 static struct video_rect cursor_bounds(void) {
@@ -254,68 +272,15 @@ static struct video_rect minimized_icon(uint8_t id) {
     return (struct video_rect){18 + id * 88, MINIMIZED_Y, MINIMIZED_WIDTH, MINIMIZED_HEIGHT};
 }
 
-/** @brief Return the screen rectangle affected by changing between two bounds. */
-static struct video_rect enclosing(struct video_rect a, struct video_rect b) {
-    int16_t left = a.x < b.x ? a.x : b.x;
-    int16_t top = a.y < b.y ? a.y : b.y;
-    int16_t ar = a.x + a.width, br = b.x + b.width;
-    int16_t ab = a.y + a.height, bb = b.y + b.height;
-    return (struct video_rect){left, top, (ar > br ? ar : br) - left, (ab > bb ? ab : bb) - top};
-}
-
-/** @brief Clip previously invalidated pixels to the area of one window. */
-static int intersect(struct video_rect a, struct video_rect b, struct video_rect *result) {
-    int16_t left = a.x > b.x ? a.x : b.x;
-    int16_t top = a.y > b.y ? a.y : b.y;
-    int16_t ar = a.x + a.width, br = b.x + b.width;
-    int16_t ab = a.y + a.height, bb = b.y + b.height;
-    int16_t right = ar < br ? ar : br;
-    int16_t bottom = ab < bb ? ab : bb;
-    if (left >= right || top >= bottom)
-        return 0;
-    *result = (struct video_rect){left, top, right - left, bottom - top};
-    return 1;
-}
-
-/** @brief Compare two screen rectangles by position and size. */
-static int same_bounds(struct video_rect a, struct video_rect b) {
-    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
-}
-
 /**
- * @brief Split the area outside an already clipped rectangle into disjoint strips.
- * @param[in] outer Rectangle to cover.
- * @param[in] inner Rectangle contained in outer.
- * @param[out] strips Top, bottom, left and right strips. Empty strips have a zero extent.
- */
-static void outside_bounds(struct video_rect outer, struct video_rect inner,
-                           struct video_rect strips[4]) {
-    int16_t right = inner.x + inner.width, bottom = inner.y + inner.height;
-    strips[0] = (struct video_rect){outer.x, outer.y, outer.width, inner.y - outer.y};
-    strips[1] = (struct video_rect){outer.x, bottom, outer.width, outer.y + outer.height - bottom};
-    strips[2] = (struct video_rect){outer.x, inner.y, inner.x - outer.x, inner.height};
-    strips[3] = (struct video_rect){right, inner.y, outer.x + outer.width - right, inner.height};
-}
-
-/**
- * @brief Return the damage strips used by a one-pixel window outline.
- * @param[in] area Proposed bounds of a captured window, at least three pixels on each side.
- * @param[out] strips The four edges in screen coordinates.
- */
-static void outline_strips(struct video_rect area, struct video_rect strips[4]) {
-    struct video_rect inside = {area.x + 1, area.y + 1, area.width - 2, area.height - 2};
-    outside_bounds(area, inside, strips);
-}
-
-/**
- * @brief Paint the drag preview over the desktop and below the cursor.
+ * @brief Paint the proposed window frame beneath the cursor.
  * @param[in] canvas Screen canvas clipped to the current damage.
  */
 static void paint_drag_outline(const struct graphics_canvas *canvas) {
     struct video_rect strips[4];
-    if (!pointer.drag_outline.width)
+    if (!placement.outline.width)
         return;
-    outline_strips(pointer.drag_outline, strips);
+    outline_strips(placement.outline, strips);
     for (unsigned i = 0; i < 4; ++i) {
         const struct video_rect *edge = &strips[i];
         fill(canvas, edge->x, edge->y, edge->width, edge->height, i % 2 ? INK : LIGHT);
@@ -360,12 +325,21 @@ static void paint_minimized(const struct graphics_canvas *canvas, uint8_t id) {
     filename(canvas, x, icon.y + 23, title, length, selected_icon == id ? LIGHT : INK);
 }
 
-/** @brief Draw the backdrop, launcher title and original Files shortcut. */
+/**
+ * @brief Paint the desktop behind its windows.
+ * @param[in] canvas Screen canvas clipped to exposed pixels.
+ */
 static void paint_desk(const struct graphics_canvas *canvas) {
     int16_t x = SHORTCUT_X + 24, y = SHORTCUT_Y + 1;
     uint8_t id;
     fill(canvas, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, BACKDROP);
     paint_launch_title(canvas);
+    if (placement.mode == KEY_MOVE || placement.mode == KEY_SIZE) {
+        const char *hint = placement.mode == KEY_MOVE ? "Move with arrows" : "Size with arrows";
+        label(canvas, placement_hint.x, placement_hint.y + 4, hint, LIGHT);
+        label(canvas, placement_hint.x + 110, placement_hint.y + 4, "Enter applies   Esc cancels",
+              LIGHT);
+    }
     fill(canvas, x + 8, y, 24, 16, SELECT);
     fill(canvas, x + 5, y + 3, 24, 16, PANEL);
     bevel(canvas, x + 5, y + 3, 24, 16, LIGHT, INK);
@@ -393,7 +367,12 @@ static struct video_rect launcher_rows(void) {
                                launch_area.height - LAUNCH_TITLE};
 }
 
-/** @brief Report whether a menu command applies to the current window state. */
+/**
+ * @brief Check whether the current menu can dispatch a row.
+ * @param[in] kind Menu containing the command.
+ * @param[in] row Zero-based command index.
+ * @return Nonzero when the command can run.
+ */
 static int menu_enabled(enum menu_kind kind, unsigned row) {
     if (kind == MENU_FILE_ACTIONS && row == FILE_RENAME)
         return files.count != 0;
@@ -406,13 +385,20 @@ static int menu_enabled(enum menu_kind kind, unsigned row) {
     if (kind == MENU_WINDOW) {
         if (row == WIN_RESTORE)
             return windows[popup.owner].maximized;
-        if (row == WIN_MAXIMIZE)
+        if (row == WIN_MAXIMIZE || row == WIN_MOVE || row == WIN_SIZE)
             return !windows[popup.owner].maximized;
     }
     return 1;
 }
 
-/** @brief Draw a clipped popup panel and its selection. */
+/**
+ * @brief Paint a popup and its selected row.
+ * @param[in] canvas Screen canvas clipped to the damaged pixels.
+ * @param[in] kind Menu to draw.
+ * @param[in] area Menu bounds in screen coordinates.
+ * @param[in] count Number of command rows.
+ * @param[in] selected Highlighted row.
+ */
 static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struct video_rect area,
                        uint8_t count, uint8_t selected) {
     static const struct menu_label launcher[LAUNCH_COUNT] = {
@@ -422,10 +408,9 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
         {"Exit to shell", ""},
     };
     static const struct menu_label commands[WIN_ACTION_COUNT] = {
-        {"Restore", "F5"},
-        {"Minimize", "F4"},
-        {"Maximize", "F5"},
-        {"Close", "F3"},
+        [WIN_RESTORE] = {"Restore", "F5"},   [WIN_MOVE] = {"Move", ""},
+        [WIN_SIZE] = {"Size", ""},           [WIN_MINIMIZE] = {"Minimize", "F4"},
+        [WIN_MAXIMIZE] = {"Maximize", "F5"}, [WIN_CLOSE] = {"Close", "F3"},
     };
     static const struct menu_label actions[FILE_ACTION_COUNT] = {
         [FILE_CREATE_FOLDER] = {"Create Folder", "Ins"},
@@ -1085,28 +1070,12 @@ static void hide_window(uint8_t minimize) {
     redraw(&damage);
 }
 
-/** @brief Keep one position or size within the allowed range. */
-static int16_t clamp(int16_t value, int16_t low, int16_t high) {
-    if (value < low)
-        return low;
-    return value > high ? high : value;
-}
-
 /** @brief Smallest supported width and height for each window body. */
 static const struct video_rect minimum_size[WINDOW_COUNT] = {
     {.width = 292, .height = 234},
     {.width = 172, .height = 100},
     {.width = 224, .height = 100},
 };
-
-/** @brief Constrain proposed window bounds to the work area and minimum size. */
-static struct video_rect bound_window(uint8_t id, struct video_rect next) {
-    next.width = clamp(next.width, minimum_size[id].width, WINDOW_RIGHT - WINDOW_LEFT);
-    next.height = clamp(next.height, minimum_size[id].height, WINDOW_BOTTOM - WINDOW_TOP);
-    next.x = clamp(next.x, WINDOW_LEFT, WINDOW_RIGHT - next.width);
-    next.y = clamp(next.y, WINDOW_TOP, WINDOW_BOTTOM - next.height);
-    return next;
-}
 
 /**
  * @brief Move or resize one window and recompose its new and newly exposed areas.
@@ -1115,7 +1084,7 @@ static struct video_rect bound_window(uint8_t id, struct video_rect next) {
  */
 static void place(uint8_t id, struct video_rect proposed) {
     struct video_rect previous = windows[id].area;
-    struct video_rect next = bound_window(id, proposed), overlap;
+    struct video_rect next = bound_window(proposed, minimum_size[id]), overlap;
     if (same_bounds(previous, next))
         return;
     windows[id].area = next;
@@ -1409,7 +1378,11 @@ static void submit_name_dialog(void) {
     }
 }
 
-/** @brief Dispatch one menu row after confirming that the action applies. */
+/**
+ * @brief Run the selected menu command.
+ * @param[in] kind Menu that owns the row.
+ * @param[in] row Zero-based command index.
+ */
 static void choose_menu(enum menu_kind kind, unsigned row) {
     if (!menu_enabled(kind, row))
         return;
@@ -1432,7 +1405,12 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
         set_menu(MENU_NONE, 0);
         if (row == WIN_RESTORE || row == WIN_MAXIMIZE)
             toggle_maximize(window);
-        else
+        else if (row == WIN_MOVE || row == WIN_SIZE) {
+            placement.mode = row == WIN_MOVE ? KEY_MOVE : KEY_SIZE;
+            placement.window = window;
+            placement.edges = 0;
+            redraw(&placement_hint);
+        } else
             hide_window(row == WIN_MINIMIZE);
     } else if (kind == MENU_FILE_ACTIONS) {
         open_name_dialog(row);
@@ -1513,13 +1491,19 @@ static void name_dialog_key(const struct video_key *key) {
     }
 }
 
-static void finish_drag(int apply);
+/**
+ * @brief Route a captured keystroke without changing windows or opening menus.
+ * @param[in] key BIOS key with a zero character for navigation.
+ */
+static void placement_key(const struct video_key *key);
 
-/** @brief Dispatch one graphical keyboard event to the desktop or focused window. */
+/**
+ * @brief Route a key to the active operation, menu, or focused window.
+ * @param[in] key BIOS character and scan code.
+ */
 static void dispatch(const struct video_key *key) {
-    if (pointer.drag >= 0) {
-        if (key->character == 27)
-            finish_drag(0);
+    if (placement.mode != PLACEMENT_IDLE) {
+        placement_key(key);
         return;
     }
     pointer.click_ready = 0;
@@ -1607,13 +1591,17 @@ static int double_press(uint16_t tick, uint16_t item) {
     return 0;
 }
 
-/** @brief Record the pointer position and bounds before moving or resizing a window. */
+/**
+ * @brief Capture a window at the current pointer position.
+ * @param[in] id Window receiving the drag.
+ * @param[in] edges Resize edges, or zero to move the window.
+ */
 static void capture_window(uint8_t id, uint8_t edges) {
-    pointer.drag = id;
-    pointer.edges = edges;
+    placement.mode = POINTER_DRAG;
+    placement.window = id;
+    placement.edges = edges;
     pointer.grab_x = pointer.x;
     pointer.grab_y = pointer.y;
-    pointer.drag_start = windows[id].area;
 }
 
 /** @brief Return the border edges touched by a press in a normal window. */
@@ -1656,79 +1644,71 @@ static void click_frame(uint8_t id, int16_t x, int16_t y, uint8_t edges) {
         capture_window(id, 0);
 }
 
-/** @brief Compute the proposed bounds of the captured window from pointer motion. */
-static struct video_rect drag_bounds(void) {
-    uint8_t id = pointer.drag;
-    struct video_rect next = pointer.drag_start;
-    int16_t dx = pointer.x - pointer.grab_x, dy = pointer.y - pointer.grab_y;
-    uint8_t edges = pointer.edges;
-
-    if (!edges) {
-        next.x += dx;
-        next.y += dy;
-    } else {
-        if (edges & EDGE_LEFT) {
-            int16_t right = next.x + next.width;
-            next.x = clamp(next.x + dx, WINDOW_LEFT, right - minimum_size[id].width);
-            next.width = right - next.x;
-        } else if (edges & EDGE_RIGHT) {
-            next.width = clamp(next.width + dx, minimum_size[id].width, WINDOW_RIGHT - next.x);
-        }
-        if (edges & EDGE_TOP) {
-            int16_t bottom = next.y + next.height;
-            next.y = clamp(next.y + dy, WINDOW_TOP, bottom - minimum_size[id].height);
-            next.height = bottom - next.y;
-        } else if (edges & EDGE_BOTTOM) {
-            next.height = clamp(next.height + dy, minimum_size[id].height, WINDOW_BOTTOM - next.y);
-        }
-    }
-    return bound_window(id, next);
-}
-
-/** @brief Recompose pixels covered by a previously drawn outline. */
+/**
+ * @brief Repaint the four edges exposed by removing an outline.
+ * @param[in] outline Previously drawn frame in screen coordinates.
+ */
 static void erase_outline(struct video_rect outline) {
     struct video_rect strips[4];
     outline_strips(outline, strips);
     redraw_strips(strips);
 }
 
-/** @brief Update the preview while leaving the window at its committed position. */
-static void preview_drag(void) {
-    struct video_rect previous = pointer.drag_outline;
-    struct video_rect next = drag_bounds();
+/**
+ * @brief Update the outline while leaving the window at its committed position.
+ * @param[in] next Proposed screen bounds.
+ */
+static void preview_bounds(struct video_rect next) {
+    struct video_rect previous = placement.outline;
     struct graphics_canvas canvas;
 
-    if (same_bounds(next, windows[pointer.drag].area))
+    if (same_bounds(next, windows[placement.window].area))
         next = (struct video_rect){0};
     if (same_bounds(next, previous))
         return;
 
-    pointer.drag_outline = next;
+    placement.outline = next;
     if (previous.width)
         erase_outline(previous);
     if (next.width) {
         if (graphics_init(&canvas, VIDEO_PLANAR) < 0)
             failed = 1;
-        else
+        else {
             paint_drag_outline(&canvas);
+            paint_cursor(&canvas);
+        }
     }
 }
 
 /**
- * @brief Remove the drag preview and release the captured window.
- * @param[in] apply Nonzero to commit the position at the final pointer coordinates.
+ * @brief Release placement and repaint the window at the chosen bounds.
+ * @param[in] next Final rectangle, or the window's original bounds to cancel.
  */
-static void finish_drag(int apply) {
-    struct video_rect outline = pointer.drag_outline;
-    uint8_t id = pointer.drag;
-    struct video_rect next = apply ? drag_bounds() : windows[id].area;
-
-    pointer.drag = -1;
-    pointer.drag_outline = (struct video_rect){0};
-    if (outline.width && (!apply || !same_bounds(outline, next)))
+static void finish_placement(struct video_rect next) {
+    struct video_rect outline = placement.outline;
+    enum placement_mode mode = placement.mode;
+    placement.mode = PLACEMENT_IDLE;
+    placement.outline = (struct video_rect){0};
+    if (outline.width && !same_bounds(outline, next))
         erase_outline(outline);
-    if (apply)
-        place(id, next);
+    place(placement.window, next);
+    if (mode != POINTER_DRAG)
+        redraw(&placement_hint);
+}
+
+static void placement_key(const struct video_key *key) {
+    struct video_rect original = windows[placement.window].area;
+    struct video_rect current = placement.outline.width ? placement.outline : original;
+    if (key->character == 27)
+        finish_placement(original);
+    else if (placement.mode != POINTER_DRAG) {
+        if (key->character == '\r')
+            finish_placement(current);
+        else if (!key->character)
+            preview_bounds(window_key_step(current, minimum_size[placement.window],
+                                           &placement.edges, placement.mode == KEY_SIZE,
+                                           key->scan));
+    }
 }
 
 /** @brief Apply a primary-button press to an open popup. */
@@ -1892,7 +1872,11 @@ static void click_pointer(uint16_t tick) {
         redraw_selection(area, previous, row);
 }
 
-/** @brief Apply pointer motion and paint the cursor after all damaged areas. */
+/**
+ * @brief Update the cursor and route button changes to the active window operation.
+ * @param[in] event Relative pointer motion and current button levels.
+ * @param[in] tick Input tick used to recognize double-clicks.
+ */
 static void move_pointer(const struct video_pointer *event, uint16_t tick) {
     struct video_rect old = cursor_bounds();
     int visible = pointer.visible;
@@ -1906,11 +1890,15 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
         if (visible)
             redraw(&old);
     }
-    if (pointer.drag >= 0) {
+    if (placement.mode == POINTER_DRAG) {
+        uint8_t id = placement.window;
+        struct video_rect next =
+            window_offset(windows[id].area, minimum_size[id], placement.edges,
+                          pointer.x - pointer.grab_x, pointer.y - pointer.grab_y);
         if (!(event->buttons & VIDEO_BUTTON_LEFT))
-            finish_drag(1);
+            finish_placement(next);
         else if (moved)
-            preview_drag();
+            preview_bounds(next);
     }
     if (moved && popup.kind != MENU_NONE) {
         int16_t row = menu_row(&popup.area, popup.count);
@@ -1920,7 +1908,7 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
         }
     }
     pointer.buttons = event->buttons;
-    if (pressed & VIDEO_BUTTON_LEFT)
+    if ((pressed & VIDEO_BUTTON_LEFT) && placement.mode == PLACEMENT_IDLE)
         click_pointer(tick);
     if (moved || !visible) {
         struct graphics_canvas canvas;
