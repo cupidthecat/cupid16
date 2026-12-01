@@ -11,6 +11,7 @@ global chdir, _getcwd, _read_directory
 global mkdir, rmdir, rename, rename_noreplace, link, unlink, symlink, readlink
 global stat, lstat, fstat, reboot
 global media_read, media_lock, media_write
+global video_wait_event
 global video_mode, video_fill, video_write_row, video_read_key, video_read_event
 
 section .text
@@ -76,6 +77,7 @@ file_call video_fill, 262, 2
 file_call video_write_row, 263, 2
 file_call video_read_key, 264, 1
 file_call video_read_event, 265, 1
+file_call video_wait_event, 267, 2
 file_call rename_noreplace, 266, 2
 
 ; Open the path at the near offset in the first cdecl argument. The second

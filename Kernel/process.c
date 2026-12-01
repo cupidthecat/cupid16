@@ -152,6 +152,9 @@ static uint16_t root_status;
 static struct process *input_waiter;
 /** @brief Nonzero when the blocked call also accepts pointer events. */
 static uint16_t input_mixed;
+/** @brief Tick at the start of a timed display wait and its duration. */
+static uint32_t input_started;
+static uint16_t input_timeout;
 
 /** @brief Wake the blocked display owner when an event arrives. */
 static void service_input(void);
@@ -496,10 +499,12 @@ static int deliver_input(struct process *process, uint16_t offset, uint16_t mixe
         event.type = VIDEO_EVENT_KEY;
         event.data.key.character = (uint8_t)key;
         event.data.key.scan = (uint8_t)(key >> 8);
-    } else {
-        if (!mixed || !mouse_poll(&event.data.pointer))
-            return 0;
+    } else if (mixed && mouse_poll(&event.data.pointer)) {
         event.type = VIDEO_EVENT_POINTER;
+    } else if (input_timeout && timer_read() - input_started >= input_timeout) {
+        event.type = VIDEO_EVENT_TIMEOUT;
+    } else {
+        return 0;
     }
     event.tick = (uint16_t)timer_read();
     exec_copy_to(process->image.data_segment, offset, &event, sizeof event);
@@ -514,8 +519,11 @@ static void service_input(void) {
     }
 }
 
-int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed) {
+int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed, uint16_t ticks) {
     struct process *process = &processes[current];
+    input_timeout = ticks;
+    if (ticks)
+        input_started = timer_read();
     if (mixed)
         mouse_begin();
     if (deliver_input(process, offset, mixed))

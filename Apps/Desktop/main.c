@@ -2,6 +2,7 @@
  * @file main.c
  * @brief Compose the desktop and route keyboard and pointer events.
  */
+#include "Clock/dial.h"
 #include "Controls/text_field.h"
 #include "Files/files.h"
 
@@ -745,23 +746,48 @@ static void paint_name_dialog(struct graphics_canvas canvas) {
     paint_name_button(&canvas, NAME_CANCEL, renaming ? "Cancel" : "Don't Create");
 }
 
-/** @brief Read the UTC clock and display a time or an availability message. */
-static void paint_clock(const struct graphics_canvas *canvas) {
-    time_t now = time(0);
-    const struct tm *parts = now == (time_t)-1 ? 0 : gmtime(&now);
-    char label_time[] = "0000-00-00  00:00:00 UTC";
-    if (parts) {
-        digits(label_time, parts->tm_year + 1900, 4);
-        digits(label_time + 5, parts->tm_mon + 1, 2);
-        digits(label_time + 8, parts->tm_mday, 2);
-        digits(label_time + 12, parts->tm_hour, 2);
-        digits(label_time + 15, parts->tm_min, 2);
-        digits(label_time + 18, parts->tm_sec, 2);
-        label(canvas, 12, 36, label_time, 0);
-    } else {
-        label(canvas, 12, 36, "Clock unavailable", 4);
+/** @brief Hardware time shared by all clipped paints of the clock. */
+static time_t clock_stamp;
+
+/** @brief Center the dial and its two labels in the window's client area. */
+static struct video_rect clock_contents(const struct video_rect *window) {
+    int16_t radius = (window->height - TITLE_HEIGHT - 12) / 2;
+    int16_t horizontal = (window->width - 96) / 2;
+    if (radius > horizontal)
+        radius = horizontal;
+    if (radius > 64)
+        radius = 64;
+    int16_t diameter = 2 * radius + 1;
+    int16_t width = diameter + 8 + 12 * FONT_CELL;
+    return (struct video_rect){(window->width - width) / 2,
+                               (window->height + TITLE_HEIGHT - diameter) / 2, width, diameter};
+}
+
+/** @brief Paint both clock readings from the same hardware timestamp. */
+static void paint_clock(const struct graphics_canvas *canvas, const struct video_rect *window) {
+    struct video_rect bounds = clock_contents(window);
+    int16_t radius = bounds.height / 2;
+    struct graphics_point center = {bounds.x + radius, bounds.y + radius};
+    int16_t left = bounds.x + bounds.height + 8;
+    char date[] = "0000-00-00";
+    char reading[] = "00:00:00 UTC";
+    if (clock_stamp == (time_t)-1) {
+        label(canvas, bounds.x, center.y, "Clock unavailable", 4);
+        return;
     }
-    label(canvas, 12, 60, "R refreshes the reading", 0);
+    const struct tm *parts = gmtime(&clock_stamp);
+    if (clock_draw_dial(canvas, center, radius, parts) < 0) {
+        failed = 1;
+        return;
+    }
+    digits(date, parts->tm_year + 1900, 4);
+    digits(date + 5, parts->tm_mon + 1, 2);
+    digits(date + 8, parts->tm_mday, 2);
+    digits(reading, parts->tm_hour, 2);
+    digits(reading + 3, parts->tm_min, 2);
+    digits(reading + 6, parts->tm_sec, 2);
+    label(canvas, left, center.y - 10, reading, INK);
+    label(canvas, left, center.y + 4, date, INK);
 }
 
 /** @brief Find the end of one wrapped row without inspecting past the preview. */
@@ -855,7 +881,7 @@ static void paint_window(struct graphics_canvas canvas, uint8_t id, int focused)
             paint_files(&canvas, window);
             break;
         case WINDOW_CLOCK:
-            paint_clock(&canvas);
+            paint_clock(&canvas, window);
             break;
         case WINDOW_PREVIEW:
             paint_preview(&canvas, window);
@@ -923,6 +949,19 @@ static void redraw(const struct video_rect *damage) {
     paint_cursor(&canvas);
 }
 
+/** @brief Repaint the clock only when its hardware reading changes. */
+static void refresh_clock(void) {
+    time_t stamp = time(0);
+    if (stamp != clock_stamp) {
+        const struct video_rect *window = &windows[WINDOW_CLOCK].area;
+        struct video_rect damage = clock_contents(window);
+        clock_stamp = stamp;
+        damage.x += window->x;
+        damage.y += window->y;
+        redraw(&damage);
+    }
+}
+
 /** @brief Move the highlight between minimized icons. */
 static void select_icon(int16_t id) {
     int16_t previous = selected_icon;
@@ -953,6 +992,8 @@ static void show_window(uint8_t id) {
             selected_icon = -1;
         redraw(&icon);
     }
+    if (id == WINDOW_CLOCK)
+        clock_stamp = time(0);
     window->open = 1;
     if (shown) {
         struct video_rect title = windows[stacking[shown - 1u]].area;
@@ -1180,7 +1221,10 @@ static void navigate(uint8_t id, const struct video_key *key) {
                 return;
             ++preview_row;
         }
-    } else if (id != WINDOW_CLOCK || key->character != 'r') {
+    } else if (id == WINDOW_CLOCK && key->character == 'r') {
+        refresh_clock();
+        return;
+    } else {
         return;
     }
     redraw(&windows[id].area);
@@ -1768,6 +1812,7 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
 /** @brief Open the desktop and restore the console when the session ends. */
 int main(int argc, char **argv) {
     struct video_event event;
+    uint16_t last_check = 0;
     if (argc > 2) {
         static const char usage[] = "usage: desktop [directory]\n";
         write(STDERR_FILENO, usage, sizeof usage - 1u);
@@ -1784,13 +1829,25 @@ int main(int argc, char **argv) {
     windows[WINDOW_CLOCK].open = 1;
     windows[WINDOW_FILES].open = 1;
     shown = 2;
+    clock_stamp = time(0);
     redraw(0);
     while (!failed && !exit_requested) {
         struct video_key key;
-        if (video_read_event(&event) < 0) {
+
+        enum { CLOCK_CHECK_TICKS = 9 };
+
+        int ticking = windows[WINDOW_CLOCK].open && !windows[WINDOW_CLOCK].minimized;
+        if (video_wait_event(&event, ticking ? CLOCK_CHECK_TICKS : 0) < 0) {
             failed = 1;
             break;
         }
+        if (ticking && (event.type == VIDEO_EVENT_TIMEOUT ||
+                        (uint16_t)(event.tick - last_check) >= CLOCK_CHECK_TICKS)) {
+            last_check = event.tick;
+            refresh_clock();
+        }
+        if (event.type == VIDEO_EVENT_TIMEOUT)
+            continue;
         if (event.type == VIDEO_EVENT_POINTER) {
             move_pointer(&event.data.pointer, event.tick);
             continue;

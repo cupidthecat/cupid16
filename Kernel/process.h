@@ -42,9 +42,10 @@ void process_tick(uint16_t frame);
  * @param[in] offset Validated near destination in the current process.
  * @param[in] frame Current saved register frame.
  * @param[in] mixed Nonzero for keyboard or pointer events, zero for a keyboard word.
+ * @param[in] ticks Maximum wait for mixed input. Zero waits indefinitely.
  * @return Zero when an event is delivered.
  */
-int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed);
+int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed, uint16_t ticks);
 
 /**
  * @brief Clone the active process and retain its descriptors and text.

@@ -111,11 +111,13 @@ static int keyboard_worker(int read_end) {
 /** @brief Read an extended key and a printable key from the emulated keyboard. */
 static int keyboard_frame(void) {
     struct video_key key;
+    struct video_event event;
     int gate[2], status;
     pid_t child;
 
-    if (video_read_key(&key) != -1 || errno != EPERM || video_mode(VIDEO_PLANAR) ||
-        video_read_key(0) != -1 || errno != EFAULT || pipe(gate))
+    if (video_read_key(&key) != -1 || errno != EPERM || video_wait_event(&event, 1) != -1 ||
+        errno != EPERM || video_mode(VIDEO_PLANAR) || video_wait_event(0, 1) != -1 ||
+        errno != EFAULT || video_read_key(0) != -1 || errno != EFAULT || pipe(gate))
         return 1;
     child = fork();
     if (child < 0)

@@ -1580,12 +1580,14 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return write_display_row(ds, bx, cx);
     case 264:
     case 265:
+    case 267:
         if (display_owner != syscall_active)
             return -EPERM;
-        if (!bx || !user_range(ds, bx, number == 265 ? sizeof(struct video_event)
-                                                    : sizeof(struct video_key)))
+        if (!bx ||
+            !user_range(ds, bx,
+                        number != 264 ? sizeof(struct video_event) : sizeof(struct video_key)))
             return -EFAULT;
-        return process_read_input(bx, frame, number == 265);
+        return process_read_input(bx, frame, number != 264, number == 267 ? cx : 0);
     case 266:
         return move_or_link(bx, cx, ds, NAME_RENAME_NOREPLACE);
     default:
