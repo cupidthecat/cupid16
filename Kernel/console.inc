@@ -1,6 +1,7 @@
 ; Console I/O uses the BIOS keyboard and display and, when present, COM1.
 
 global console_getc
+extern graphics_active
 
 ; Reset the display to 80-column color text mode and clear the screen.
 ; General and segment registers are preserved.
@@ -56,10 +57,13 @@ serial_init:
 .done:
     ret
 
-; Write AL to the BIOS display and COM1. DS must address kernel data.
+; Write AL to COM1 and to the BIOS display while text mode owns the screen.
+; DS must address kernel data.
 ; A stalled UART times out. General and segment registers are preserved.
 console_putc:
     pusha
+    cmp word [graphics_active], 0
+    jne .serial
     push ds
     push es
     push ax
@@ -70,6 +74,7 @@ console_putc:
     pop es
     pop ds
 
+.serial:
     mov dx, [serial_port]
     test dx, dx
     jz .done

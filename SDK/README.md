@@ -17,3 +17,5 @@ make APP=notes SDK_ROOT="/path/to/cupid16-sdk"
 The template compiles for the 80286 small memory model with near cdecl calls. The linker script places code and data in separate segments. The startup object calls `main`, and the packer produces the split-I/D executable. Keep the final ELF file for inspecting symbols on the host.
 
 The headers in `include` document the available calls for files, processes, heap allocation, directories and time. To read their contracts offline, run `doxygen Doxyfile` here and open `docs/html/index.html`.
+
+Include `<sys/video.h>` to acquire a VGA surface with `video_mode(VIDEO_PLANAR)` or `video_mode(VIDEO_INDEXED)`. Use `video_fill` with a signed pixel rectangle and a palette index. The kernel clips the rectangle to the display. Call `video_mode(VIDEO_RESTORE)` when finished. The kernel also restores the text page if the owner exits or starts a different program.
