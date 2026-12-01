@@ -35,6 +35,36 @@ struct video_key {
     uint8_t scan;      ///< BIOS scan code.
 };
 
+/** @brief Button levels in a pointer report. */
+enum video_button {
+    VIDEO_BUTTON_LEFT = 1,  ///< Primary button is held.
+    VIDEO_BUTTON_RIGHT = 2, ///< Secondary button is held.
+};
+
+/** @brief Motion and button levels reported by a relative pointing device. */
+struct video_pointer {
+    int16_t dx;       ///< Horizontal motion, positive to the right.
+    int16_t dy;       ///< Vertical motion, positive down.
+    uint16_t buttons; ///< Current button levels.
+};
+
+/** @brief Kind of input available to the display owner. */
+enum video_event_type {
+    VIDEO_EVENT_KEY = 1,     ///< Keyboard character and scan code.
+    VIDEO_EVENT_POINTER = 2, ///< Pointer movement or button levels.
+};
+
+/** @brief One keyboard or pointer event, distinguished by type. */
+struct video_event {
+    uint16_t type; ///< A video_event_type value.
+    uint16_t tick; ///< Low word of the BIOS tick count at delivery.
+
+    union {
+        struct video_key key;         ///< Keyboard event.
+        struct video_pointer pointer; ///< Relative pointer report.
+    } data;
+};
+
 /**
  * @brief Acquire a VGA display, switch modes, or release it.
  *
@@ -78,5 +108,17 @@ int video_write_row(const struct video_row *row, const uint8_t *pixels);
  * @return Zero on success or -1 with errno set.
  */
 int video_read_key(struct video_key *key);
+
+/**
+ * @brief Wait for a key or pointer event without stopping other processes.
+ *
+ * The first call enables the standard COM2 serial mouse when available.
+ * The port is returned when the owner releases its display. Keyboard events
+ * remain available on machines without a serial mouse.
+ *
+ * @param[out] event Destination for one input event.
+ * @return Zero on success or -1 with errno set.
+ */
+int video_read_event(struct video_event *event);
 
 #endif

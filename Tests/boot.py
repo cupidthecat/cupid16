@@ -47,7 +47,8 @@ def qmp(stream, execute, **arguments):
 
 @contextmanager
 def boot(qemu, image, data_image=None, data_writable=False, system_writable=False,
-         disk_geometry=None, first_floppy=None, external_disk=None, external_writable=False):
+         disk_geometry=None, first_floppy=None, external_disk=None, external_writable=False,
+         second_serial=None):
     with listen() as serial, listen() as monitor, TemporaryFile() as errors:
         system_read_only = "off" if system_writable else "on"
         args = [
@@ -55,6 +56,8 @@ def boot(qemu, image, data_image=None, data_writable=False, system_writable=Fals
             "-rtc", "base=2000-02-29T12:34:00,clock=vm",
             "-serial", qemu_address(serial), "-qmp", qemu_address(monitor),
         ]
+        if second_serial is not None:
+            args.extend(["-serial", qemu_address(second_serial)])
         boot_order = "a" if first_floppy or disk_geometry is None else "c"
         args.extend(["-boot", f"order={boot_order}"])
         if first_floppy:
@@ -174,12 +177,20 @@ def check_console(qemu, image, debug=False, full=False):
                 serial.sendall(b"schedtest\r")
                 result = read_prompt(serial)
                 assert b"Scheduler tests passed.\r\n" in result, result
+            check_stack(serial)
         first = tick_count(serial)
         time.sleep(0.2)
         assert tick_count(serial) > first, "IRQ0 did not advance the tick counter"
         serial.sendall(b"bogus\r")
         unknown = read_prompt(serial)
         assert b"Unknown command." in unknown, unknown
+
+
+def check_stack(serial):
+    result = command(serial, "stack")
+    report = re.search(rb"Untouched kernel stack bytes: (\d+)\r\n", result)
+    assert report and 4096 <= int(report.group(1)) < 12288, result
+    return int(report.group(1))
 
 
 def display_memory(monitor, destination):

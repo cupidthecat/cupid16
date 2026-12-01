@@ -9,11 +9,13 @@ section .text.entry progbits alloc exec nowrite align=1
 %include "disk_chs.inc"
 
 global entry, boot_drive
-extern __bss_start, __bss_size
+extern __bss_start, __bss_size, __stack_top
 extern kernel_arena, arena_init, arena_available, arena_largest
 extern task_init, task_dispatch, task_finish
 %if DEBUG_BUILD
 extern arena_test, task_test
+extern __stack_bottom, __stack_words
+%define STACK_PATTERN 0xa55a
 %endif
 
 ; DL holds the BIOS boot drive and DH holds the boot flags. The hard disk
@@ -24,7 +26,7 @@ entry:
     cli
     mov ax, cs
     mov ss, ax
-    mov sp, 0xfffe
+    mov sp, __stack_top
     mov ds, ax
     mov es, ax
     cld
@@ -32,6 +34,12 @@ entry:
     mov di, __bss_start
     mov cx, __bss_size
     rep stosb
+%if DEBUG_BUILD
+    mov di, __stack_bottom
+    mov cx, __stack_words
+    mov ax, STACK_PATTERN
+    rep stosw
+%endif
     mov [boot_drive], dl
     mov [volume_drive], dl
     test dh, BOOT_SYSTEM_VOLUME
@@ -103,6 +111,7 @@ section .text
 %include "task.inc"
 %include "exec.inc"
 %include "console.inc"
+%include "serial_mouse.inc"
 %include "disk.inc"
 %include "video.inc"
 %include "files.inc"

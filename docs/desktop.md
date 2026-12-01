@@ -15,3 +15,5 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | Escape | Return to the shell. |
 
 Files pages through entries in directory order. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
+
+A two-button Microsoft-compatible serial mouse on standard COM2 can raise windows, drag their title bars, and close them with the title-bar button. Click a Files entry to select it and double-click to open it. Click Files or Clock in the launcher to open or raise that window. The desktop uses COM2 and IRQ3 until the display is released.

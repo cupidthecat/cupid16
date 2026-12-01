@@ -3,10 +3,14 @@
  * @brief Schedules foreground processes and manages their images and descriptors.
  */
 #include "process.h"
+#include "mouse.h"
 #include "arena.h"
 #include "syscall.h"
+#include "task.h"
 #include "../LibC/include/errno.h"
 #include <stddef.h>
+
+_Static_assert(sizeof(struct video_event) == 10, "Native display event size");
 
 /**
  * @brief Return immediately when no child has an exit status ready.
@@ -21,7 +25,7 @@ enum process_state {
     PROCESS_READY,     ///< Eligible to resume.
     PROCESS_WAITING,   ///< Blocked waiting for a child.
     PROCESS_PIPE_WAIT, ///< Blocked on pipe I/O.
-    PROCESS_KEY_WAIT,  ///< Blocked waiting for the display keyboard.
+    PROCESS_INPUT_WAIT, ///< Blocked waiting for display input.
     PROCESS_ZOMBIE     ///< Exited with a wait status to collect.
 };
 
@@ -144,11 +148,13 @@ static int16_t root_pid;
  * @brief Exit status returned to the console after the group finishes.
  */
 static uint16_t root_status;
-/** @brief Display owner waiting for a keyboard event, or null. */
-static struct process *keyboard_waiter;
+/** @brief Display owner waiting for an input event, or null. */
+static struct process *input_waiter;
+/** @brief Nonzero when the blocked call also accepts pointer events. */
+static uint16_t input_mixed;
 
-/** @brief Wake the blocked display owner when a BIOS key arrives. */
-static void service_keyboard(void);
+/** @brief Wake the blocked display owner when an event arrives. */
+static void service_input(void);
 
 /**
  * @brief Test whether a slot still owns a running or blocked application.
@@ -252,7 +258,7 @@ static _Noreturn void resume_processes(void)
     unsigned slot;
 
     for (;;) {
-        service_keyboard();
+        service_input();
         if (select_next()) {
             exec_resume();
         }
@@ -335,7 +341,7 @@ uint16_t process_run(struct vfs_table *table, const struct exec_image *image, ui
 void process_tick(uint16_t frame)
 {
     processes[current].frame = frame;
-    service_keyboard();
+    service_input();
     select_next();
 }
 
@@ -477,27 +483,48 @@ static void finish_syscall(struct process *process, int16_t result)
     process->state = PROCESS_READY;
 }
 
-static void service_keyboard(void) {
-    struct process *process = keyboard_waiter;
+/** @brief Deliver one event using the waiting call's result layout. */
+static int deliver_input(struct process *process, uint16_t offset, uint16_t mixed) {
+    struct video_event event = {0};
     uint16_t key;
-    if (process && bios_keyboard_poll(&key)) {
-        exec_copy_to(process->image.data_segment, process->wait_status, &key, sizeof key);
-        keyboard_waiter = 0;
+
+    if (bios_keyboard_poll(&key)) {
+        if (!mixed) {
+            exec_copy_to(process->image.data_segment, offset, &key, sizeof key);
+            return 1;
+        }
+        event.type = VIDEO_EVENT_KEY;
+        event.data.key.character = (uint8_t)key;
+        event.data.key.scan = (uint8_t)(key >> 8);
+    } else {
+        if (!mixed || !mouse_poll(&event.data.pointer))
+            return 0;
+        event.type = VIDEO_EVENT_POINTER;
+    }
+    event.tick = (uint16_t)timer_read();
+    exec_copy_to(process->image.data_segment, offset, &event, sizeof event);
+    return 1;
+}
+
+static void service_input(void) {
+    struct process *process = input_waiter;
+    if (process && deliver_input(process, process->wait_status, input_mixed)) {
+        input_waiter = 0;
         finish_syscall(process, 0);
     }
 }
 
-int16_t process_read_key(uint16_t offset, uint16_t frame) {
+int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed) {
     struct process *process = &processes[current];
-    uint16_t key;
-    if (bios_keyboard_poll(&key)) {
-        exec_copy_to(process->image.data_segment, offset, &key, sizeof key);
+    if (mixed)
+        mouse_begin();
+    if (deliver_input(process, offset, mixed))
         return 0;
-    }
     process->frame = frame;
     process->wait_status = offset;
-    process->state = PROCESS_KEY_WAIT;
-    keyboard_waiter = process;
+    process->state = PROCESS_INPUT_WAIT;
+    input_mixed = mixed;
+    input_waiter = process;
     resume_processes();
 }
 
