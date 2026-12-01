@@ -2,6 +2,7 @@ NASM ?= nasm
 PYTHON ?= python
 QEMU ?= qemu-system-i386
 DATA_FLOPPY ?=
+DATA_FLOPPY_WRITE ?= 0
 CC16 ?= ia16-elf-gcc
 LD16 ?= ia16-elf-ld
 OBJCOPY16 ?= ia16-elf-objcopy
@@ -76,4 +77,4 @@ test: release debug out/host/minix-test
 
 run: release
 	$(QEMU) -boot order=a -drive file=out/release/cupid16.img,if=floppy,format=raw,readonly=on \
-		$(if $(DATA_FLOPPY),-drive "file=$(DATA_FLOPPY),if=floppy,index=1,format=raw,readonly=on") -serial stdio
+		$(if $(DATA_FLOPPY),-drive "file=$(DATA_FLOPPY),if=floppy,index=1,format=raw,readonly=$(if $(filter 1,$(DATA_FLOPPY_WRITE)),off,on)") -serial stdio

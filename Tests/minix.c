@@ -5,15 +5,45 @@
 #include <string.h>
 
 static FILE *disk;
+static FILE *fixture;
 static struct minix_volume volume;
 static uint16_t failed_sector = UINT16_MAX;
 static unsigned reads;
+static unsigned writes;
+static unsigned fail_write;
 
 static uint16_t read_sector(uint16_t sector, void *destination)
 {
     ++reads;
     return sector != failed_sector && fseek(disk, (long)sector * 512L, SEEK_SET) == 0 &&
            fread(destination, 1, 512, disk) == 512;
+}
+
+static uint16_t write_sector(uint16_t sector, const void *source)
+{
+    ++writes;
+    return writes != fail_write && fseek(disk, (long)sector * 512L, SEEK_SET) == 0 &&
+           fwrite(source, 1, 512, disk) == 512;
+}
+
+static void copy_fixture(void)
+{
+    uint8_t bytes[1024];
+    size_t count;
+
+    disk = tmpfile();
+    assert(disk != NULL);
+    rewind(fixture);
+    while ((count = fread(bytes, 1, sizeof bytes, fixture)) != 0) {
+        assert(fwrite(bytes, 1, count, disk) == count);
+    }
+    assert(!ferror(fixture));
+    writes = fail_write = 0;
+}
+
+static void open_writable(void)
+{
+    assert(minix_mount(&volume, 2880, read_sector, write_sector) == MINIX_OK);
 }
 
 static void expect_bytes(const struct minix_inode *inode, uint32_t position,
@@ -28,6 +58,148 @@ static void expect_bytes(const struct minix_inode *inode, uint32_t position,
     assert(memcmp(data, expected, length) == 0);
 }
 
+static void check_creation(void)
+{
+    struct minix_inode inode;
+    struct minix_inode directory;
+    uint8_t initial[1020];
+    const uint8_t suffix[] = "12345678";
+    const uint8_t *data;
+    uint16_t count;
+    uint16_t original;
+    uint16_t bit;
+    uint8_t map[512];
+
+    copy_fixture();
+    open_writable();
+    memset(initial, 'a', sizeof initial);
+    assert(minix_lookup(&volume, "/etc", &directory) == MINIX_OK);
+    assert(minix_append(&volume, &directory, "notes", initial, sizeof initial) == MINIX_OK);
+    assert(minix_lookup(&volume, "/etc/notes", &inode) == MINIX_OK);
+    assert(inode.size == sizeof initial);
+    original = inode.zones[0];
+    assert(minix_lookup(&volume, "/etc", &directory) == MINIX_OK);
+    assert(directory.size == 6 * 32);
+    assert(minix_append(&volume, &directory, "notes", suffix, sizeof suffix - 1) == MINIX_OK);
+
+    open_writable();
+    assert(volume.state == 1);
+    assert(minix_lookup(&volume, "/etc/notes", &inode) == MINIX_OK);
+    assert(inode.size == 1028 && inode.zones[0] != original && inode.zones[1] != 0);
+    expect_bytes(&inode, 0, (const char *)initial, sizeof initial, 1024);
+    expect_bytes(&inode, 1020, "1234", 4, 4);
+    expect_bytes(&inode, 1024, "5678", 4, 4);
+    bit = original - volume.first_data + 1;
+    assert(read_sector(volume.zone_map * 2, map));
+    assert((map[bit / 8] & (1u << (bit % 8))) == 0);
+
+    assert(minix_lookup(&volume, "/full", &directory) == MINIX_OK);
+    assert(directory.size == MINIX_BLOCK_SIZE);
+    assert(minix_append(&volume, &directory, "new", 0, 0) == MINIX_OK);
+    open_writable();
+    assert(volume.state == 1);
+    assert(minix_lookup(&volume, "/full", &directory) == MINIX_OK);
+    assert(directory.size == MINIX_BLOCK_SIZE + 32 && directory.zones[1] != 0);
+    assert(minix_lookup(&volume, "/full/entry29", &inode) == MINIX_OK);
+    assert(minix_lookup(&volume, "/full/new", &inode) == MINIX_OK);
+    assert(minix_read(&volume, &inode, 0, &data, &count) == MINIX_END);
+    assert(fclose(disk) == 0);
+}
+
+static void check_interrupted_append(void)
+{
+    const uint8_t suffix[] = "again\n";
+    const char expected[] = "Welcome to the Cupid16 data floppy.\nagain\n";
+    struct minix_inode directory;
+    struct minix_inode inode;
+    unsigned total;
+    unsigned stop;
+
+    copy_fixture();
+    open_writable();
+    assert(minix_lookup(&volume, "/etc", &directory) == MINIX_OK);
+    assert(minix_append(&volume, &directory, "welcome", suffix, sizeof suffix - 1) == MINIX_OK);
+    total = writes;
+    assert(total > 1);
+    assert(fclose(disk) == 0);
+
+    for (stop = 1; stop <= total; ++stop) {
+        copy_fixture();
+        open_writable();
+        assert(minix_lookup(&volume, "/etc", &directory) == MINIX_OK);
+        fail_write = stop;
+        assert(minix_append(&volume, &directory, "welcome", suffix, sizeof suffix - 1) == MINIX_IO);
+        assert(writes == stop);
+        open_writable();
+        assert(volume.state == (stop == 1 ? 1 : 0));
+        assert(minix_lookup(&volume, "/etc/welcome", &inode) == MINIX_OK);
+        assert(inode.size == 36 || inode.size == sizeof expected - 1);
+        expect_bytes(&inode, 0, expected, (size_t)inode.size, (uint16_t)inode.size);
+        if (stop != 1) {
+            assert(minix_append(&volume, &directory, "welcome", suffix, sizeof suffix - 1) == MINIX_UNCLEAN);
+            assert(writes == stop);
+        }
+        assert(fclose(disk) == 0);
+    }
+}
+
+static void check_write_refusals(void)
+{
+    const uint8_t byte = 'x';
+    struct minix_inode directory;
+    uint8_t full[1024];
+
+    copy_fixture();
+    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(minix_lookup(&volume, "/etc", &directory) == MINIX_OK);
+    assert(minix_append(&volume, &directory, "empty", &byte, 1) == MINIX_READ_ONLY);
+    open_writable();
+    assert(minix_append(&volume, &directory, "sparse", &byte, 1) == MINIX_LIMIT);
+    memset(full, 0xff, sizeof full);
+    assert(fseek(disk, (long)volume.zone_map * 1024L, SEEK_SET) == 0);
+    assert(fwrite(full, 1, sizeof full, disk) == sizeof full);
+    open_writable();
+    assert(minix_append(&volume, &directory, "empty", &byte, 1) == MINIX_NO_SPACE);
+    assert(writes == 0 && volume.state == 1);
+    assert(fclose(disk) == 0);
+}
+
+static void check_interrupted_creation(void)
+{
+    const uint8_t byte = 'x';
+    struct minix_inode directory;
+    struct minix_inode inode;
+    unsigned total;
+    unsigned stop;
+
+    copy_fixture();
+    open_writable();
+    assert(minix_lookup(&volume, "/full", &directory) == MINIX_OK);
+    assert(minix_append(&volume, &directory, "new", &byte, 1) == MINIX_OK);
+    total = writes;
+    assert(total > 1);
+    assert(fclose(disk) == 0);
+
+    for (stop = 1; stop <= total; ++stop) {
+        copy_fixture();
+        open_writable();
+        assert(minix_lookup(&volume, "/full", &directory) == MINIX_OK);
+        fail_write = stop;
+        assert(minix_append(&volume, &directory, "new", &byte, 1) == MINIX_IO);
+        assert(writes == stop);
+        open_writable();
+        assert(volume.state == (stop == 1 ? 1 : 0));
+        assert(minix_lookup(&volume, "/full/entry29", &inode) == MINIX_OK);
+        if (stop == total) {
+            assert(minix_lookup(&volume, "/full/new", &inode) == MINIX_OK);
+            expect_bytes(&inode, 0, "x", 1, 1);
+        } else {
+            assert(minix_lookup(&volume, "/full/new", &inode) == MINIX_MISSING);
+        }
+        assert(fclose(disk) == 0);
+    }
+}
+
 int main(int argc, char **argv)
 {
     struct minix_inode inode;
@@ -37,9 +209,10 @@ int main(int argc, char **argv)
     uint32_t double_position = (7ul + 512ul) * MINIX_BLOCK_SIZE;
 
     assert(argc == 2);
-    disk = fopen(argv[1], "rb");
-    assert(disk != NULL);
-    assert(minix_mount(&volume, 2880, read_sector) == MINIX_OK);
+    fixture = fopen(argv[1], "rb");
+    assert(fixture != NULL);
+    disk = fixture;
+    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
     assert(minix_lookup(&volume, "/etc/sparse", &inode) == MINIX_OK);
     expect_bytes(&inode, 0, "direct", 6, 1024);
     before = reads;
@@ -56,7 +229,12 @@ int main(int argc, char **argv)
     assert(minix_read(&volume, &inode, 0, &data, &count) == MINIX_IO);
     failed_sector = UINT16_MAX;
     expect_bytes(&inode, 0, "Welcome", 7, 36);
-    assert(fclose(disk) == 0);
     puts("MINIX sparse files, indirect blocks, and read retry passed");
+    check_creation();
+    check_interrupted_append();
+    check_interrupted_creation();
+    check_write_refusals();
+    assert(fclose(fixture) == 0);
+    puts("MINIX creation, append, and interrupted write checks passed");
     return 0;
 }

@@ -4,6 +4,7 @@
 
 extern uint8_t boot_drive;
 extern uint16_t floppy_read(uint16_t drive, uint16_t sector, void *destination);
+extern uint16_t floppy_write(uint16_t drive, uint16_t sector, const void *source);
 extern void console_file_byte(uint16_t byte);
 
 static struct minix_volume volume;
@@ -11,6 +12,11 @@ static struct minix_volume volume;
 static uint16_t read_volume_sector(uint16_t sector, void *destination)
 {
     return floppy_read(boot_drive ^ 1u, sector, destination);
+}
+
+static uint16_t write_volume_sector(uint16_t sector, const void *source)
+{
+    return floppy_write(boot_drive ^ 1u, sector, source);
 }
 
 static void print(const char *text)
@@ -59,34 +65,11 @@ static enum minix_status print_file(const struct minix_inode *inode)
     return status;
 }
 
-/**
- * Run a directory or file command on the other floppy drive. Open the volume
- * again for each command so a disk swap drops cached data.
- * @param path Absolute path, or an empty string for a root listing.
- * @param list Nonzero to list a directory, zero to read a file.
- */
-void filesystem_command(const char *path, uint16_t list)
+static void report_status(enum minix_status status)
 {
-    struct minix_inode inode;
-    enum minix_status status;
-
-    if (*path == 0 && list) {
-        path = "/";
-    }
-    if (*path != '/') {
-        print(list ? "Usage: ls [/directory]\r\n" : "Usage: cat /file\r\n");
-        return;
-    }
-    status = minix_mount(&volume, FLOPPY_SECTORS, read_volume_sector);
-    if (status == MINIX_OK) {
-        status = minix_lookup(&volume, path, &inode);
-    }
-    if (status == MINIX_OK) {
-        status = list ? list_directory(&inode) : print_file(&inode);
-    }
     switch (status) {
     case MINIX_IO:
-        print("Could not read the data floppy.\r\n");
+        print("Data floppy I/O failed.\r\n");
         break;
     case MINIX_FORMAT:
         print("Expected a MINIX V1 data floppy with 30-byte names.\r\n");
@@ -106,7 +89,96 @@ void filesystem_command(const char *path, uint16_t list)
     case MINIX_NOT_FILE:
         print("Not a regular file.\r\n");
         break;
+    case MINIX_READ_ONLY:
+        print("Data floppy is read-only.\r\n");
+        break;
+    case MINIX_UNCLEAN:
+        print("Check the MINIX volume before writing.\r\n");
+        break;
+    case MINIX_NO_SPACE:
+        print("No space on the MINIX volume.\r\n");
+        break;
+    case MINIX_LIMIT:
+        print("MINIX write exceeds the supported file or directory size.\r\n");
+        break;
     default:
         break;
     }
+}
+
+/**
+ * Run a directory or file command on the other floppy drive. Open the volume
+ * again for each command so a disk swap drops cached data.
+ * @param path Absolute path, or an empty string for a root listing.
+ * @param list Nonzero to list a directory, zero to read a file.
+ */
+void filesystem_command(const char *path, uint16_t list)
+{
+    struct minix_inode inode;
+    enum minix_status status;
+
+    if (*path == 0 && list) {
+        path = "/";
+    }
+    if (*path != '/') {
+        print(list ? "Usage: ls [/directory]\r\n" : "Usage: cat /file\r\n");
+        return;
+    }
+    status = minix_mount(&volume, FLOPPY_SECTORS, read_volume_sector, 0);
+    if (status == MINIX_OK) {
+        status = minix_lookup(&volume, path, &inode);
+    }
+    if (status == MINIX_OK) {
+        status = list ? list_directory(&inode) : print_file(&inode);
+    }
+    report_status(status);
+}
+
+/**
+ * Parse a path and optional text from the editable console line.
+ * @param arguments Writable string starting with an absolute filename.
+ */
+void filesystem_append(char *arguments)
+{
+    struct minix_inode directory;
+    char *separator = 0;
+    char *text = arguments;
+    char *end;
+    uint16_t count = 0;
+    enum minix_status status;
+
+    if (*arguments != '/') {
+        print("Usage: append /file [text]\r\n");
+        return;
+    }
+    while (*text != 0 && *text != ' ') {
+        if (*text == '/') {
+            separator = text;
+        }
+        ++text;
+    }
+    if (*text == ' ') {
+        *text++ = 0;
+        end = text;
+        while (*end != 0) {
+            ++end;
+        }
+        if (end != text) {
+            *end = '\n';
+            count = end - text + 1u;
+        }
+    }
+    if (separator[1] == 0) {
+        report_status(MINIX_PATH);
+        return;
+    }
+    *separator = 0;
+    status = minix_mount(&volume, FLOPPY_SECTORS, read_volume_sector, write_volume_sector);
+    if (status == MINIX_OK) {
+        status = minix_lookup(&volume, separator == arguments ? "/" : arguments, &directory);
+    }
+    if (status == MINIX_OK) {
+        status = minix_append(&volume, &directory, separator + 1, (const uint8_t *)text, count);
+    }
+    report_status(status);
 }

@@ -153,6 +153,7 @@ commands:
 path_commands:
     dw list_command, show_files
     dw file_command, show_file
+    dw append_command, append_file
     dw 0
 
 help_command: db "help", 0
@@ -162,6 +163,7 @@ arena_command: db "arena", 0
 clear_command: db "clear", 0
 list_command: db "ls", 0
 file_command: db "cat", 0
+append_command: db "append", 0
 prompt: db "cupid16> ", 0
 help_text: db "help    List commands", 13, 10
            db "memory  Show BIOS conventional memory", 13, 10
@@ -170,6 +172,7 @@ help_text: db "help    List commands", 13, 10
            db "clear   Clear the PC display", 13, 10
            db "ls      List a directory on the data floppy", 13, 10
            db "cat     Read a file on the data floppy", 13, 10
+           db "append  Create a file or append a line on the data floppy", 13, 10
 %if DEBUG_BUILD
            db "memtest Run the paragraph allocator tests", 13, 10
            db "schedtest Run the scheduler tests", 13, 10
