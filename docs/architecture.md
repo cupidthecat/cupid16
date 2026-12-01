@@ -38,11 +38,11 @@ The console can create and append to regular files through direct, single-indire
 
 The VFS keeps a volume driver separate from the descriptor table. Each descriptor owns a 32-bit position. The MINIX driver provides inode lookup and reads, and `cat` streams through the same interface as the console's descriptor commands. Console mounts are read-only and can be released after all descriptors are closed.
 
-Application-owned descriptor tables, descriptor writes, and filesystem repair are pending. The console table is shared by its commands.
+Each foreground application starts with its own descriptor table. Its read-only file handles share the mounted volume and keep their own positions. Exit closes them without changing the console's descriptors. Application file writes and filesystem repair are pending.
 
-The foreground loader reads a 32-byte split-I/D a.out header, loads code and data into separate conventional-memory allocations, zeros BSS, and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls for console writes run on the kernel stack. Exit restores the console and releases both allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
+The foreground loader reads a 32-byte split-I/D a.out header, loads code and data into separate conventional-memory allocations, zeros BSS, and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls run on the kernel stack. Exit restores the console and releases both allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
 
-Foreground applications currently share real-mode memory access with the kernel and must exit to return control to the console. Application scheduling, recovery from application faults, file syscalls, relocations, and compression are pending. The native libc starts with static linking.
+Foreground applications currently share real-mode memory access with the kernel and must exit to return control to the console. Application scheduling, recovery from application faults, terminal input, relocations, and compression are pending. The native libc starts with static linking.
 
 Keep shell features and utilities outside the kernel. The installed hierarchy uses `/boot`, `/bin`, `/sbin`, `/dev`, `/etc`, `/home`, `/lib`, `/mnt`, `/root`, `/tmp`, `/usr`, `/var`, and `/opt`. Add `/proc` when process reporting has a filesystem interface.
 

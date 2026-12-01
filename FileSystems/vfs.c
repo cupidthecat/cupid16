@@ -96,8 +96,8 @@ enum vfs_status vfs_read(struct vfs_table *table, uint16_t descriptor, uint8_t *
     return VFS_OK;
 }
 
-enum vfs_status vfs_seek(struct vfs_table *table, uint16_t descriptor, int32_t offset,
-                         enum vfs_origin origin, uint32_t *position)
+enum vfs_status vfs_seek_bounded(struct vfs_table *table, uint16_t descriptor, int32_t offset,
+                                 enum vfs_origin origin, uint32_t limit, uint32_t *position)
 {
     struct vfs_descriptor *file = file_at(table, descriptor);
     uint32_t base;
@@ -120,12 +120,18 @@ enum vfs_status vfs_seek(struct vfs_table *table, uint16_t descriptor, int32_t o
         return VFS_BAD_SEEK;
     }
     if ((offset < 0 && (uint32_t)(0 - amount) > base) ||
-        (offset >= 0 && amount > UINT32_MAX - base)) {
+        (offset >= 0 && amount > UINT32_MAX - base) || base + amount > limit) {
         return VFS_BAD_SEEK;
     }
     file->position = base + amount;
     *position = file->position;
     return VFS_OK;
+}
+
+enum vfs_status vfs_seek(struct vfs_table *table, uint16_t descriptor, int32_t offset,
+                         enum vfs_origin origin, uint32_t *position)
+{
+    return vfs_seek_bounded(table, descriptor, offset, origin, UINT32_MAX, position);
 }
 
 enum vfs_status vfs_close(struct vfs_table *table, uint16_t descriptor)
