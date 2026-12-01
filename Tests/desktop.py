@@ -25,9 +25,11 @@ WHITE = (255, 255, 255)
 RED = (168, 0, 0)
 
 
-def expect_pixels(monitor, screenshot, expected):
+def expect_pixels(monitor, screenshot, expected, before_sample=None):
     deadline = time.monotonic() + 15
     while True:
+        if before_sample:
+            before_sample()
         width, height, pixels = dump(monitor, screenshot)
         if (width, height) == (640, 480):
             captured = {}
@@ -228,6 +230,11 @@ class SerialPointer:
         self.channel = channel
         self.x, self.y = 320, 240
 
+    def wait_ready(self, monitor, screenshot):
+        # COM2 discards incoming bytes during reset and mouse identification.
+        expect_pixels(monitor, screenshot, {(self.x, self.y): BLACK, (self.x + 1, self.y + 3): WHITE},
+                      before_sample=lambda: self.send(0, 0, 0))
+
     def send(self, dx, dy, buttons):
         flags = 0x40 | ((dx >> 6) & 3) | ((dy >> 4) & 12)
         if buttons & 1:
@@ -303,7 +310,7 @@ def check_create_folder(qemu, system, screenshot):
             expect_file_names(monitor, screenshot, ["Cake", "taken"])
 
             cursor = SerialPointer(channel)
-            cursor.send(0, 0, 0)
+            cursor.wait_ready(monitor, screenshot)
             cursor.move(354, 112)
             cursor.click()
             expect_pixels(monitor, screenshot, {(480, 123): BLUE})
@@ -394,7 +401,7 @@ def check_sort(qemu, system, screenshot):
             expect_file_names(monitor, screenshot, by_size[:12])
 
             cursor = SerialPointer(channel)
-            cursor.send(0, 0, 0)
+            cursor.wait_ready(monitor, screenshot)
             cursor.move(420, 113)
             cursor.click()
             cursor.move(315, 182)
@@ -415,10 +422,8 @@ def check_pointer(qemu, system, screenshot):
             debug = b"Debug build." in read_console(serial, PROMPT)
             serial.sendall(b"desktop /etc\r")
             expect_pixels(monitor, screenshot, {(200, 86): ACTIVE})
-            time.sleep(0.5)  # Allow the mouse's reset and identification intervals.
             cursor = SerialPointer(channel)
-            cursor.send(0, 0, 0)
-            expect_pixels(monitor, screenshot, {(320, 240): BLACK})
+            cursor.wait_ready(monitor, screenshot)
             cursor.move(65, 16)
             cursor.click()
             expect_pixels(monitor, screenshot, {(135, 34): BLUE})
@@ -508,9 +513,7 @@ def check_pointer(qemu, system, screenshot):
             read_console(serial, PROMPT)
             serial.sendall(b"desktop /etc\r")
             expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (320, 240): WHITE})
-            time.sleep(0.5)
-            SerialPointer(channel).send(0, 0, 0)
-            expect_pixels(monitor, screenshot, {(320, 240): BLACK})
+            SerialPointer(channel).wait_ready(monitor, screenshot)
             type_keys(monitor, "esc")
             read_console(serial, PROMPT)
             if debug:
