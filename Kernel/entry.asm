@@ -99,6 +99,7 @@ entry:
 section .text
 
 %include "timer.inc"
+%include "rtc.inc"
 %include "task.inc"
 %include "exec.inc"
 %include "console.inc"

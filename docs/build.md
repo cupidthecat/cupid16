@@ -55,6 +55,8 @@ make run DATA_FLOPPY=out/minix-app.img
 
 Programs can open regular files and use `read`, `write`, `lseek`, and `close`. The volume root is the initial working directory. Programs start with descriptors 0 through 2 reserved for standard streams and can open eight files or directories. Standard output and error go to the console until the program redirects them.
 
+Run `date` in the native shell to print the hardware clock in UTC. Set the AT clock to UTC in firmware. Native programs can read it with `gettimeofday` or `time`, and use `gmtime` to split a timestamp into calendar fields. The RTC supplies whole seconds. The signed seconds field in `gettimeofday` reaches its limit on January 19, 2038 at 03:14:07 UTC.
+
 ## Build and run a C program
 
 Compile for an 80286 using the small memory model and near cdecl calls. The SDK supplies `open`, `read`, `write`, `lseek`, `close`, `sync`, `exit`, `_exit`, and `errno`. `main` receives arguments and an empty environment from a monitor launch.
