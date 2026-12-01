@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import time
 
 from boot import HARD_DISK_GEOMETRY, PROMPT as MONITOR_PROMPT
-from boot import boot, check_stack, listen, qmp, read_console, type_keys
+from boot import boot, check_stack, key_event, listen, qmp, read_console, type_keys
 from video import dump
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
@@ -22,6 +22,7 @@ ACTIVE = (87, 87, 87)
 PAPER = (168, 168, 168)
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
+RED = (168, 0, 0)
 
 
 def expect_pixels(monitor, screenshot, expected):
@@ -178,7 +179,9 @@ def check_startup(qemu, nasm, image, work, disk_geometry):
         assert read_console(serial, MONITOR_PROMPT).endswith(b"Exit 0\r\n" + MONITOR_PROMPT)
         serial.sendall(b"run /bin/desktop\r")
         expect_pixels(monitor, screenshot, {(200, 86): ACTIVE})
-        type_keys(monitor, "esc")
+        type_keys(monitor, "insert", "n", "e", "w", "ret")
+        expect_folder_error(monitor, screenshot, "This disk is read-only.")
+        type_keys(monitor, "esc", "esc")
         assert read_console(serial, MONITOR_PROMPT).endswith(b"Exit 0\r\n" + MONITOR_PROMPT)
     assert fixture.read_bytes() == original
 
@@ -221,6 +224,75 @@ def expect_file_names(monitor, screenshot, names):
                 for dx in range(width):
                     expected[x + dx, y + dy] = ink if bits & (0x80 >> dx) else paper
     expect_pixels(monitor, screenshot, expected)
+
+
+def expect_folder_error(monitor, screenshot, message):
+    metrics, glyphs = load_font(Path("Resources/Fonts/console.glyphs"))
+    width, _, advance = metrics[:3]
+    expected = {}
+    for column, character in enumerate(message):
+        for dy, bits in enumerate(glyphs[ord(character)]):
+            for dx in range(width):
+                expected[145 + advance * column + dx, 220 + dy] = RED if bits & (0x80 >> dx) else PAPER
+    expect_pixels(monitor, screenshot, expected)
+
+
+def check_create_folder(qemu, system, screenshot):
+    session = screenshot.with_name("folder-session.img")
+    shutil.copyfile(system, session)
+    with (listen() as mouse,
+          boot(qemu, session, system_writable=True, second_serial=mouse) as (serial, monitor)):
+        channel, _ = mouse.accept()
+        with channel:
+            read_console(serial, PROMPT)
+            serial.sendall(b"mkdir -p /tmp/dialog/taken\r")
+            assert read_console(serial, PROMPT) == b"mkdir -p /tmp/dialog/taken\r\n" + PROMPT
+            serial.sendall(b"desktop /tmp/dialog\r")
+            expect_pixels(monitor, screenshot, {(200, 86): ACTIVE})
+            type_keys(monitor, "f8")
+            expect_pixels(monitor, screenshot, {(480, 123): BLUE})
+            type_keys(monitor, "ret", "f2")
+            expect_pixels(monitor, screenshot, {(145, 150): ACTIVE, (440, 202): WHITE, (500, 55): PAPER})
+            type_keys(monitor, "t", "a", "k", "e", "n", "ret")
+            expect_folder_error(monitor, screenshot, "That name is already in use.")
+            type_keys(monitor, "home", "delete", "end", "backspace", "home")
+            qmp(monitor, "input-send-event", events=[
+                key_event("shift", True), key_event("c", True),
+                key_event("c", False), key_event("shift", False),
+            ])
+            type_keys(monitor, "tab", "ret")
+            expect_pixels(monitor, screenshot, {(145, 150): DESK})
+            type_keys(monitor, "f7", "up", "up", "ret")
+            expect_file_names(monitor, screenshot, ["Cake", "taken"])
+
+            cursor = SerialPointer(channel)
+            cursor.send(0, 0, 0)
+            cursor.move(354, 112)
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(480, 123): BLUE})
+            cursor.move(365, 130)
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(145, 150): ACTIVE})
+            type_keys(monitor, "slash", "ret")
+            expect_folder_error(monitor, screenshot, "Enter a single folder name.")
+            cursor.move(344, 247)
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(145, 150): DESK})
+
+            type_keys(monitor, "insert", "z", "o", "o", "spc", "2")
+            expect_pixels(monitor, screenshot, {(145, 150): ACTIVE})
+            cursor.move(240, 247)
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(145, 150): DESK})
+            type_keys(monitor, "up", "up")
+            expect_file_names(monitor, screenshot, ["Cake", "taken", "zoo 2"])
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+
+    with boot(qemu, session) as (serial, _):
+        read_console(serial, PROMPT)
+        serial.sendall(b"ls /tmp/dialog\r")
+        assert read_console(serial, PROMPT) == b"ls /tmp/dialog\r\ntaken\r\nCake\r\nzoo 2\r\n" + PROMPT
 
 
 def check_sort(qemu, system, screenshot):
@@ -442,13 +514,14 @@ def main():
             check_ps2(args.qemu, image, screenshot)
             check_pointer(args.qemu, image, screenshot)
             check_sort(args.qemu, image, screenshot)
+            check_create_folder(args.qemu, image, screenshot)
         for image in args.startup_floppy:
             check_startup(args.qemu, args.nasm, image, screenshot.parent, None)
         for image in args.startup_hard_disk:
             check_startup(args.qemu, args.nasm, image, screenshot.parent, HARD_DISK_GEOMETRY)
     if args.startup_floppy or args.startup_hard_disk:
         print("Desktop startup, console fallback and safe-mode restrictions passed.")
-    print("Desktop menus, file views, sorting, window controls and MINIX preview passed.")
+    print("Desktop menus, file views, sorting, folder creation, window controls and preview passed.")
 
 
 if __name__ == "__main__":

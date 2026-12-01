@@ -1,6 +1,6 @@
 /**
  * @file files.h
- * @brief MINIX directory paging and text preview for the desktop.
+ * @brief Directory browsing and file operations for the desktop.
  */
 #ifndef CUPID16_DESKTOP_FILES_H
 #define CUPID16_DESKTOP_FILES_H
@@ -84,6 +84,13 @@ int desktop_files_move(struct desktop_files *files, int16_t distance);
 int desktop_files_page(struct desktop_files *files, int16_t direction);
 /** @brief Return to the parent of the current directory. */
 void desktop_files_parent(struct desktop_files *files);
+/**
+ * @brief Create a child directory and refresh the current listing at its first page.
+ * @param[in,out] files Browser whose working directory will contain the new folder.
+ * @param[in] name Null-terminated single path component of up to CUPID16_NAME_MAX bytes.
+ * @return Null on success, otherwise a borrowed message that can be shown in the dialog.
+ */
+const char *desktop_files_create_folder(struct desktop_files *files, const char *name);
 /** @brief Navigate to the selected directory or return one with a file preview. */
 int desktop_files_open(struct desktop_files *files);
 

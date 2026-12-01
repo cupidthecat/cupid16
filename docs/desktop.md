@@ -14,6 +14,8 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | F5 | Maximize the focused window or restore its normal bounds. |
 | F6 | Open the focused window's system menu. |
 | F7 | Open the Files Display menu when Files has focus. |
+| F8 | Open the File menu when Files has focus. |
+| Insert | Open Create Folder when Files has focus. |
 | Arrow keys | Move among icons. Up and Down move through lists and scroll the preview. |
 | Page Up or Page Down | Move to the previous or next page in Files. |
 | Enter or Backspace | In Files, open the selection or go to the parent directory. |
@@ -23,6 +25,8 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 Files opens in Icons view, sorted by name. Click Display or press F7 to switch to Names Only or Names and Details. The details view shows file sizes in bytes and UTC modification dates. The view follows you between folders, and changing it keeps the same page and selection.
 
 Use Display → Sort By to order the whole folder by name, extension, modification date and time, size, or directory order. In sorted views, folders appear first. Date and size put the newest or largest entries first within each group. Changing the sort order returns to the first page, and the new order stays in effect when you open another folder.
+
+Choose File → Create Folder to make a folder in the current location. Enter a single name, then press Enter or click Create. Tab moves between the name and buttons. Escape or Don't Create dismisses the dialog. After creation, Files refreshes the first page and selects the new folder if it appears there.
 
 Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
 
