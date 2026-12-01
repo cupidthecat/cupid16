@@ -53,15 +53,17 @@ Programs can open regular files for reading and use `read`, `lseek`, and `close`
 
 ## Build and run a C program
 
-Compile for an 80286 using the small memory model and near cdecl calls. The SDK supplies `open`, `read`, `write`, `lseek`, `close`, `sync`, `exit`, `_exit`, and `errno`. `main` receives arguments and an empty environment from the loader. The current file interface reads regular files and writes to console output.
+Compile for an 80286 using the small memory model and near cdecl calls. The SDK supplies `open`, `read`, `write`, `lseek`, `close`, `sync`, `exit`, `_exit`, and `errno`. `main` receives arguments and an empty environment from the loader. Programs can read regular files and terminal input and write to console output.
 
-Build the native `cat` and put it under `/bin` on a data floppy. Enter `run /bin/cat /etc/welcome` in the guest. Give `cat` one or more file paths.
+Build the native `cat` and put it under `/bin` on a data floppy. Enter `run /bin/cat /etc/welcome` in the guest. Give `cat` file paths, or omit them to read from the terminal. A `-` operand reads from the terminal at that point in the argument list.
 
 ```sh
 make apps PYTHON=python3
 python3 Tests/minix_image.py --cat out/apps/cat out/native.img
 make run PYTHON=python3 DATA_FLOPPY=out/native.img
 ```
+
+For terminal input, press Enter to submit a line and use Backspace or Delete to erase the last character. Press Ctrl+D to submit pending text without a newline, or press it on an empty line to end input. Each line holds up to 127 input bytes plus its newline. COM1 accepts CR, LF, or CRLF.
 
 For a separate program with `main` in `app.c`, compile and link as follows. `Build/app.ld` places code and near data in separate segments. The packer uses the linked segment sizes to write the a.out header and omits zero-filled BSS from the executable.
 

@@ -36,6 +36,7 @@ To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS 
 | Real-mode kernel scheduler | Partially verified | The debug suite passed in QEMU and on the 6 MHz 80286 in 86Box. It checks IRQ0 preemption, register preservation, timed sleep, idle wakeup, and worker slot reuse. |
 | Foreground `INT 80h` | Partially verified | Call 1 exits with the low byte of BX. Call 4 writes from DS:CX to descriptor BX, with a byte count in DX. Call 36 acknowledges synchronous disk writes. QEMU checks stdout, stderr, bad descriptors, bad pointers, and unsupported calls. |
 | Foreground file syscalls | Partially verified | Call 5 opens a read-only regular file. Calls 3 and 6 read and close it. Call 19 reads a signed 32-bit offset from DS:CX and writes the new position back there on success. |
+| Foreground terminal input | Partially verified | Call 3 reads edited lines from the keyboard and COM1 through descriptor 0. QEMU checks short reads, erase keys, Ctrl+D, and the line limit. |
 | Application libc | Partially verified | The static C startup and near file wrappers run under QEMU. The tests check arguments, environment, static storage, `errno`, a seek past 64 KiB, and native `cat` output. |
 | Processes, descriptor inheritance, signals, pipes, terminal sessions | Not started | Add application contexts and VFS integration tests as these interfaces land. |
 | Graphical toolkit, desktop, apps, networking, packages and game port | Not started | Each phase has its own acceptance criteria in the [roadmap](roadmap.md). |

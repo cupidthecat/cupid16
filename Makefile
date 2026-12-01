@@ -52,8 +52,8 @@ out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
 out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
 
-out/release/kernel.elf: out/release/files.o out/release/minix.o out/release/vfs.o out/release/exec.o out/release/syscall.o
-out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/vfs.o out/debug/exec.o out/debug/syscall.o
+out/release/kernel.elf: out/release/files.o out/release/minix.o out/release/vfs.o out/release/exec.o out/release/syscall.o out/release/tty.o
+out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/vfs.o out/debug/exec.o out/debug/syscall.o out/debug/tty.o
 
 out/%/files.o: Kernel/files.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -72,6 +72,10 @@ out/%/exec.o: Kernel/exec.c Makefile
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/syscall.o: Kernel/syscall.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/%/tty.o: Kernel/tty.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 

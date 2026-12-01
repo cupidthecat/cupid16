@@ -32,49 +32,65 @@ static void error_text(const char *message)
     write_all(STDERR_FILENO, message, (size_t)(end - message));
 }
 
-/** Copy a regular file to standard output. Return a diagnostic on failure. */
-static const char *copy_file(const char *path)
+/** Copy an open input descriptor to standard output. */
+static const char *copy_input(int fd)
 {
-    int fd = open(path, O_RDONLY);
     ssize_t count;
-    const char *error = 0;
 
+    while ((count = read(fd, buffer, sizeof buffer)) > 0) {
+        if (write_all(STDOUT_FILENO, buffer, (size_t)count) < 0) {
+            return "write failed\n";
+        }
+    }
+    return count < 0 ? "read failed\n" : 0;
+}
+
+/** A dash uses standard input without closing it for later operands. */
+static const char *copy_operand(const char *path)
+{
+    const char *error;
+    int fd;
+
+    if (path[0] == '-' && path[1] == '\0') {
+        return copy_input(STDIN_FILENO);
+    }
+    fd = open(path, O_RDONLY);
     if (fd < 0) {
         return "cannot open\n";
     }
-    while ((count = read(fd, buffer, sizeof buffer)) > 0) {
-        if (write_all(STDOUT_FILENO, buffer, (size_t)count) < 0) {
-            error = "write failed\n";
-            break;
-        }
-    }
-    if (count < 0) {
-        error = "read failed\n";
-    }
+    error = copy_input(fd);
     if (close(fd) < 0 && error == 0) {
         error = "close failed\n";
     }
     return error;
 }
 
-/** Print each named file in argument order. */
+/** Copy an operand and report any error with its name. */
+static int show_operand(const char *path)
+{
+    const char *error = copy_operand(path);
+
+    if (error == 0) {
+        return EXIT_SUCCESS;
+    }
+    error_text("cat: ");
+    error_text(path);
+    error_text(": ");
+    error_text(error);
+    return EXIT_FAILURE;
+}
+
+/** Copy inputs in argument order, defaulting to standard input. */
 int main(int argc, char **argv)
 {
-    const char *error;
     int result = EXIT_SUCCESS;
     int index;
 
     if (argc < 2) {
-        error_text("usage: cat FILE...\n");
-        return EXIT_FAILURE;
+        return show_operand("-");
     }
     for (index = 1; index < argc; ++index) {
-        error = copy_file(argv[index]);
-        if (error != 0) {
-            error_text("cat: ");
-            error_text(argv[index]);
-            error_text(": ");
-            error_text(error);
+        if (show_operand(argv[index]) != EXIT_SUCCESS) {
             result = EXIT_FAILURE;
         }
     }

@@ -1,4 +1,5 @@
 #include "syscall.h"
+#include "tty.h"
 
 #define SCRATCH_BYTES 512u
 #define PATH_BYTES 128u
@@ -37,14 +38,12 @@ struct app_descriptor {
 
 extern void exec_copy_to(uint16_t segment, uint16_t offset, const void *data, uint16_t count);
 extern void exec_copy_from(void *data, uint16_t segment, uint16_t offset, uint16_t count);
-extern void console_file_byte(uint16_t byte);
 
 static struct vfs_table files;
 static struct app_descriptor descriptors[APP_FD_COUNT];
 static uint16_t data_segment;
 static uint16_t data_extent;
 static uint8_t *transfer;
-static uint8_t previous_output;
 
 void syscall_begin(const struct vfs_table *mount, uint16_t segment, uint16_t extent,
                    uint8_t *scratch)
@@ -56,7 +55,7 @@ void syscall_begin(const struct vfs_table *mount, uint16_t segment, uint16_t ext
     data_segment = segment;
     data_extent = extent;
     transfer = scratch;
-    previous_output = 0;
+    tty_reset();
 }
 
 static void close_file(struct app_descriptor *file)
@@ -168,9 +167,9 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
     return -EMFILE;
 }
 
-/** Read a regular file through the VFS and copy bytes into application memory. */
-static int16_t read_file(const struct app_descriptor *file, uint16_t offset,
-                         uint16_t count, uint16_t segment)
+/** Copy terminal input or file data into a validated application buffer. */
+static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offset,
+                               uint16_t count, uint16_t segment)
 {
     uint16_t total = 0;
     uint16_t chunk;
@@ -187,7 +186,13 @@ static int16_t read_file(const struct app_descriptor *file, uint16_t offset,
         return -EFAULT;
     }
     if (file->kind == FD_INPUT) {
-        return -ENOSYS;
+        const uint8_t *bytes;
+
+        received = tty_read(&bytes, count);
+        if (received != 0) {
+            exec_copy_to(segment, offset, bytes, received);
+        }
+        return (int16_t)received;
     }
     if (count > INT16_MAX) {
         count = INT16_MAX;
@@ -216,8 +221,6 @@ static int16_t write_file(const struct app_descriptor *file, uint16_t offset,
 {
     uint16_t remaining;
     uint16_t chunk;
-    uint16_t index;
-    uint8_t byte;
 
     if (file->kind != FD_OUTPUT) {
         return -EBADF;
@@ -235,14 +238,7 @@ static int16_t write_file(const struct app_descriptor *file, uint16_t offset,
     while (remaining != 0) {
         chunk = remaining < SCRATCH_BYTES ? remaining : SCRATCH_BYTES;
         exec_copy_from(transfer, segment, offset, chunk);
-        for (index = 0; index < chunk; ++index) {
-            byte = transfer[index];
-            if (byte == '\n' && previous_output != '\r') {
-                console_file_byte('\r');
-            }
-            console_file_byte(byte);
-            previous_output = byte;
-        }
+        tty_write(transfer, chunk);
         offset += chunk;
         remaining -= chunk;
     }
@@ -310,7 +306,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     }
     switch (number) {
     case 3:
-        return read_file(file, cx, dx, ds);
+        return read_descriptor(file, cx, dx, ds);
     case 4:
         return write_file(file, cx, dx, ds);
     case 6:

@@ -10,7 +10,7 @@ monitor:
     xor bx, bx
 .read:
     call console_getc
-    cmp al, 13
+    cmp al, 10
     je .submit
     cmp al, 8
     je .erase

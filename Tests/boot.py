@@ -6,6 +6,7 @@ import json
 import struct
 from pathlib import Path
 import re
+from select import select
 import socket
 import subprocess
 import sys
@@ -76,22 +77,26 @@ def boot(qemu, image, data_image=None, data_writable=False):
                     process.kill()
 
 
-def read_prompt(serial):
+def read_console(serial, suffix):
     buffer = bytearray()
     deadline = time.monotonic() + TIMEOUT
-    while not buffer.endswith(PROMPT):
+    while not buffer.endswith(suffix):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise AssertionError(f"Console did not return to its prompt: {buffer!r}")
+            raise AssertionError(f"Console did not send {suffix!r}: {buffer!r}")
         serial.settimeout(remaining)
         try:
             data = serial.recv(4096)
         except TimeoutError as error:
-            raise AssertionError(f"Console did not return to its prompt: {buffer!r}") from error
+            raise AssertionError(f"Console did not send {suffix!r}: {buffer!r}") from error
         if not data:
             raise AssertionError(f"QEMU disconnected: {buffer!r}")
         buffer.extend(data)
     return bytes(buffer)
+
+
+def read_prompt(serial):
+    return read_console(serial, PROMPT)
 
 
 def type_keys(monitor, *keys):
@@ -295,11 +300,33 @@ def check_files(qemu, boot_image, work, minix_check, application, file_applicati
         assert command(serial, "cat /etc/edge").endswith(b"edgeboundary\r\n" + PROMPT)
 
 
+def check_terminal_input(serial, monitor):
+    launch = b"run /libc-check tty"
+    serial.sendall(launch + b"\r\n")
+    assert read_console(serial, b"TTY ready\r\n") == launch + b"\r\nTTY ready\r\n"
+
+    type_keys(monitor, "a", "b", "x", "backspace", "c")
+    assert read_console(serial, b"c") == b"abx\b \bc"
+    assert not select([serial], [], [], 0.2)[0], "A short read returned before the line ended"
+    serial.sendall(b"\x7f\t\bd\r\n")
+    assert read_console(serial, b"TTY line read\r\n") == (
+        b"\b \b" + b" " * 8 + b"\b \b" * 8 + b"d\r\nTTY short read\r\nTTY line read\r\n"
+    )
+
+    serial.sendall(b"tail\x04")
+    assert read_console(serial, b"TTY tail\r\n") == b"tailTTY tail\r\n"
+    serial.sendall(b"\x04")
+    assert read_console(serial, b"TTY EOF\r\n") == b"TTY EOF\r\n"
+    line = b"x" * 127
+    serial.sendall(line + b"yz\n")
+    assert read_prompt(serial) == line + b"\r\nExit 0\r\n" + PROMPT
+
+
 def check_native_apps(qemu, boot_image, work, native_cat, libc_application):
     data_disk = work / "native-apps.img"
     contents = minix_image.image(native_cat=native_cat, libc_application=libc_application)
     data_disk.write_bytes(contents)
-    with boot(qemu, boot_image, data_disk) as (serial, _):
+    with boot(qemu, boot_image, data_disk) as (serial, monitor):
         read_prompt(serial)
         arena = command(serial, "arena")
         welcome = minix_image.WELCOME.replace(b"\n", b"\r\n")
@@ -311,13 +338,24 @@ def check_native_apps(qemu, boot_image, work, native_cat, libc_application):
             b"run /bin/cat /missing /etc/welcome\r\ncat: /missing: cannot open\r\n"
             + welcome + b"Exit 1\r\n" + PROMPT
         )
-        assert command(serial, "run /bin/cat") == (
-            b"run /bin/cat\r\nusage: cat FILE...\r\nExit 1\r\n" + PROMPT
-        )
+        serial.sendall(b"run /bin/cat\r")
+        assert read_console(serial, b"\r\n") == b"run /bin/cat\r\n"
+        type_keys(monitor, "h", "i", "ret")
+        assert read_console(serial, b"hi\r\nhi\r\n") == b"hi\r\nhi\r\n"
+        serial.sendall(b"\x04")
+        assert read_prompt(serial) == b"Exit 0\r\n" + PROMPT
+
+        launch = b"run /bin/cat /etc/welcome - /etc/welcome"
+        serial.sendall(launch + b"\n")
+        assert read_console(serial, welcome) == launch + b"\r\n" + welcome
+        serial.sendall(b"serial\r\n\x04")
+        assert read_prompt(serial) == b"serial\r\nserial\r\n" + welcome + b"Exit 0\r\n" + PROMPT
         assert command(serial, "run /libc-check /etc/sparse") == (
             b"run /libc-check /etc/sparse\r\nNative C runtime passed\r\nExit 23\r\n" + PROMPT
         )
-        assert command(serial, "arena") == arena
+        check_terminal_input(serial, monitor)
+        serial.sendall(b"arena\n")
+        assert read_prompt(serial) == arena
     assert data_disk.read_bytes() == contents
 
 
@@ -347,7 +385,7 @@ def main():
                     args.file_app.read_bytes())
         print("MINIX file commands, a.out execution, native file syscalls, and reboot persistence passed")
         check_native_apps(args.qemu, args.release, work, args.cat.read_bytes(), args.libc_app.read_bytes())
-        print("Native C startup, libc file calls, and cat passed")
+        print("Native C startup, file and terminal reads, and cat passed")
 
 
 if __name__ == "__main__":
