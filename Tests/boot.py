@@ -487,7 +487,14 @@ def check_shell(qemu, boot_image, work, native_cat, native_sh, native_ls, dir_ap
         )
         serial.sendall(b"run /bin/sh\r")
         assert read_console(serial, shell_prompt) == b"run /bin/sh\r\n" + shell_prompt
+        help_text = (b"Shell builtins\r\n"
+                     b"  help cd pwd echo export unset true false : exit reboot shutdown\r\n\r\n"
+                     b"Run ls /bin to see installed programs. Run desktop for the graphical desktop.\r\n"
+                     b"Use exit to leave the shell.\r\n")
         cases = (
+            (b"help", help_text),
+            (b"help | cat", help_text),
+            (b"help extra || echo $?", b"sh: help: expected no arguments\r\n2\r\n"),
             (b"echo 'a | b' | cat | cat", b"a | b\r\n"),
             (b"cat /etc/stream | cat | cat", minix_image.STREAM.replace(b"\n", b"\r\n")),
             (b"false || echo $?; true && echo done", b"1\r\ndone\r\n"),

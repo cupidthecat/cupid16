@@ -4,6 +4,15 @@
  */
 #include "mouse_packet.h"
 
+void mouse_decode_ps2(const uint8_t report[3], struct video_pointer *result) {
+    uint8_t status = report[0];
+    int16_t x = (int16_t)report[1] - ((status & 0x10) ? 256 : 0);
+    int16_t y = (int16_t)report[2] - ((status & 0x20) ? 256 : 0);
+    result->dx = (status & 0x40) ? 0 : x;
+    result->dy = (status & 0x80) ? 0 : -y;
+    result->buttons = status & (VIDEO_BUTTON_LEFT | VIDEO_BUTTON_RIGHT | VIDEO_BUTTON_MIDDLE);
+}
+
 /** @brief Extend an eight-bit signed movement value without relying on char signedness. */
 static int16_t signed_motion(uint8_t value) {
     return value < 128u ? value : (int16_t)value - 256;

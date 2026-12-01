@@ -30,4 +30,6 @@ Click the left title-bar button to open a window's system menu. The two buttons 
 
 Minimized windows remain open. Double-click a minimized icon to restore it, click it and press Enter, or choose its window from Running Applications in the Cupid16 menu. Use the arrow keys and Enter to select a window from the menu.
 
-Click a Files entry to select it and double-click to open it. The Files shortcut in the upper-right corner opens Files directly. A two-button Microsoft-compatible serial mouse uses COM2 and IRQ3 until the desktop releases the display.
+Click a Files entry to select it and double-click to open it. The Files shortcut in the upper-right corner opens Files directly.
+
+The desktop accepts the standard PS/2 mouse in QEMU and on machines with BIOS PS/2 mouse support. On an IBM AT in 86Box, select a Microsoft Serial Mouse and attach it to the second serial port, COM2. Both devices are released when the desktop closes.

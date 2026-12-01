@@ -1,15 +1,15 @@
 /**
  * @file mouse.h
- * @brief Serial pointer lifetime and event polling for the display owner.
+ * @brief Pointing-device lifetime and event polling for the display owner.
  */
 #ifndef CUPID16_MOUSE_H
 #define CUPID16_MOUSE_H
 
 #include "mouse_packet.h"
 
-/** @brief Claim and begin waking the serial pointer once per display session. */
+/** @brief Enable available pointing devices once per display session. */
 void mouse_begin(void);
-/** @brief Restore the serial port and discard the previous session's events. */
+/** @brief Release the pointing devices and discard the previous session's events. */
 void mouse_end(void);
 /**
  * @brief Consume the next complete report if one has arrived.

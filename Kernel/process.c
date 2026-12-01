@@ -3,7 +3,7 @@
  * @brief Schedules foreground processes and manages their images and descriptors.
  */
 #include "process.h"
-#include "mouse.h"
+#include "Input/Mouse/mouse.h"
 #include "arena.h"
 #include "syscall.h"
 #include "task.h"

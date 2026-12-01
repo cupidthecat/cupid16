@@ -1,6 +1,6 @@
 /**
  * @file mouse.c
- * @brief Bring up the serial pointing device without delaying keyboard input.
+ * @brief Poll the BIOS auxiliary mouse and the COM2 serial mouse.
  */
 #include "mouse.h"
 #include "task.h"
@@ -13,6 +13,16 @@ extern void serial_mouse_power(void);
 extern void serial_mouse_close(void);
 /** @brief Read a UART byte, -1 for empty or -2 after losing input. */
 extern int16_t serial_mouse_byte(void);
+/** @brief Enable BIOS auxiliary mouse reports, returning one on success. */
+extern uint16_t ps2_mouse_open(void);
+/** @brief Disable BIOS auxiliary reports and remove the callback. */
+extern void ps2_mouse_close(void);
+/**
+ * @brief Read a complete BIOS mouse report.
+ * @param[out] report Three protocol bytes on success.
+ * @return One for input, zero if empty, or -1 after losing input.
+ */
+extern int16_t ps2_mouse_report(uint8_t report[3]);
 
 /** @brief Progress through a display session's serial mouse startup. */
 enum mouse_state {
@@ -27,10 +37,12 @@ enum mouse_state {
 static enum mouse_state state;
 static uint16_t since;
 static struct mouse_packet packet;
+static uint16_t ps2_active, ps2_buttons, serial_buttons;
 
 void mouse_begin(void) {
     if (state != MOUSE_CLOSED)
         return;
+    ps2_active = ps2_mouse_open();
     if (!serial_mouse_open()) {
         state = MOUSE_ABSENT;
     } else {
@@ -42,6 +54,9 @@ void mouse_begin(void) {
 void mouse_end(void) {
     if (state >= MOUSE_RESET)
         serial_mouse_close();
+    if (ps2_active)
+        ps2_mouse_close();
+    ps2_active = ps2_buttons = serial_buttons = 0;
     state = MOUSE_CLOSED;
     packet.count = 0;
 }
@@ -68,7 +83,12 @@ static int settle(void) {
     return 1;
 }
 
-int mouse_poll(struct video_pointer *pointer) {
+/**
+ * @brief Consume a COM2 report once the serial mouse has settled.
+ * @param[out] pointer Movement and current serial button levels.
+ * @return One for input, including a release after loss, or zero when empty.
+ */
+static int poll_serial(struct video_pointer *pointer) {
     int16_t byte;
     if (!settle())
         return 0;
@@ -83,4 +103,21 @@ int mouse_poll(struct video_pointer *pointer) {
             return 1;
     }
     return 0;
+}
+
+int mouse_poll(struct video_pointer *pointer) {
+    uint8_t report[3];
+    int result = ps2_active ? ps2_mouse_report(report) : 0;
+    if (result) {
+        *pointer = (struct video_pointer){0};
+        if (result > 0)
+            mouse_decode_ps2(report, pointer);
+        ps2_buttons = pointer->buttons;
+    } else if (poll_serial(pointer)) {
+        serial_buttons = pointer->buttons;
+    } else {
+        return 0;
+    }
+    pointer->buttons = ps2_buttons | serial_buttons;
+    return 1;
 }

@@ -88,6 +88,8 @@ Keep the approved game port and content separate from first-party OS components.
 
 `Boot/` holds BIOS entry and disk loading. `Kernel/` owns the timer, scheduler, diagnostic console, and paragraph allocator. `Include/` contains shared assembly constants, `Build/` contains the kernel linker script, `Tools/` contains host build tools, and `Tests/` contains emulator regressions. Generated images, maps, and listings go under `out/`.
 
+`Kernel/Input/Mouse/` holds the pointer service, packet decoders, and the BIOS PS/2 and COM2 serial adapters. The scheduler and display syscalls call the pointer service through its header.
+
 Introduce `Drivers/`, `FileSystems/`, `Libraries/`, `Graphics/`, `UI/`, `Desktop/`, `Applications/`, `Utilities/`, `Network/`, `Games/`, `SDK/`, `Resources/`, and `Installed/` as the corresponding components acquire their first maintained code or build inputs.
 
 Document assembly routines with plain semicolon comments. Describe register inputs, stack arguments, and results where the caller needs them. Use Javadoc/Doxygen blocks for C interfaces.

@@ -31,7 +31,8 @@ enum builtin {
     CD,       ///< Change the working directory.
     PWD,      ///< Print the working directory.
     REBOOT,   ///< Restart after releasing console resources.
-    SHUTDOWN  ///< Power off or halt after releasing console resources.
+    SHUTDOWN, ///< Power off or halt after releasing console resources.
+    HELP      ///< List builtin commands and show how to find installed programs.
 };
 
 /**
@@ -254,8 +255,8 @@ static int expand(const struct pipeline *pipeline, const struct shell *shell)
  */
 static enum builtin identify(const struct command *command)
 {
-    static const char *const names[] = {"echo", "true", "false", "exit", "export", "unset",
-                                        "cd", "pwd", "reboot", "shutdown"};
+    static const char *const names[] = {"echo", "true", "false",  "exit",     "export", "unset",
+                                        "cd",   "pwd",  "reboot", "shutdown", "help"};
     const char *name = command->words[command->assignments];
     unsigned slot;
 
@@ -421,6 +422,11 @@ static unsigned request_power(char *const args[], unsigned int action) {
  */
 static unsigned builtin(struct shell *shell, const struct command *command, enum builtin kind)
 {
+    static const char help_text[] =
+        "Shell builtins\n"
+        "  help cd pwd echo export unset true false : exit reboot shutdown\n\n"
+        "Run ls /bin to see installed programs. Run desktop for the graphical desktop.\n"
+        "Use exit to leave the shell.\n";
     char *const *args = command->words + command->assignments;
     unsigned index;
     int changed;
@@ -457,6 +463,11 @@ static unsigned builtin(struct shell *shell, const struct command *command, enum
         return change_directory(args);
     case PWD:
         return print_directory(args);
+    case HELP:
+        if (args[1]) {
+            return error("help", "expected no arguments", 2);
+        }
+        return output(STDOUT_FILENO, help_text) ? 0 : 1;
     default:
         return 127;
     }

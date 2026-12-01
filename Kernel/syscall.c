@@ -6,7 +6,7 @@
 
 #include "syscall.h"
 #include "exec.h"
-#include "mouse.h"
+#include "Input/Mouse/mouse.h"
 #include "power.h"
 #include "process.h"
 #include "rtc.h"

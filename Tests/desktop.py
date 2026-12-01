@@ -1,4 +1,4 @@
-"""Exercise desktop keyboard and serial mouse input through the visible VGA surface."""
+"""Exercise desktop keyboard and mouse input through the visible VGA surface."""
 
 import argparse
 from pathlib import Path
@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import time
 
 from boot import HARD_DISK_GEOMETRY, PROMPT as MONITOR_PROMPT
-from boot import boot, check_stack, listen, read_console, type_keys
+from boot import boot, check_stack, listen, qmp, read_console, type_keys
 from video import dump
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
@@ -391,6 +391,42 @@ def check_pointer(qemu, system, screenshot):
                 print(f"{check_stack(serial)} kernel stack bytes untouched after desktop and COM2 input")
 
 
+def check_ps2(qemu, system, screenshot):
+    with boot(qemu, system) as (serial, monitor):
+        read_console(serial, PROMPT)
+        serial.sendall(b"desktop /etc\r")
+        expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (333, 231): WHITE})
+        time.sleep(0.25)  # The first event read initializes the BIOS mouse after the first paint.
+        qmp(monitor, "input-send-event", events=[
+            {"type": "rel", "data": {"axis": "x", "value": 13}},
+            {"type": "rel", "data": {"axis": "y", "value": -9}},
+        ])
+        expect_pixels(monitor, screenshot, {(333, 231): BLACK})
+        qmp(monitor, "input-send-event", events=[
+            {"type": "rel", "data": {"axis": "x", "value": -68}},
+            {"type": "rel", "data": {"axis": "y", "value": -91}},
+        ])
+        expect_pixels(monitor, screenshot, {(333, 231): WHITE, (265, 140): BLACK})
+        for _ in range(2):
+            for down in (True, False):
+                qmp(monitor, "input-send-event", events=[
+                    {"type": "btn", "data": {"button": "left", "down": down}},
+                ])
+                time.sleep(0.06)
+        expect_pixels(monitor, screenshot, {(280, 170): ACTIVE, (256, 198): BLACK})
+        type_keys(monitor, "esc")
+        read_console(serial, PROMPT)
+        serial.sendall(b"desktop /etc\r")
+        expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (320, 240): WHITE})
+        time.sleep(0.25)
+        qmp(monitor, "input-send-event", events=[
+            {"type": "rel", "data": {"axis": "x", "value": -10}},
+        ])
+        expect_pixels(monitor, screenshot, {(310, 240): BLACK})
+        type_keys(monitor, "esc")
+        read_console(serial, PROMPT)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nasm", default="nasm")
@@ -403,6 +439,7 @@ def main():
         screenshot = Path(temporary) / "desktop.ppm"
         for image in args.systems:
             check(args.qemu, image, screenshot)
+            check_ps2(args.qemu, image, screenshot)
             check_pointer(args.qemu, image, screenshot)
             check_sort(args.qemu, image, screenshot)
         for image in args.startup_floppy:
