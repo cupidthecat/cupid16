@@ -300,6 +300,68 @@ static void check_interrupted_creation(void)
     }
 }
 
+static void check_descriptors(void)
+{
+    struct vfs_table table = {0};
+    uint32_t position;
+    uint16_t first;
+    uint16_t second;
+    uint16_t count;
+    uint16_t index;
+    uint8_t bytes[16];
+
+    disk = fixture;
+    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(vfs_open(&table, "/etc/welcome", &first) == VFS_UNMOUNTED);
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_BUSY);
+    assert(vfs_open(&table, "/etc", &first) == VFS_NOT_FILE);
+    assert(vfs_open(&table, "/missing", &first) == VFS_NOT_FOUND);
+    assert(vfs_open(&table, "/etc/welcome", &first) == VFS_OK && first == 0);
+    assert(vfs_open(&table, "/etc/welcome", &second) == VFS_OK && second == 1);
+    assert(vfs_unmount(&table) == VFS_BUSY);
+    assert(vfs_read(&table, first, bytes, 7, &count) == VFS_OK && count == 7);
+    assert(memcmp(bytes, "Welcome", count) == 0);
+    assert(vfs_read(&table, second, bytes, 3, &count) == VFS_OK && count == 3);
+    assert(memcmp(bytes, "Wel", count) == 0);
+    assert(vfs_seek(&table, first, -2, VFS_FROM_CURRENT, &position) == VFS_OK && position == 5);
+    assert(vfs_seek(&table, first, -7, VFS_FROM_END, &position) == VFS_OK && position == 29);
+    assert(vfs_seek(&table, first, INT32_MIN, VFS_FROM_CURRENT, &position) == VFS_BAD_SEEK);
+    assert(vfs_read(&table, first, bytes, sizeof bytes, &count) == VFS_OK && count == 7);
+    assert(memcmp(bytes, "loppy.\n", count) == 0);
+    assert(vfs_read(&table, first, bytes, 1, &count) == VFS_END && count == 0);
+    assert(vfs_read(&table, first, bytes, 0, &count) == VFS_OK && count == 0);
+    assert(vfs_seek(&table, first, INT32_MAX, VFS_FROM_START, &position) == VFS_OK);
+    assert(vfs_seek(&table, first, INT32_MAX, VFS_FROM_CURRENT, &position) == VFS_OK);
+    assert(vfs_seek(&table, first, 1, VFS_FROM_CURRENT, &position) == VFS_OK && position == UINT32_MAX);
+    assert(vfs_seek(&table, first, 1, VFS_FROM_CURRENT, &position) == VFS_BAD_SEEK);
+    assert(vfs_seek(&table, first, -1, VFS_FROM_CURRENT, &position) == VFS_OK && position == UINT32_MAX - 1);
+    assert(vfs_read(&table, first, bytes, 1, &count) == VFS_END && count == 0);
+    assert(vfs_close(&table, first) == VFS_OK);
+    assert(vfs_read(&table, first, bytes, 1, &count) == VFS_BAD_DESCRIPTOR && count == 0);
+    assert(vfs_close(&table, second) == VFS_OK);
+
+    assert(vfs_open(&table, "/etc/edge", &first) == VFS_OK && first == 0);
+    assert(vfs_seek(&table, first, 6 * 1024 - 2, VFS_FROM_START, &position) == VFS_OK);
+    failed_sector = 79;
+    assert(vfs_read(&table, first, bytes, 4, &count) == VFS_OK && count == 2);
+    assert(bytes[0] == 0 && bytes[1] == 0);
+    assert(vfs_read(&table, first, bytes, 4, &count) == VFS_IO && count == 0);
+    failed_sector = UINT16_MAX;
+    assert(vfs_read(&table, first, bytes, 4, &count) == VFS_OK && count == 4);
+    assert(vfs_close(&table, first) == VFS_OK);
+
+    for (index = 0; index < VFS_DESCRIPTOR_COUNT; ++index) {
+        assert(vfs_open(&table, "/etc/empty", &first) == VFS_OK && first == index);
+    }
+    assert(vfs_open(&table, "/etc/empty", &first) == VFS_TABLE_FULL);
+    for (index = 0; index < VFS_DESCRIPTOR_COUNT; ++index) {
+        assert(vfs_close(&table, index) == VFS_OK);
+    }
+    assert(vfs_unmount(&table) == VFS_OK);
+    assert(vfs_unmount(&table) == VFS_UNMOUNTED);
+}
+
 int main(int argc, char **argv)
 {
     struct minix_inode inode;
@@ -338,6 +400,8 @@ int main(int argc, char **argv)
     check_boundary("/etc/wide", "wide1234", 8, 42);
     check_indirect_directory();
     check_interrupted_indirect();
+    check_descriptors();
+    puts("VFS independent positions, seek limits, and partial reads passed");
     check_write_refusals();
     assert(fclose(fixture) == 0);
     puts("MINIX direct and indirect writes, directory growth, and recovery checks passed");

@@ -59,6 +59,7 @@ enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
     volume->read_sector = read_sector;
     volume->write_sector = write_sector;
     volume->cached = UINT16_MAX;
+    volume->open_inode.number = 0;
     status = load_block(volume, 1);
     if (status != MINIX_OK) {
         return status;
@@ -859,6 +860,7 @@ enum minix_status minix_append(struct minix_volume *volume, const struct minix_i
     if (status != MINIX_OK || (!plan.created && count == 0)) {
         return status;
     }
+    volume->open_inode.number = 0;
     status = set_state(volume, clean & ~STATE_CLEAN);
     if (status != MINIX_OK) {
         return status;
@@ -901,3 +903,61 @@ enum minix_status minix_append(struct minix_volume *volume, const struct minix_i
     }
     return status == MINIX_OK ? set_state(volume, clean) : status;
 }
+
+static enum vfs_status vfs_status_from_minix(enum minix_status status)
+{
+    switch (status) {
+    case MINIX_OK:
+        return VFS_OK;
+    case MINIX_END:
+        return VFS_END;
+    case MINIX_PATH:
+        return VFS_BAD_PATH;
+    case MINIX_MISSING:
+        return VFS_NOT_FOUND;
+    case MINIX_NOT_DIRECTORY:
+        return VFS_NOT_DIRECTORY;
+    case MINIX_NOT_FILE:
+        return VFS_NOT_FILE;
+    case MINIX_IO:
+        return VFS_IO;
+    default:
+        return VFS_CORRUPT;
+    }
+}
+
+/** Return a regular file's inode number and size to the descriptor layer. */
+static enum vfs_status lookup_open_file(void *context, const char *path, struct vfs_node *node)
+{
+    struct minix_volume *volume = context;
+    struct minix_inode *inode = &volume->open_inode;
+    enum minix_status status = minix_lookup(volume, path, inode);
+
+    if (status != MINIX_OK || (inode->mode & MODE_TYPE) != MODE_REGULAR) {
+        inode->number = 0;
+        return vfs_status_from_minix(status != MINIX_OK ? status : MINIX_NOT_FILE);
+    }
+    node->number = inode->number;
+    node->size = inode->size;
+    return VFS_OK;
+}
+
+/** Cache one inode per mount to avoid repeated metadata reads during streaming. */
+static enum vfs_status read_open_file(void *context, uint16_t number, uint32_t position,
+                                    const uint8_t **data, uint16_t *count)
+{
+    struct minix_volume *volume = context;
+    struct minix_inode *inode = &volume->open_inode;
+    enum minix_status status;
+
+    if (inode->number != number) {
+        status = load_inode(volume, number, inode);
+        if (status != MINIX_OK) {
+            inode->number = 0;
+            return vfs_status_from_minix(status);
+        }
+    }
+    return vfs_status_from_minix(minix_read(volume, inode, position, data, count));
+}
+
+const struct vfs_driver minix_vfs_driver = {lookup_open_file, read_open_file};

@@ -47,14 +47,18 @@ out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
 out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
 
-out/release/kernel.elf: out/release/files.o out/release/minix.o
-out/debug/kernel.elf: out/debug/files.o out/debug/minix.o
+out/release/kernel.elf: out/release/files.o out/release/minix.o out/release/vfs.o
+out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/vfs.o
 
 out/%/files.o: Kernel/files.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/minix.o: FileSystems/minix.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/%/vfs.o: FileSystems/vfs.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -68,9 +72,9 @@ out/%/cupid16.img: out/%/kernel.bin Boot/floppy.asm Include/boot.inc Tools/build
 .DELETE_ON_ERROR:
 -include $(wildcard out/release/*.d out/debug/*.d)
 
-out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix.h Makefile
+out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix.h FileSystems/vfs.c FileSystems/vfs.h Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I FileSystems -o $@ Tests/minix.c FileSystems/minix.c
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I FileSystems -o $@ Tests/minix.c FileSystems/minix.c FileSystems/vfs.c
 
 test: release debug out/host/minix-test
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test out/release/cupid16.img out/debug/cupid16.img
