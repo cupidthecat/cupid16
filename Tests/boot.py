@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 import time
 
 import minix_image
+import packed_image
 
 TIMEOUT = 20
 PROMPT = b"cupid16> "
@@ -635,6 +636,41 @@ def check_root_builder(qemu, boot_image, work):
             assert command(serial, "read 0 2") == b"read 0 2\r\n" + data + PROMPT
 
 
+def check_packed_programs(qemu, boot_images, work, application, shell):
+    programs = packed_image.fixtures(application)
+    image = work / "packed.img"
+    builder = [sys.executable, "Tools/build_minix.py"]
+    for name, payload in programs.items():
+        source = work / f"{name}.aout"
+        source.write_bytes(payload)
+        builder.extend(("--program", str(source), f"/bin/{name}"))
+    launch = work / "launch"
+    launch.write_text("short-stream test || echo refused $?\nunset PWD\npacked startup\nexit $?\n",
+                      encoding="ascii")
+    subprocess.run([*builder, "--program", str(shell), "/bin/sh", "--file", str(launch),
+                    "/etc/launch", str(image)], check=True)
+    original = image.read_bytes()
+    for boot_image in boot_images:
+        with boot(qemu, boot_image, image) as (serial, _):
+            read_prompt(serial)
+            arena = command(serial, "arena")
+            valid = ("packed", "packed-text", "packed-data", "extended")
+            for name in programs:
+                result = command(serial, f"run /bin/{name} test")
+                if name in valid:
+                    assert b"Hello, test\r\nExit 37\r\n" in result, result
+                else:
+                    assert b"Invalid or unsupported a.out image.\r\n" in result, result
+                assert command(serial, "arena") == arena
+            result = command(serial, "run /bin/sh /etc/launch")
+            assert result == (
+                b"run /bin/sh /etc/launch\r\nsh: short-stream: cannot execute\r\n"
+                b"refused 126\r\nHello, startup\r\nExit 37\r\n" + PROMPT
+            ), result
+            assert command(serial, "arena") == arena
+    assert image.read_bytes() == original
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nasm", required=True)
@@ -688,6 +724,9 @@ def main():
         print("Installed root hierarchy, native commands, and writable session persistence passed")
         check_root_builder(args.qemu, args.release, work)
         print("Root image reproducibility, failure handling, and indirect data passed")
+        check_packed_programs(args.qemu, (args.release, args.debug), work,
+                              args.app.read_bytes(), args.sh)
+        print("Packed near text and data, malformed streams, and execve cleanup passed")
 
 
 if __name__ == "__main__":

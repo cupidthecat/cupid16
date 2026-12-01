@@ -44,9 +44,11 @@ Each foreground application starts with its own descriptor table. Its file handl
 
 `dup` and `dup2` create another reference to the same terminal, open-file position, or pipe endpoint. Each pipe has an 80-byte circular buffer. A blocked read or write parks the caller's frame and saves its transfer progress. Reads, writes, and closes service waiting operations before returning. Closing the last writer lets readers drain the buffer and then see EOF.
 
-The foreground loader reads a 32-byte split-I/D a.out header, loads code and data into separate conventional-memory allocations, zeros BSS, and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls run on the kernel stack. Exit restores the console and releases both allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
+The foreground loader accepts 32-byte and 64-byte split-I/D a.out headers for programs with near code and data. It stages code and data in separate conventional-memory allocations. For a compressed segment, the loader reads the file backward through a 512-byte window and expands into the destination segment. It checks the input bounds, match distances, and exact expanded size. Failed loads release both allocations before returning.
 
-Foreground applications share real-mode memory access with the kernel. Recovery from application faults, relocations, and compression are pending. The native libc starts with static linking.
+The loader zeros BSS and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls run on the kernel stack. Exit restores the console and releases both allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
+
+Foreground applications share real-mode memory access with the kernel. Recovery from application faults is pending. The native libc starts with static linking.
 
 The foreground terminal collects an edited line from the BIOS keyboard and COM1 on the kernel stack. A short read leaves the rest of that line queued for the same program. Each launch starts with an empty terminal buffer. Echo and application output use the same newline handling. The current terminal uses a fixed line discipline.
 
