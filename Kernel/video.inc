@@ -3,6 +3,7 @@
 
 global vga_get_mode, vga_set_mode, vga_planar_enable, vga_planar_fill, vga_indexed_fill
 global vga_text_copy, vga_text_cursor
+global vga_write_row
 
 ; Return the current BIOS mode in AX. DS and ES are preserved.
 vga_get_mode:
@@ -178,5 +179,30 @@ vga_text_cursor:
     mov [bp + 14], dx
     popa
     cld
+    pop bp
+    ret
+
+; Copy one validated packed scanline span to A000h. The near cdecl
+; arguments are the video offset, user segment, user offset and byte count.
+; DS and ES are preserved. CX and AX may change, and DF is clear.
+vga_write_row:
+    push bp
+    mov bp, sp
+    push ds
+    push es
+    push si
+    push di
+    mov di, [bp + 4]
+    mov ds, [bp + 6]
+    mov si, [bp + 8]
+    mov cx, [bp + 10]
+    mov ax, 0xa000
+    mov es, ax
+    cld
+    rep movsb
+    pop di
+    pop si
+    pop es
+    pop ds
     pop bp
     ret

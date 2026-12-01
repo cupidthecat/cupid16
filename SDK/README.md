@@ -19,3 +19,5 @@ The template compiles for the 80286 small memory model with near cdecl calls. Th
 The headers in `include` document the available calls for files, processes, heap allocation, directories and time. To read their contracts offline, run `doxygen Doxyfile` here and open `docs/html/index.html`.
 
 Include `<sys/video.h>` to acquire a VGA surface with `video_mode(VIDEO_PLANAR)` or `video_mode(VIDEO_INDEXED)`. Use `video_fill` with a signed pixel rectangle and a palette index. The kernel clips the rectangle to the display. Call `video_mode(VIDEO_RESTORE)` when finished. The kernel also restores the text page if the owner exits or starts a different program.
+
+Include `<graphics.h>` to draw in a canvas initialized for the active mode. Set its origin with `graphics_origin` and its screen clip with `graphics_clip`. Use `graphics_fill`, `graphics_line` and `graphics_blit` to draw local rectangles, lines and indexed bitmaps. An image can contain row padding and one transparent palette index.
