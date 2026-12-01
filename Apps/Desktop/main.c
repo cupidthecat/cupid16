@@ -484,9 +484,11 @@ static void paint_file_icon(const struct graphics_canvas *canvas, struct video_r
  */
 static void paint_file_details(const struct graphics_canvas *canvas, int16_t right, int16_t y,
                                const struct desktop_file_entry *entry, uint16_t ink) {
+    static const uint32_t places[] = {1000000000UL, 100000000UL, 10000000UL, 1000000UL, 100000UL,
+                                      10000UL,      1000UL,      100UL,      10UL,      1UL};
     char bytes[11];
     char date[] = "0000-00-00";
-    char *size = bytes + sizeof bytes - 1u;
+    char *end = bytes;
     uint32_t count = entry->size;
     struct tm *stamp;
 
@@ -495,12 +497,18 @@ static void paint_file_details(const struct graphics_canvas *canvas, int16_t rig
     if (S_ISDIR(entry->mode)) {
         label(canvas, right - FILES_DATE_WIDTH - 24, y, "<DIR>", ink);
     } else {
-        *size = '\0';
-        do {
-            *--size = '0' + count % 10u;
-            count /= 10u;
-        } while (count);
-        label(canvas, right - FILES_DATE_WIDTH + 6 - strlen(size) * FONT_CELL, y, size, ink);
+        // The freestanding build has no 32-bit division routine.
+        for (unsigned i = 0; i < sizeof places / sizeof *places; ++i) {
+            char digit = '0';
+            while (count >= places[i]) {
+                count -= places[i];
+                ++digit;
+            }
+            if (digit != '0' || end != bytes || places[i] == 1)
+                *end++ = digit;
+        }
+        label_bytes(canvas, right - FILES_DATE_WIDTH + 6 - (end - bytes) * FONT_CELL, y, bytes,
+                    end - bytes, ink);
     }
     stamp = gmtime(&entry->modified);
     digits(date, stamp->tm_year + 1900, 4);
