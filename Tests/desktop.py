@@ -377,11 +377,27 @@ def check_pointer(qemu, system, screenshot):
             cursor.send(0, 0, 1)
             expect_pixels(monitor, screenshot, {(540, 55): ACTIVE, (200, 86): PAPER})
             cursor.move(515, 95, buttons=1)
+            expect_pixels(monitor, screenshot, {(540, 55): ACTIVE, (540, 84): WHITE})
+            cursor.move(537, 119, buttons=1)
+            expect_pixels(monitor, screenshot, {
+                (540, 55): ACTIVE, (540, 84): PAPER, (540, 108): WHITE, (537, 119): BLACK,
+            })
+            type_keys(monitor, "esc")
+            expect_pixels(monitor, screenshot, {
+                (540, 55): ACTIVE, (540, 108): PAPER, (537, 119): BLACK,
+            })
+            cursor.send(0, 0, 0)
+            cursor.move(500, 62)
+            expect_pixels(monitor, screenshot, {(500, 62): BLACK})
+            cursor.send(0, 0, 1)
+            cursor.move(515, 95, buttons=1)
+            expect_pixels(monitor, screenshot, {(540, 55): ACTIVE, (540, 84): WHITE})
             cursor.send(0, 0, 0)
             expect_pixels(monitor, screenshot, {(540, 55): DESK, (540, 88): ACTIVE})
             cursor.move(408, 200)
             cursor.send(0, 0, 1)
             cursor.move(392, 224, buttons=1)
+            expect_pixels(monitor, screenshot, {(520, 201): BLACK, (520, 225): BLACK})
             cursor.send(0, 0, 0)
             expect_pixels(monitor, screenshot, {(400, 88): ACTIVE, (520, 220): PAPER})
             cursor.move(265, 140)
