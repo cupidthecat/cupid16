@@ -14,10 +14,11 @@ from video import dump
 
 PROMPT = b"sh$ "
 BLUE = (0, 0, 168)
-CYAN = (87, 255, 255)
-GRAY = (87, 87, 87)
+DESK = (168, 87, 0)
+ACTIVE = (87, 87, 87)
 PAPER = (168, 168, 168)
 BLACK = (0, 0, 0)
+WHITE = (255, 255, 255)
 
 
 def expect_pixels(monitor, screenshot, expected):
@@ -42,29 +43,39 @@ def check(qemu, system, screenshot):
     with boot(qemu, system) as (serial, monitor):
         read_console(serial, PROMPT)
         serial.sendall(b"desktop /etc\r")
-        expect_pixels(monitor, screenshot, {(200, 86): CYAN, (500, 55): GRAY, (350, 126): BLUE})
+        expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (500, 55): PAPER, (350, 126): BLUE})
+        type_keys(monitor, "f10")
+        expect_pixels(monitor, screenshot, {(135, 34): BLUE, (135, 52): PAPER, (159, 80): PAPER})
+        type_keys(monitor, "down")
+        expect_pixels(monitor, screenshot, {(135, 34): PAPER, (135, 52): BLUE})
+        type_keys(monitor, "esc")
+        expect_pixels(monitor, screenshot, {(135, 34): DESK, (200, 86): ACTIVE, (159, 80): WHITE})
+        type_keys(monitor, "f10", "down", "ret")
+        expect_pixels(monitor, screenshot, {(500, 55): ACTIVE, (200, 86): PAPER})
+        type_keys(monitor, "f1")
+        expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (500, 55): PAPER})
         type_keys(monitor, "tab")
-        expect_pixels(monitor, screenshot, {(200, 86): GRAY, (500, 55): CYAN})
+        expect_pixels(monitor, screenshot, {(200, 86): PAPER, (500, 55): ACTIVE})
         type_keys(monitor, "w")
-        expect_pixels(monitor, screenshot, {(500, 44): CYAN, (612, 44): CYAN})
+        expect_pixels(monitor, screenshot, {(500, 44): ACTIVE, (612, 44): WHITE})
         type_keys(monitor, "z")
-        expect_pixels(monitor, screenshot, {(500, 44): CYAN, (612, 44): BLUE})
+        expect_pixels(monitor, screenshot, {(500, 44): ACTIVE, (612, 44): DESK})
         type_keys(monitor, "tab")
-        expect_pixels(monitor, screenshot, {(200, 86): CYAN, (500, 44): GRAY})
+        expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (500, 44): PAPER})
         type_keys(monitor, "down")
         expect_pixels(monitor, screenshot, {(350, 126): PAPER, (350, 140): BLUE})
         type_keys(monitor, "ret")
         expect_pixels(monitor, screenshot, {
-            (280, 170): CYAN,
-            (200, 86): GRAY,
+            (280, 170): ACTIVE,
+            (200, 86): PAPER,
             (256, 198): BLACK,
             (257, 198): PAPER,
             (260, 198): BLACK,
         })
         type_keys(monitor, "f3")
-        expect_pixels(monitor, screenshot, {(200, 86): CYAN, (280, 170): PAPER, (175, 111): BLACK})
+        expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (280, 170): PAPER, (175, 111): BLACK})
         type_keys(monitor, "backspace")
-        expect_pixels(monitor, screenshot, {(200, 86): CYAN, (350, 126): BLUE, (175, 111): PAPER})
+        expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (350, 126): BLUE, (175, 111): PAPER})
         type_keys(monitor, "esc")
         read_console(serial, PROMPT)
         serial.sendall(b"pwd\r")
@@ -94,7 +105,7 @@ def check_startup(qemu, nasm, image, work, disk_geometry):
     fixture = work / "writable-startup.img"
     shutil.copyfile(image, fixture)
     with boot(qemu, fixture, disk_geometry=disk_geometry, system_writable=True) as (serial, monitor):
-        expect_pixels(monitor, screenshot, {(200, 86): CYAN, (500, 55): GRAY})
+        expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (500, 55): PAPER})
         type_keys(monitor, "esc")
         assert read_console(serial, PROMPT).endswith(b"Exit 0\r\n" + PROMPT)
         serial.sendall(b"echo ready > /tmp/session\r")
@@ -126,7 +137,7 @@ def check_startup(qemu, nasm, image, work, disk_geometry):
         serial.sendall(b"exit 0\r")
         assert read_console(serial, MONITOR_PROMPT).endswith(b"Exit 0\r\n" + MONITOR_PROMPT)
         serial.sendall(b"run /bin/desktop\r")
-        expect_pixels(monitor, screenshot, {(200, 86): CYAN})
+        expect_pixels(monitor, screenshot, {(200, 86): ACTIVE})
         type_keys(monitor, "esc")
         assert read_console(serial, MONITOR_PROMPT).endswith(b"Exit 0\r\n" + MONITOR_PROMPT)
     assert fixture.read_bytes() == original
@@ -164,18 +175,27 @@ def check_pointer(qemu, system, screenshot):
         with channel:
             debug = b"Debug build." in read_console(serial, PROMPT)
             serial.sendall(b"desktop /etc\r")
-            expect_pixels(monitor, screenshot, {(200, 86): CYAN})
+            expect_pixels(monitor, screenshot, {(200, 86): ACTIVE})
             time.sleep(0.5)  # Allow the mouse's reset and identification intervals.
             cursor = SerialPointer(channel)
             cursor.send(0, 0, 0)
             expect_pixels(monitor, screenshot, {(320, 240): BLACK})
+            cursor.move(65, 16)
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(135, 34): BLUE})
+            cursor.move(139, 51)
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(135, 34): DESK, (500, 55): ACTIVE})
+            cursor.move(585, 30)
+            cursor.click()
+            expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (500, 55): PAPER})
             cursor.move(500, 62)
             expect_pixels(monitor, screenshot, {(320, 240): PAPER, (500, 62): BLACK})
             cursor.send(0, 0, 1)
-            expect_pixels(monitor, screenshot, {(540, 55): CYAN, (200, 86): GRAY})
+            expect_pixels(monitor, screenshot, {(540, 55): ACTIVE, (200, 86): PAPER})
             cursor.move(515, 95, buttons=1)
             cursor.send(0, 0, 0)
-            expect_pixels(monitor, screenshot, {(540, 55): BLUE, (540, 88): CYAN})
+            expect_pixels(monitor, screenshot, {(540, 55): DESK, (540, 88): ACTIVE})
             cursor.move(200, 140)
             cursor.click()
             expect_pixels(monitor, screenshot, {(350, 126): PAPER, (350, 140): BLUE})
@@ -186,14 +206,14 @@ def check_pointer(qemu, system, screenshot):
             cursor.click()
             time.sleep(0.1)
             cursor.click()
-            expect_pixels(monitor, screenshot, {(280, 170): CYAN, (256, 198): BLACK, (257, 198): PAPER})
+            expect_pixels(monitor, screenshot, {(280, 170): ACTIVE, (256, 198): BLACK, (257, 198): PAPER})
             cursor.move(575, 175)
             cursor.click()
-            expect_pixels(monitor, screenshot, {(200, 86): CYAN, (280, 170): PAPER})
+            expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (280, 170): PAPER})
             type_keys(monitor, "esc")
             read_console(serial, PROMPT)
             serial.sendall(b"desktop /etc\r")
-            expect_pixels(monitor, screenshot, {(200, 86): CYAN, (320, 240): PAPER})
+            expect_pixels(monitor, screenshot, {(200, 86): ACTIVE, (320, 240): PAPER})
             time.sleep(0.5)
             SerialPointer(channel).send(0, 0, 0)
             expect_pixels(monitor, screenshot, {(320, 240): BLACK})
@@ -224,7 +244,7 @@ def main():
             check_startup(args.qemu, args.nasm, image, screenshot.parent, HARD_DISK_GEOMETRY)
     if args.startup_floppy or args.startup_hard_disk:
         print("Desktop startup, console fallback and safe-mode restrictions passed.")
-    print("Desktop keyboard, serial pointer, window capture and MINIX preview passed.")
+    print("Desktop launcher, keyboard, serial pointer, window capture and MINIX preview passed.")
 
 
 if __name__ == "__main__":
