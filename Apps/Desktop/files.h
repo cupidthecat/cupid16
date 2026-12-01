@@ -6,18 +6,31 @@
 #define CUPID16_DESKTOP_FILES_H
 
 #include <dirent.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #define DESKTOP_DIRECTORY_ROWS 12u
 #define DESKTOP_PREVIEW_BYTES 1024u
 
+/** @brief Display modes in the folder's Display menu. */
+enum desktop_file_view { FILES_NAMES, FILES_DETAILS, FILES_ICONS, FILES_VIEW_COUNT };
+
+/** @brief Directory entry and the metadata used in the icon and detail views. */
+struct desktop_file_entry {
+    char name[CUPID16_NAME_MAX + 1u]; ///< Name in the current working directory.
+    mode_t mode;                      ///< File mode, or zero if metadata was unavailable.
+    off_t size;                       ///< Logical size in bytes.
+    time_t modified;                  ///< UTC modification time.
+};
+
 /** @brief File browser state in the desktop process's working directory. */
 struct desktop_files {
-    char path[CUPID16_PATH_MAX + 1u];                            ///< Absolute working directory.
-    char entries[DESKTOP_DIRECTORY_ROWS][CUPID16_NAME_MAX + 1u]; ///< Current page.
+    char path[CUPID16_PATH_MAX + 1u];                          ///< Absolute working directory.
+    struct desktop_file_entry entries[DESKTOP_DIRECTORY_ROWS]; ///< Current page.
+    enum desktop_file_view view;         ///< Display mode shared across folders.
     uint32_t page;                       ///< Number of visible names before this page.
     uint16_t count;                      ///< Number of names on the page.
-    uint16_t selected;                   ///< Selected row when the page is nonempty.
+    uint16_t selected;                   ///< Selected entry when the page is nonempty.
     uint16_t more;                       ///< Nonzero when another page is available.
     const char *message;                 ///< Optional browser error.
     char title[CUPID16_NAME_MAX + 1u];   ///< Name of the previewed file.
@@ -26,10 +39,25 @@ struct desktop_files {
     uint16_t truncated;                  ///< Nonzero when the preview omitted bytes.
 };
 
-/** @brief List the supplied directory and select its first row. */
+/**
+ * @brief Open the starting directory in icon view and select its first entry.
+ * @param[out] files File browser state.
+ * @param[in] path Starting directory, relative to the inherited directory or absolute.
+ */
 void desktop_files_begin(struct desktop_files *files, const char *path);
-/** @brief Move the selection one row and page when necessary. */
-int desktop_files_move(struct desktop_files *files, int16_t direction);
+/**
+ * @brief Change the display mode while keeping the current page and selection.
+ * @param[in,out] files Current folder listing.
+ * @param[in] view Names, details or icons.
+ */
+void desktop_files_set_view(struct desktop_files *files, enum desktop_file_view view);
+/**
+ * @brief Move the selection by up to one page.
+ * @param[in,out] files Current folder listing.
+ * @param[in] distance Signed entry count from -DESKTOP_DIRECTORY_ROWS to DESKTOP_DIRECTORY_ROWS.
+ * @return One if the page or selection changed, or zero if it could not move.
+ */
+int desktop_files_move(struct desktop_files *files, int16_t distance);
 /**
  * @brief Select the first entry on the adjacent page.
  * @param[in,out] files Current folder listing.
