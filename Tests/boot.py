@@ -47,7 +47,7 @@ def qmp(stream, execute, **arguments):
 
 @contextmanager
 def boot(qemu, image, data_image=None, data_writable=False, system_writable=False,
-         disk_geometry=None, first_floppy=None):
+         disk_geometry=None, first_floppy=None, external_disk=None):
     with listen() as serial, listen() as monitor, TemporaryFile() as errors:
         system_read_only = "off" if system_writable else "on"
         args = [
@@ -73,6 +73,13 @@ def boot(qemu, image, data_image=None, data_writable=False, system_writable=Fals
         if data_image is not None:
             read_only = "off" if data_writable else "on"
             args.extend(["-drive", f"file={data_image},if=floppy,index=1,format=raw,readonly={read_only}"])
+        if external_disk is not None:
+            path, (cylinders, heads, track) = external_disk
+            args.extend([
+                "-drive", f"file={path},if=none,id=external,format=raw,snapshot=on",
+                "-device", f"ide-hd,drive=external,cyls={cylinders},heads={heads},secs={track},"
+                           "bios-chs-trans=none",
+            ])
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stderr=errors) as process:
             try:
                 serial_conn, _ = serial.accept()

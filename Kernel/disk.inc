@@ -1,6 +1,6 @@
-; BIOS sector transfers for the MINIX volume mounted by the kernel.
+; BIOS sector transfers for the mounted volume and external media.
 
-global disk_read, disk_write
+global disk_read, disk_write, bios_media_size, bios_media_read
 
 ; disk_read fills the 512-byte buffer and disk_write writes from it. Both
 ; take a volume-relative sector and a near buffer offset in cdecl order.
@@ -47,13 +47,13 @@ disk_transfer:
     pop es
     mov bx, [bp + 6]
     mov ax, [bp - 2]
-    call .bios
+    call disk_bios_transfer
     jnc .loaded
     dec si
     jz .failed
     mov dl, [volume_drive]
     xor ax, ax
-    call .bios
+    call disk_bios_transfer
     jmp .transfer
 .failed:
     xor ax, ax
@@ -71,7 +71,7 @@ disk_transfer:
     pop bp
     ret
 ; Keep retry state and segment registers intact across the BIOS call.
-.bios:
+disk_bios_transfer:
     pusha
     push ds
     push es
@@ -82,3 +82,94 @@ disk_transfer:
     popa
     cld
     ret
+
+; Return the sector count in DX:AX for a cdecl BIOS drive argument. Drive B
+; uses the standard 1.44 MiB geometry. For a hard disk, probe and save its
+; CHS limits for bios_media_read. Return zero if the BIOS cannot report them.
+; DS addresses kernel data and interrupts are enabled. CX and flags change.
+bios_media_size:
+    push bp
+    mov bp, sp
+    mov dx, [bp + 4]
+    test dl, 0x80
+    jnz .hard_disk
+    mov ax, FLOPPY_SECTORS
+    xor dx, dx
+    pop bp
+    ret
+.hard_disk:
+    pusha
+    push ds
+    push es
+    xor ax, ax
+    mov es, ax
+    xor di, di
+    mov ah, 8
+    stc
+    int 0x13
+    pop es
+    pop ds
+    mov bp, sp
+    lea bp, [bp + 16]
+    jc .failed
+    record_disk_geometry media_track, media_cylinder, media_last, .failed
+    mov ax, [media_last]
+    inc ax
+    mul word [media_cylinder]
+    jmp .result
+.failed:
+    xor ax, ax
+    xor dx, dx
+.result:
+    mov [bp - 2], ax
+    mov [bp - 6], dx
+    popa
+    cld
+    pop bp
+    ret
+
+; Read one sector after probing the same drive. The near cdecl arguments
+; are the BIOS drive, a 32-bit absolute LBA, and a 512-byte output buffer.
+; DS addresses kernel data and interrupts are enabled. Return one in AX on
+; success or zero on error. CX, DX and flags may change.
+bios_media_read:
+    push bp
+    mov bp, sp
+    push bx
+    push es
+    mov ax, [bp + 6]
+    mov dx, [bp + 8]
+    test byte [bp + 4], 0x80
+    jnz .hard_disk
+    test dx, dx
+    jnz .failed
+    cmp ax, FLOPPY_SECTORS
+    jae .failed
+    floppy_chs
+    jmp .addressed
+.hard_disk:
+    hard_disk_chs media_track, media_cylinder, media_last, .failed
+.addressed:
+    mov dl, [bp + 4]
+    push cs
+    pop es
+    mov bx, [bp + 10]
+    mov ax, 0x0201
+    call disk_bios_transfer
+    jc .failed
+    mov ax, 1
+    jmp .done
+.failed:
+    xor ax, ax
+.done:
+    pop es
+    pop bx
+    pop bp
+    ret
+
+section .bss
+media_track: resw 1
+media_cylinder: resw 1
+media_last: resw 1
+
+section .text

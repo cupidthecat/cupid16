@@ -10,6 +10,7 @@ global dup, dup2, pipe
 global chdir, _getcwd, _read_directory
 global mkdir, rmdir, rename, link, unlink, symlink, readlink
 global stat, lstat, fstat, reboot
+global media_read
 
 section .text
 
@@ -66,6 +67,7 @@ file_call gettimeofday, 62, 2
 file_call _sbrk, 69, 2
 file_call _getcwd, 256, 2
 file_call _read_directory, 257, 2
+file_call media_read, 258, 3
 
 ; Open the path at the near offset in the first cdecl argument. The second
 ; word holds the flags. Read the third word for the creation mode only if

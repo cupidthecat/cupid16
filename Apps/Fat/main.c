@@ -1,0 +1,202 @@
+/**
+ * @file main.c
+ * @brief List and import files from external FAT12 and FAT16 media.
+ */
+#include "fat.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/media.h>
+#include <unistd.h>
+
+/** @brief Mount state and sector buffers shared by the command handlers. */
+static struct fat_volume volume;
+
+/** @brief Read an absolute sector through the native external media call. */
+static int read_media(void *context, uint32_t sector, uint8_t *buffer) {
+    return media_read(*(const uint16_t *)context, buffer, &sector);
+}
+
+/** @brief Write all bytes to a native file or terminal descriptor. */
+static enum fat_status write_span(void *context, const uint8_t *bytes, uint16_t count) {
+    int fd = *(const int *)context;
+    while (count) {
+        ssize_t written = write(fd, bytes, count);
+        if (written <= 0)
+            return FAT_IO;
+        bytes += written;
+        count -= written;
+    }
+    return FAT_OK;
+}
+
+/** @brief Write a terminated message to a descriptor. */
+static enum fat_status write_text(int fd, const char *text) {
+    const char *end = text;
+    while (*end)
+        ++end;
+    return write_span(&fd, (const uint8_t *)text, end - text);
+}
+
+/** @brief Print a short name with a slash for directory entries. */
+static enum fat_status show_entry(void *context, const struct fat_entry *entry) {
+    char line[FAT_NAME_BYTES + 1u];
+    uint16_t length = 0;
+    while (entry->name[length]) {
+        uint8_t byte = entry->name[length];
+        line[length++] = byte < ' ' || byte >= 0x7f ? '?' : (char)byte;
+    }
+    if (entry->directory)
+        line[length++] = '/';
+    line[length++] = '\n';
+    return write_span(context, (const uint8_t *)line, length);
+}
+
+/** @brief Match a command word in full. */
+static int equal(const char *left, const char *right) {
+    while (*left && *left == *right) {
+        ++left;
+        ++right;
+    }
+    return *left == *right;
+}
+
+/** @brief Decode fd1 or one of the primary partition slots on hd0 or hd1. */
+static int parse_device(const char *name, uint16_t *drive, uint8_t *partition) {
+    if (equal(name, "fd1")) {
+        *drive = MEDIA_FLOPPY_B;
+        *partition = 0;
+        return 1;
+    }
+    if (name[0] != 'h' || name[1] != 'd' || (name[2] != '0' && name[2] != '1') || name[3] != ':' ||
+        name[4] < '1' || name[4] > '4' || name[5])
+        return 0;
+    *drive = name[2] == '0' ? MEDIA_DISK_0 : MEDIA_DISK_1;
+    *partition = name[4] - '0';
+    return 1;
+}
+
+/** @brief Print a FAT error and return a failure status. */
+static int report(enum fat_status status) {
+    static const char *const messages[] = {
+        "",
+        "",
+        "media or output I/O failed",
+        "invalid FAT metadata",
+        "unsupported FAT volume or partition",
+        "use an absolute FAT short-name path",
+        "file or directory not found",
+        "expected a FAT directory",
+        "expected a FAT regular file",
+    };
+    write_text(STDERR_FILENO, "fat: ");
+    write_text(STDERR_FILENO, messages[status]);
+    write_text(STDERR_FILENO, "\n");
+    return 1;
+}
+
+/** @brief Create an exclusive staging file in the destination directory. */
+static int stage_file(const char *path, char *stage) {
+    static const char digits[] = "0123456789abcdef";
+    static const char suffix[] = ".fat-0000-0";
+    uint16_t prefix = 0, index, pid = (uint16_t)getpid();
+    char *serial;
+    int fd;
+
+    for (index = 0; path[index]; ++index) {
+        if (index == CUPID16_PATH_MAX)
+            return -1;
+        if (path[index] == '/')
+            prefix = index + 1u;
+    }
+    if (prefix + sizeof suffix > CUPID16_PATH_MAX + 1u)
+        return -1;
+    for (index = 0; index < prefix; ++index)
+        stage[index] = path[index];
+    for (index = 0; index < sizeof suffix; ++index)
+        stage[prefix + index] = suffix[index];
+    serial = stage + prefix + sizeof suffix - sizeof "-0";
+    for (index = 0; index < 4; ++index) {
+        *--serial = digits[pid & 15u];
+        pid >>= 4;
+    }
+    for (index = 0; index < 16; ++index) {
+        stage[prefix + sizeof suffix - 2u] = digits[index];
+        if (equal(stage, path))
+            continue;
+        fd = open(stage, O_WRONLY | O_CREAT | O_EXCL, 0666);
+        if (fd >= 0 || errno != EEXIST)
+            return fd;
+    }
+    return -1;
+}
+
+/** @brief Publish a complete copy under an unused native filename. */
+static int import_file(const struct fat_entry *file, const char *path) {
+    char stage[CUPID16_PATH_MAX + 1u];
+    enum fat_status status;
+    int fd, failed = 0;
+
+    if (file->directory)
+        return report(FAT_NOT_FILE);
+    fd = stage_file(path, stage);
+    if (fd < 0) {
+        write_text(STDERR_FILENO, "fat: cannot stage destination\n");
+        return 1;
+    }
+    status = fat_copy(&volume, file, write_span, &fd);
+    if (close(fd) < 0 && status == FAT_OK)
+        status = FAT_IO;
+    if (status != FAT_OK) {
+        failed = report(status);
+    } else if (link(stage, path) < 0) {
+        write_text(STDERR_FILENO, "fat: cannot create destination\n");
+        failed = 1;
+    }
+    if (unlink(stage) < 0) {
+        write_text(STDERR_FILENO, "fat: could not remove staging file ");
+        write_text(STDERR_FILENO, stage);
+        write_text(STDERR_FILENO, "\n");
+        failed = 1;
+    }
+    return failed;
+}
+
+/** @brief Dispatch a list, stream or import command for external media. */
+int main(int argc, char **argv) {
+    uint16_t drive;
+    uint8_t partition;
+    uint32_t sectors;
+    struct fat_entry entry;
+    int list, get, output = STDOUT_FILENO;
+    enum fat_status status;
+
+    if (argc < 3)
+        goto usage;
+    list = equal(argv[1], "ls");
+    get = equal(argv[1], "get");
+    if ((!list && !get && !equal(argv[1], "cat")) || (list && argc != 3 && argc != 4) ||
+        (!list && argc != (get ? 5 : 4)) || !parse_device(argv[2], &drive, &partition))
+        goto usage;
+    if (media_read(drive, &sectors, 0) < 0) {
+        write_text(STDERR_FILENO, "fat: external drive unavailable or reserved by Cupid16\n");
+        return 1;
+    }
+    status = fat_mount(&volume, read_media, &drive, sectors, partition);
+    if (status == FAT_OK)
+        status = fat_lookup(&volume, argc > 3 ? argv[3] : "/", &entry);
+    if (status != FAT_OK)
+        return report(status);
+    if (get)
+        return import_file(&entry, argv[4]);
+    status = list ? fat_list(&volume, &entry, show_entry, &output)
+                  : fat_copy(&volume, &entry, write_span, &output);
+    return status == FAT_OK ? 0 : report(status);
+
+usage:
+    write_text(STDERR_FILENO, "usage: fat ls device [/directory]\n"
+                              "       fat cat device /file\n"
+                              "       fat get device /file destination\n"
+                              "devices: fd1, hd0:1 through hd0:4, hd1:1 through hd1:4\n");
+    return 2;
+}

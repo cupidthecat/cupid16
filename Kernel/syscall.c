@@ -175,6 +175,28 @@ extern void exec_copy_to(uint16_t segment, uint16_t offset, const void *data, ui
  */
 extern void exec_copy_from(void *data, uint16_t segment, uint16_t offset, uint16_t count);
 
+/** @brief BIOS unit that loaded the kernel. */
+extern uint8_t boot_drive;
+/** @brief BIOS unit holding the selected MINIX volume. */
+extern uint8_t volume_drive;
+
+/**
+ * @brief Read the BIOS capacity and prepare CHS addressing for a drive.
+ *
+ * @param[in] drive BIOS unit number.
+ * @return Sector count, or zero if geometry is unavailable.
+ */
+extern uint32_t bios_media_size(uint16_t drive);
+/**
+ * @brief Read an absolute sector using the prepared BIOS geometry.
+ *
+ * @param[in] drive BIOS unit number.
+ * @param[in] sector Zero-based 512-byte sector.
+ * @param[out] buffer Kernel destination with room for one sector.
+ * @return One on success or zero on a failed read.
+ */
+extern uint16_t bios_media_read(uint16_t drive, uint32_t sector, void *buffer);
+
 struct syscall_state *syscall_active;
 
 /**
@@ -1238,6 +1260,41 @@ static int16_t read_clock(uint16_t segment, uint16_t tv, uint16_t tz) {
 }
 
 /**
+ * @brief Return the capacity or read one sector on an external BIOS drive.
+ *
+ * @param[in] segment Caller's data segment.
+ * @param[in] drive BIOS unit number for B, the first or second hard disk.
+ * @param[in] output Offset of a capacity word pair or a 512-byte sector buffer.
+ * @param[in] input Offset of a 32-bit LBA, or zero for a capacity query.
+ * @return Zero on success or a negative errno.
+ */
+static int16_t read_media(uint16_t segment, uint16_t drive, uint16_t output, uint16_t input) {
+    uint32_t limit, sector;
+
+    if (drive != 1 && drive != 0x80 && drive != 0x81)
+        return -EINVAL;
+    if (drive == boot_drive || drive == volume_drive)
+        return -EBUSY;
+    if (!output || !user_range(segment, output, input ? SCRATCH_BYTES : sizeof limit) ||
+        (input && !user_range(segment, input, sizeof sector)))
+        return -EFAULT;
+    limit = bios_media_size(drive);
+    if (!limit)
+        return -EIO;
+    if (!input) {
+        exec_copy_to(segment, output, &limit, sizeof limit);
+        return 0;
+    }
+    exec_copy_from(&sector, segment, input, sizeof sector);
+    if (sector >= limit)
+        return -EINVAL;
+    if (!bios_media_read(drive, sector, transfer))
+        return -EIO;
+    exec_copy_to(segment, output, transfer, SCRATCH_BYTES);
+    return 0;
+}
+
+/**
  * @brief Dispatch INT 80h with the caller's registers and saved stack frame
  * offset.
  *
@@ -1323,6 +1380,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return change_break((int16_t)bx, cx, ds, frame);
     case 256:
         return get_working_dir(bx, cx, ds);
+    case 258:
+        return read_media(ds, bx, cx, dx);
     default:
         break;
     }

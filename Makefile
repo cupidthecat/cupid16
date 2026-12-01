@@ -10,7 +10,7 @@ LD16 ?= ia16-elf-ld
 OBJCOPY16 ?= ia16-elf-objcopy
 AR16 ?= ia16-elf-ar
 HOST_CC ?= cc
-NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch
+NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch fat
 NATIVE_BINARIES := $(addprefix out/apps/,$(NATIVE_PROGRAMS))
 
 include SDK/target.mk
@@ -177,6 +177,10 @@ out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o: out/apps/sh-%.o: Apps
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
+out/apps/fat-main.o out/apps/fat-fat.o: out/apps/fat-%.o: Apps/Fat/%.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
 out/host/libc-app.o: Tests/libc_app.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
@@ -199,7 +203,10 @@ out/apps/cat.elf out/apps/ls.elf out/apps/mkdir.elf out/apps/rmdir.elf out/apps/
 out/apps/sh.elf: out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
-out/apps/cat out/apps/sh out/apps/ls out/apps/mkdir out/apps/rmdir out/apps/rm out/apps/ln out/apps/mv out/apps/touch out/apps/date: %: %.elf Tools/build_aout.py
+out/apps/fat.elf: out/apps/fat-main.o out/apps/fat-fat.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
+
+$(NATIVE_BINARIES): %: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
 out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout: %.aout: %.elf Tools/build_aout.py
@@ -231,6 +238,8 @@ audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUD
 
 test: audit out/host/rtc-test out/host/minix-test
 	out/host/rtc-test
+	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img \
+		out/release/system.img out/debug/system.img
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
 		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat --sh out/apps/sh --ls out/apps/ls \
 		--libc-app out/host/libc-app.aout --pipe-app out/host/pipe-app.aout --write-app out/host/write-app.aout \
