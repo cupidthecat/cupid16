@@ -35,7 +35,7 @@ Choose File → Rename or press F9 to edit the selected entry's name. The dialog
 
 Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
 
-Click the left title-bar button to open a window's system menu. The two buttons on the right minimize the window and toggle its maximized size. Drag the title to move a normal window or drag a border or corner to resize it.
+Click the left title-bar button to open a window's system menu. The two buttons on the right minimize the window and toggle its maximized size. Drag the title to move a normal window or drag a border or corner to resize it. The outline shows where the window will land. Release the button to apply the change, or press Escape while dragging to cancel.
 
 Minimized windows remain open. Double-click a minimized icon to restore it, click it and press Enter, or choose its window from Running Applications in the Cupid16 menu. Use the arrow keys and Enter to select a window from the menu.
 
