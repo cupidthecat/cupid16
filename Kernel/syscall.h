@@ -46,8 +46,9 @@ extern struct syscall_state *syscall_active;
  * @param[in] mount Mounted source of the driver and volume references.
  * @param[in] scratch Kernel buffer of at least 512 bytes, borrowed until group
  *     exit.
+ * @param[in] safe Nonzero to disable graphics and media writes for the group.
  */
-void syscall_begin(const struct vfs_table *mount, uint8_t *scratch);
+void syscall_begin(const struct vfs_table *mount, uint8_t *scratch, uint16_t safe);
 
 /**
  * @brief Set data bounds and reset the break for a newly installed image.

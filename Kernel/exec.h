@@ -51,12 +51,13 @@ struct exec_image {
  *     EXEC_ARG_LIMIT.
  * @param[in] argv Near pointers to argc NUL-terminated strings. The first
  *     names the program.
+ * @param[in] safe Nonzero to disable graphics and media writes for the group.
  * @param[out] exit_status Original program's low eight exit bits on success.
  * @return EXEC_OK when control returns to the monitor, or a load or startup
  *     error.
  */
-enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor,
-                                  uint16_t argc, const char *const *argv, uint16_t *exit_status);
+enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor, uint16_t argc,
+                                 const char *const *argv, uint16_t safe, uint16_t *exit_status);
 
 /**
  * @brief Stage a replacement image while the caller retains its running image.

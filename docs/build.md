@@ -122,7 +122,18 @@ Build the bootable MINIX floppy with `make system`. The image at `out/release/sy
 
 For the two-drive setup, use `make run-system-legacy` and enter `runw /bin/sh` at the monitor. This target still uses `out/system/session.img` and can open an existing session created before the system floppy was introduced. To start either setup from its current base image, move that setup's copy aside before launching QEMU.
 
-The bootable floppy and hard disk read `/etc/boot.conf` before starting the shell. The file accepts one line containing `mode=console` or `mode=recovery`. A missing file selects the shell. An unreadable or invalid file opens the recovery monitor with a diagnostic.
+The bootable floppy and hard disk read `/etc/boot.conf` and use its single line to select a startup session.
+
+| Setting | Session |
+| --- | --- |
+| `mode=console` | Start the writable native shell. Cupid16 also uses this mode when the file is missing. |
+| `mode=desktop` | Open the VGA desktop. Escape or a desktop launch failure starts the native shell. |
+| `mode=safe` | Start a text shell with a read-only system volume. Native graphics and external disk writes are disabled during this shell session. |
+| `mode=recovery` | Open the kernel monitor. An unreadable or invalid configuration also opens the monitor with a diagnostic. |
+
+Build desktop-first images with `make desktop-system`. This creates `out/release/desktop-system.img` and `out/release/desktop-hard-disk.img`. They use the same floppy and IDE geometry as the console images.
+
+From a writable shell, run `echo mode=desktop > /etc/boot.conf` and `reboot` to start in the desktop. Use `mode=safe` in the same command to select safe mode.
 
 Hold either Shift key while Cupid16 loads to reach the recovery monitor directly. From the monitor, enter `runw /bin/sh`, then run `echo mode=console > /etc/boot.conf` to restore the automatic shell at the next boot.
 

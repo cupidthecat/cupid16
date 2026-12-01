@@ -216,6 +216,8 @@ static uint8_t file_refs[PROCESS_LIMIT * VFS_DESCRIPTOR_COUNT];
  * @brief Borrowed scratch buffer supplied when the foreground group starts.
  */
 static uint8_t *transfer;
+/** @brief Disable graphics and external media writes for the active group. */
+static uint16_t safe_session;
 
 /** @brief Exclusive owners of diskette B and the first two fixed drives. */
 static struct syscall_state *media_owner[3];
@@ -242,8 +244,7 @@ static void release_media(void) {
     }
 }
 
-void syscall_begin(const struct vfs_table *mount, uint8_t *scratch)
-{
+void syscall_begin(const struct vfs_table *mount, uint8_t *scratch, uint16_t safe) {
     unsigned index;
 
     for (index = 0; index < PROCESS_LIMIT; ++index) {
@@ -253,6 +254,7 @@ void syscall_begin(const struct vfs_table *mount, uint8_t *scratch)
     syscall_active->descriptors[1].kind = FD_OUTPUT;
     syscall_active->descriptors[2].kind = FD_OUTPUT;
     transfer = scratch;
+    safe_session = safe;
     tty_reset();
 }
 
@@ -357,6 +359,7 @@ void syscall_end(void)
         vfs_unmount(&files[index]);
     }
     transfer = 0;
+    safe_session = 0;
 }
 
 /**
@@ -1363,6 +1366,8 @@ static int16_t transfer_media(uint16_t segment, uint16_t drive, uint16_t buffer,
         return index;
     if (media_owner[index] && media_owner[index] != syscall_active)
         return -EBUSY;
+    if (write && safe_session)
+        return -EROFS;
     if (write && !media_owner[index])
         return -EPERM;
     if (write && !address)
@@ -1410,6 +1415,8 @@ static int16_t change_display(uint16_t mode) {
         close_display();
         return 0;
     }
+    if (safe_session)
+        return -EPERM;
     status = screen_mode(mode);
     if (status == 0)
         display_owner = syscall_active;

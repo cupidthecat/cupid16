@@ -1,16 +1,44 @@
 ; VGA mode changes through firmware and rectangle writes through the
 ; A000h graphics aperture. Callers serialize display access.
 
-global vga_get_mode, vga_set_mode, vga_planar_enable, vga_planar_fill, vga_indexed_fill
+global vga_available, vga_get_mode, vga_set_mode, vga_planar_enable, vga_planar_fill, vga_indexed_fill
 global vga_text_copy, vga_text_cursor
 global vga_write_row
 
-; Return the current BIOS mode in AX. DS and ES are preserved.
+; Return one in AX for an active VGA adapter, zero otherwise. The BIOS
+; must acknowledge the display combination query. Preserve DS and ES.
+vga_available:
+    pusha
+    push ds
+    push es
+    mov ax, 0x1a00
+    xor bx, bx
+    int 0x10
+    cmp al, 0x1a
+    jne .absent
+    sub bl, 7                     ; VGA monochrome and color have codes 7 and 8.
+    cmp bl, 1
+    ja .absent
+    mov ax, 1
+    jmp .done
+.absent:
+    xor ax, ax
+.done:
+    pop es
+    pop ds
+    mov bp, sp
+    mov [bp + 14], ax
+    popa
+    cld
+    ret
+
+; Return the current BIOS mode in AX, or 7Fh if the BIOS left AL unchanged.
+; DS and ES are preserved.
 vga_get_mode:
     pusha
     push ds
     push es
-    mov ah, 0x0f
+    mov ax, 0x0f7f
     int 0x10
     pop es
     pop ds

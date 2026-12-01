@@ -320,8 +320,8 @@ static void release_image(struct process *process) {
     arena_release(&kernel_arena, text, EXEC_OWNER);
 }
 
-uint16_t process_run(struct vfs_table *table, const struct exec_image *image, uint8_t *scratch)
-{
+uint16_t process_run(struct vfs_table *table, const struct exec_image *image, uint8_t *scratch,
+                     uint16_t safe) {
     struct process *root = &processes[0];
     uint16_t status;
 
@@ -330,7 +330,7 @@ uint16_t process_run(struct vfs_table *table, const struct exec_image *image, ui
     root_pid = root->pid;
     root->state = PROCESS_READY;
     syscall_active = &root->calls;
-    syscall_begin(table, scratch);
+    syscall_begin(table, scratch, safe);
     install_image(root, image);
     select_process(0);
     status = exec_enter();

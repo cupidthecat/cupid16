@@ -935,9 +935,8 @@ enum exec_status exec_prepare(struct vfs_table *table, uint16_t descriptor, uint
     return load_image(table, descriptor, &source, image);
 }
 
-enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor,
-                                  uint16_t argc, const char *const *argv, uint16_t *exit_status)
-{
+enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor, uint16_t argc,
+                                 const char *const *argv, uint16_t safe, uint16_t *exit_status) {
     uint8_t startup[STARTUP_SIZE];
     struct exec_image image;
     const struct startup_source source = {startup, 0, 0, build_startup(argc, argv, startup)};
@@ -946,6 +945,6 @@ enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor,
     if (status != EXEC_OK) {
         return status;
     }
-    *exit_status = process_run(table, &image, transfer);
+    *exit_status = process_run(table, &image, transfer, safe);
     return EXEC_OK;
 }
