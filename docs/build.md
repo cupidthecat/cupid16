@@ -146,6 +146,8 @@ python3 Tools/build_minix.py --file Installed/etc/motd /etc/motd \
 
 Enter `run /bin/sh` at the monitor to start an interactive shell. Enter `run /bin/sh /etc/demo` to run the script included on the sample floppy. From within the shell, `sh -c 'echo hello | cat'` runs an inline command, and `echo 'echo hello' | sh -s` supplies a command on standard input.
 
+Type `help` for the shell's built-in commands. Use `ls /bin` to see the programs installed on the system volume.
+
 Use `;`, `&&`, and `||` to combine commands on a line. The shell supports simple assignments, `export`, `unset`, single and double quotes, backslash escapes, `$name`, `${name}`, `$?`, `$$`, and positional arguments `$0` through `$9`. A bare command is looked up in `PATH`, which defaults to `/bin`. Use `exit` to return to the monitor, optionally passing a status from 0 to 255.
 
 Use `cd /etc` to change the working directory, `pwd` to print it, and `ls` to list entries in disk order. `ls -a` includes dot entries and hidden names, and `ls -d` prints directory operands. Relative paths work in arguments, scripts, redirects, and `PATH` entries. `cd` by itself uses `HOME` and `cd -` returns to `OLDPWD`. The shell updates `PWD` and `OLDPWD` after changing directories.

@@ -1,6 +1,6 @@
 /**
  * @file mouse.c
- * @brief Check serial mouse framing, signed axes and all button combinations.
+ * @brief Check serial framing and PS/2 motion and button reports.
  */
 #include "mouse_packet.h"
 
@@ -39,7 +39,23 @@ static void check_loss(void) {
     assert(result.dx == 1 && result.dy == 2 && !result.buttons);
 }
 
-/** @brief Exercise every pair of signed motion bytes and button levels. */
+/** @brief Check PS/2 sign bits, screen coordinates and overflow handling. */
+static void check_ps2(void) {
+    struct video_pointer result;
+    const uint8_t positive[] = {0x08, 255, 200};
+    const uint8_t negative[] = {0x3f, 0, 255};
+    const uint8_t overflow[] = {0xc9, 255, 36};
+
+    mouse_decode_ps2(positive, &result);
+    assert(result.dx == 255 && result.dy == -200 && !result.buttons);
+    mouse_decode_ps2(negative, &result);
+    assert(result.dx == -256 && result.dy == 1);
+    assert(result.buttons == (VIDEO_BUTTON_LEFT | VIDEO_BUTTON_RIGHT | VIDEO_BUTTON_MIDDLE));
+    mouse_decode_ps2(overflow, &result);
+    assert(!result.dx && !result.dy && result.buttons == VIDEO_BUTTON_LEFT);
+}
+
+/** @brief Exercise both mouse report formats. */
 int main(void) {
     int x, y;
     unsigned buttons;
@@ -48,6 +64,7 @@ int main(void) {
             for (x = -128; x <= 127; ++x)
                 check_report(x, y, buttons);
     check_loss();
-    puts("Serial mouse signed motion, button levels and packet recovery passed.");
+    check_ps2();
+    puts("Serial and PS/2 mouse motion, button levels and packet recovery passed.");
     return 0;
 }

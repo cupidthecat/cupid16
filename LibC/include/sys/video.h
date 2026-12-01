@@ -37,8 +37,9 @@ struct video_key {
 
 /** @brief Button levels in a pointer report. */
 enum video_button {
-    VIDEO_BUTTON_LEFT = 1,  ///< Primary button is held.
-    VIDEO_BUTTON_RIGHT = 2, ///< Secondary button is held.
+    VIDEO_BUTTON_LEFT = 1,   ///< Primary button is held.
+    VIDEO_BUTTON_RIGHT = 2,  ///< Secondary button is held.
+    VIDEO_BUTTON_MIDDLE = 4, ///< Middle button is held.
 };
 
 /** @brief Motion and button levels reported by a relative pointing device. */
@@ -113,9 +114,9 @@ int video_read_key(struct video_key *key);
 /**
  * @brief Wait for a key or pointer event without stopping other processes.
  *
- * The first call enables the standard COM2 serial mouse when available.
- * The port is returned when the owner releases its display. Keyboard events
- * remain available on machines without a serial mouse.
+ * The first call enables BIOS PS/2 and COM2 serial pointing devices when
+ * available. The devices are released with the display. Keyboard input is
+ * available on machines without a mouse.
  *
  * @param[out] event Destination for one input event.
  * @return Zero on success or -1 with errno set.

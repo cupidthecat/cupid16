@@ -112,6 +112,7 @@ section .text
 %include "exec.inc"
 %include "console.inc"
 %include "serial_mouse.inc"
+%include "ps2_mouse.inc"
 %include "disk.inc"
 %include "video.inc"
 %include "files.inc"

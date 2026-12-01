@@ -1,6 +1,6 @@
 /**
  * @file mouse_packet.h
- * @brief Decode the three-byte Microsoft serial mouse protocol.
+ * @brief Decode Microsoft serial and standard PS/2 mouse reports.
  */
 #ifndef CUPID16_MOUSE_PACKET_H
 #define CUPID16_MOUSE_PACKET_H
@@ -22,5 +22,12 @@ struct mouse_packet {
  * @return One for a complete report, zero when more bytes are needed.
  */
 int mouse_decode(struct mouse_packet *packet, int16_t byte, struct video_pointer *result);
+
+/**
+ * @brief Translate a complete PS/2 report into screen motion and button levels.
+ * @param[in] report Status, X and Y bytes delivered by the BIOS.
+ * @param[out] result Relative motion and button levels. An overflowing axis reports zero motion.
+ */
+void mouse_decode_ps2(const uint8_t report[3], struct video_pointer *result);
 
 #endif
