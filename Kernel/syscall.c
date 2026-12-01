@@ -188,14 +188,17 @@ extern uint8_t volume_drive;
  */
 extern uint32_t bios_media_size(uint16_t drive);
 /**
- * @brief Read an absolute sector using the prepared BIOS geometry.
+ * @brief Transfer an absolute sector using the prepared BIOS geometry.
  *
  * @param[in] drive BIOS unit number.
  * @param[in] sector Zero-based 512-byte sector.
- * @param[out] buffer Kernel destination with room for one sector.
- * @return One on success or zero on a failed read.
+ * @param[in,out] buffer Kernel buffer with room for one sector.
+ * @param[in] write Nonzero for a write, zero for a read.
+ * @return One on success, zero on transfer failure or -1 after a media change.
  */
-extern uint16_t bios_media_read(uint16_t drive, uint32_t sector, void *buffer);
+extern int16_t bios_media_transfer(uint16_t drive, uint32_t sector, void *buffer, uint16_t write);
+/** @brief Return one if the BIOS diskette change line confirms the same disk. */
+extern uint16_t bios_media_unchanged(uint16_t drive);
 
 struct syscall_state *syscall_active;
 
@@ -211,6 +214,20 @@ static uint8_t file_refs[PROCESS_LIMIT * VFS_DESCRIPTOR_COUNT];
  * @brief Borrowed scratch buffer supplied when the foreground group starts.
  */
 static uint8_t *transfer;
+
+/** @brief Exclusive owners of diskette B and the first two fixed drives. */
+static struct syscall_state *media_owner[3];
+/** @brief A changed diskette stays inaccessible until the current lock ends. */
+static uint8_t diskette_changed;
+
+/** @brief Release external media when the current process exits or execs. */
+static void release_media(void) {
+    unsigned index;
+    for (index = 0; index < sizeof media_owner / sizeof *media_owner; ++index) {
+        if (media_owner[index] == syscall_active)
+            media_owner[index] = 0;
+    }
+}
 
 void syscall_begin(const struct vfs_table *mount, uint8_t *scratch)
 {
@@ -228,6 +245,7 @@ void syscall_begin(const struct vfs_table *mount, uint8_t *scratch)
 
 void syscall_set_memory(uint16_t segment, uint16_t extent, uint16_t data_end, uint16_t heap_limit)
 {
+    release_media();
     syscall_active->data_segment = segment;
     syscall_active->data_extent = extent;
     syscall_active->heap_floor = data_end;
@@ -310,6 +328,7 @@ void syscall_close_all(void)
 {
     uint16_t index;
 
+    release_media();
     for (index = 0; index < APP_FD_COUNT; ++index) {
         close_file(&syscall_active->descriptors[index]);
     }
@@ -1260,37 +1279,103 @@ static int16_t read_clock(uint16_t segment, uint16_t tv, uint16_t tz) {
 }
 
 /**
- * @brief Return the capacity or read one sector on an external BIOS drive.
+ * @brief Map a non-system BIOS drive to its owner slot, or return an errno.
  *
- * @param[in] segment Caller's data segment.
- * @param[in] drive BIOS unit number for B, the first or second hard disk.
- * @param[in] output Offset of a capacity word pair or a 512-byte sector buffer.
- * @param[in] input Offset of a 32-bit LBA, or zero for a capacity query.
- * @return Zero on success or a negative errno.
+ * @param[in] drive BIOS unit for diskette B or one of two fixed disks.
+ * @return A nonnegative owner slot or a negative errno.
  */
-static int16_t read_media(uint16_t segment, uint16_t drive, uint16_t output, uint16_t input) {
-    uint32_t limit, sector;
-
+static int16_t media_index(uint16_t drive) {
     if (drive != 1 && drive != 0x80 && drive != 0x81)
         return -EINVAL;
     if (drive == boot_drive || drive == volume_drive)
         return -EBUSY;
-    if (!output || !user_range(segment, output, input ? SCRATCH_BYTES : sizeof limit) ||
-        (input && !user_range(segment, input, sizeof sector)))
+    return drive == 1 ? 0 : drive - 0x7f;
+}
+
+/**
+ * @brief Acquire or release exclusive access to an external drive.
+ *
+ * @param[in] drive BIOS unit number.
+ * @param[in] acquire One to acquire the drive or zero to release it.
+ * @return Zero on success or a negative errno.
+ */
+static int16_t lock_media(uint16_t drive, uint16_t acquire) {
+    int16_t index = media_index(drive);
+    if (index < 0)
+        return index;
+    if (acquire == 0) {
+        if (media_owner[index] != syscall_active)
+            return -EPERM;
+        media_owner[index] = 0;
+        return 0;
+    }
+    if (acquire != 1)
+        return -EINVAL;
+    if (media_owner[index])
+        return -EBUSY;
+    // Read the diskette once to acknowledge a change before opening the volume.
+    if (drive == 1) {
+        int16_t status = bios_media_transfer(drive, 0, transfer, 0);
+        if (status < 0)
+            status = bios_media_transfer(drive, 0, transfer, 0);
+        if (status != 1 || !bios_media_unchanged(drive))
+            return -EIO;
+        diskette_changed = 0;
+    }
+    media_owner[index] = syscall_active;
+    return 0;
+}
+
+/**
+ * @brief Return capacity or transfer one sector on an external BIOS drive.
+ *
+ * @param[in] segment Caller's data segment.
+ * @param[in] drive BIOS unit number for B, the first or second hard disk.
+ * @param[in] buffer Offset of a capacity word pair or a 512-byte sector buffer.
+ * @param[in] address Offset of a 32-bit LBA, or zero for a capacity query.
+ * @param[in] write Nonzero for a write, zero for a read or capacity query.
+ * @return Zero on success or a negative errno.
+ */
+static int16_t transfer_media(uint16_t segment, uint16_t drive, uint16_t buffer, uint16_t address,
+                              uint16_t write) {
+    uint32_t limit, sector;
+    int16_t index = media_index(drive);
+    int16_t status;
+
+    if (index < 0)
+        return index;
+    if (media_owner[index] && media_owner[index] != syscall_active)
+        return -EBUSY;
+    if (write && !media_owner[index])
+        return -EPERM;
+    if (write && !address)
+        return -EFAULT;
+    if (!buffer || !user_range(segment, buffer, address ? SCRATCH_BYTES : sizeof limit) ||
+        (address && !user_range(segment, address, sizeof sector)))
         return -EFAULT;
     limit = bios_media_size(drive);
     if (!limit)
         return -EIO;
-    if (!input) {
-        exec_copy_to(segment, output, &limit, sizeof limit);
+    if (!address) {
+        exec_copy_to(segment, buffer, &limit, sizeof limit);
         return 0;
     }
-    exec_copy_from(&sector, segment, input, sizeof sector);
+    exec_copy_from(&sector, segment, address, sizeof sector);
     if (sector >= limit)
         return -EINVAL;
-    if (!bios_media_read(drive, sector, transfer))
+    if (drive == 1 && media_owner[index] && (diskette_changed || !bios_media_unchanged(drive))) {
+        diskette_changed = 1;
         return -EIO;
-    exec_copy_to(segment, output, transfer, SCRATCH_BYTES);
+    }
+    if (write)
+        exec_copy_from(transfer, segment, buffer, SCRATCH_BYTES);
+    status = bios_media_transfer(drive, sector, transfer, write);
+    if (status < 0 && drive == 1 && media_owner[index])
+        diskette_changed = 1;
+    if (status != 1)
+        return -EIO;
+    if (!write)
+        exec_copy_to(segment, buffer, transfer, SCRATCH_BYTES);
     return 0;
 }
 
@@ -1381,7 +1466,11 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 256:
         return get_working_dir(bx, cx, ds);
     case 258:
-        return read_media(ds, bx, cx, dx);
+        return transfer_media(ds, bx, cx, dx, 0);
+    case 259:
+        return lock_media(bx, cx);
+    case 260:
+        return transfer_media(ds, bx, cx, dx, 1);
     default:
         break;
     }

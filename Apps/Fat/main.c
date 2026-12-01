@@ -1,12 +1,14 @@
 /**
  * @file main.c
- * @brief List and import files from external FAT12 and FAT16 media.
+ * @brief List and copy files between MINIX and external FAT12 or FAT16 media.
  */
 #include "fat.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/media.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 /** @brief Mount state and sector buffers shared by the command handlers. */
@@ -15,6 +17,11 @@ static struct fat_volume volume;
 /** @brief Read an absolute sector through the native external media call. */
 static int read_media(void *context, uint32_t sector, uint8_t *buffer) {
     return media_read(*(const uint16_t *)context, buffer, &sector);
+}
+
+/** @brief Write one sector on a locked drive through the native media call. */
+static int write_media(void *context, uint32_t sector, const uint8_t *buffer) {
+    return media_write(*(const uint16_t *)context, buffer, &sector);
 }
 
 /** @brief Write all bytes to a native file or terminal descriptor. */
@@ -88,6 +95,9 @@ static int report(enum fat_status status) {
         "file or directory not found",
         "expected a FAT directory",
         "expected a FAT regular file",
+        "destination already exists",
+        "volume or fixed root directory is full",
+        "check the FAT volume before writing again",
     };
     write_text(STDERR_FILENO, "fat: ");
     write_text(STDERR_FILENO, messages[status]);
@@ -162,22 +172,83 @@ static int import_file(const struct fat_entry *file, const char *path) {
     return failed;
 }
 
-/** @brief Dispatch a list, stream or import command for external media. */
+/** @brief Read exactly one payload span from the native source file. */
+static enum fat_status read_span(void *context, uint8_t *bytes, uint16_t count) {
+    int fd = *(const int *)context;
+    while (count) {
+        ssize_t got = read(fd, bytes, count);
+        if (got <= 0)
+            return FAT_IO;
+        bytes += got;
+        count -= got;
+    }
+    return FAT_OK;
+}
+
+/** @brief Convert a native UTC timestamp to DOS fields and clamp early dates. */
+static struct fat_stamp dos_time(time_t time) {
+    const struct tm *date = gmtime(&time);
+    if (!date || date->tm_year < 80)
+        return (struct fat_stamp){0x21, 0};
+    return (struct fat_stamp){
+        (uint16_t)(date->tm_year - 80) << 9 | (uint16_t)(date->tm_mon + 1) << 5 | date->tm_mday,
+        (uint16_t)date->tm_hour << 11 | (uint16_t)date->tm_min << 5 | (date->tm_sec >> 1),
+    };
+}
+
+/** @brief Mount the selected drive using its BIOS sector count. */
+static enum fat_status mount_media(uint16_t *drive, uint8_t partition) {
+    uint32_t sectors;
+    if (media_read(*drive, &sectors, 0) < 0)
+        return FAT_IO;
+    return fat_mount(&volume, read_media, drive, sectors, partition);
+}
+
+/** @brief Hold the external drive while publishing a regular MINIX file. */
+static int export_file(uint16_t drive, uint8_t partition, const char *source, char *destination) {
+    struct stat info;
+    int fd = open(source, O_RDONLY);
+    enum fat_status status;
+
+    if (fd < 0 || fstat(fd, &info) < 0 || !S_ISREG(info.st_mode) || info.st_size < 0) {
+        if (fd >= 0)
+            close(fd);
+        write_text(STDERR_FILENO, "fat: cannot open a regular source file\n");
+        return 1;
+    }
+    if (media_lock(drive, 1) < 0) {
+        close(fd);
+        write_text(STDERR_FILENO, "fat: cannot lock the external drive for writing\n");
+        return 1;
+    }
+    status = mount_media(&drive, partition);
+    if (status == FAT_OK)
+        status = fat_create(&volume, write_media, destination, info.st_size,
+                            dos_time(info.st_mtime), read_span, &fd);
+    media_lock(drive, 0);
+    close(fd);
+    return status == FAT_OK ? 0 : report(status);
+}
+
+/** @brief Dispatch a list, stream, import or export command for external media. */
 int main(int argc, char **argv) {
     uint16_t drive;
     uint8_t partition;
     uint32_t sectors;
     struct fat_entry entry;
-    int list, get, output = STDOUT_FILENO;
+    int list, get, put, output = STDOUT_FILENO;
     enum fat_status status;
 
     if (argc < 3)
         goto usage;
     list = equal(argv[1], "ls");
     get = equal(argv[1], "get");
-    if ((!list && !get && !equal(argv[1], "cat")) || (list && argc != 3 && argc != 4) ||
-        (!list && argc != (get ? 5 : 4)) || !parse_device(argv[2], &drive, &partition))
+    put = equal(argv[1], "put");
+    if ((!list && !get && !put && !equal(argv[1], "cat")) || (list && argc != 3 && argc != 4) ||
+        (!list && argc != (get || put ? 5 : 4)) || !parse_device(argv[2], &drive, &partition))
         goto usage;
+    if (put)
+        return export_file(drive, partition, argv[3], argv[4]);
     if (media_read(drive, &sectors, 0) < 0) {
         write_text(STDERR_FILENO, "fat: external drive unavailable or reserved by Cupid16\n");
         return 1;
@@ -197,6 +268,7 @@ usage:
     write_text(STDERR_FILENO, "usage: fat ls device [/directory]\n"
                               "       fat cat device /file\n"
                               "       fat get device /file destination\n"
+                              "       fat put device source /file\n"
                               "devices: fd1, hd0:1 through hd0:4, hd1:1 through hd1:4\n");
     return 2;
 }

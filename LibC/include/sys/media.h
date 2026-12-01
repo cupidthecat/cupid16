@@ -1,6 +1,6 @@
 /**
  * @file media.h
- * @brief Read-only access to secondary BIOS media from the native console.
+ * @brief Sector access to secondary BIOS media from the native console.
  */
 #ifndef CUPID16_MEDIA_H
 #define CUPID16_MEDIA_H
@@ -28,5 +28,27 @@
  * @return Zero on success or -1 with errno set.
  */
 int media_read(uint16_t drive, void *buffer, const uint32_t *sector);
+
+/**
+ * @brief Acquire or release exclusive access to a secondary drive.
+ *
+ * A lock belongs to the current process and is released on exit or exec.
+ * Diskette writes require BIOS support for the change line.
+ *
+ * @param[in] drive One of the supported external BIOS units.
+ * @param[in] acquire One to acquire or zero to release.
+ * @return Zero on success or -1 with errno set.
+ */
+int media_lock(uint16_t drive, uint16_t acquire);
+
+/**
+ * @brief Write one absolute sector to a drive held by media_lock.
+ *
+ * @param[in] drive One of the supported external BIOS units.
+ * @param[in] buffer Source containing 512 data bytes.
+ * @param[in] sector Pointer to a zero-based sector.
+ * @return Zero on success or -1 with errno set.
+ */
+int media_write(uint16_t drive, const void *buffer, const uint32_t *sector);
 
 #endif
