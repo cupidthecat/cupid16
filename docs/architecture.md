@@ -28,7 +28,7 @@ The kernel scheduler saves the 16-bit general and segment registers on each task
 
 Each foreground group has four application process slots. `fork` shares executable code and copies the caller's data, heap, stack, and saved registers. It copies the descriptor table while retaining references to shared file positions. IRQ0 schedules runnable applications in round-robin order. A blocked `wait` keeps only the caller's application frame, so a child can run and deliver its exit status. Exited children release their memory and files immediately, and their slots remain until they are reaped. The console resumes when the last application in the group exits.
 
-Application syscalls currently use one kernel stack and serialize firmware access. An input read waiting on the BIOS keyboard or COM1 holds that stack. Signals, pipes, credentials, and independent terminal sessions are pending.
+Application syscalls currently use one kernel stack and serialize firmware access. An input read waiting on the BIOS keyboard or COM1 holds that stack. Signals, credentials, and independent terminal sessions are pending.
 
 Real-mode permissions are enforced by system software. The later protected-mode configuration will use descriptor tables, privilege transitions, segment limits, and separate kernel and user contexts. Preserve the real-mode boot path for existing binaries. Account for the processor's mode-transition constraints when defining reboot and recovery.
 
@@ -41,6 +41,8 @@ The console can create and append to regular files through direct, single-indire
 The VFS keeps a volume driver separate from the descriptor table. Each descriptor owns a 32-bit position. The MINIX driver provides inode lookup and reads, and `cat` streams through the same interface as the console's descriptor commands. Console mounts are read-only and can be released after all descriptors are closed.
 
 Each foreground application starts with its own descriptor table. Its read-only file handles share the mounted volume and keep their own positions. Exit closes them without changing the console's descriptors. Application file writes and filesystem repair are pending.
+
+`dup` and `dup2` create another reference to the same terminal, open-file position, or pipe endpoint. Each pipe has an 80-byte circular buffer. A blocked read or write parks the caller's frame and saves its transfer progress. Reads, writes, and closes service waiting operations before returning. Closing the last writer lets readers drain the buffer and then see EOF.
 
 The foreground loader reads a 32-byte split-I/D a.out header, loads code and data into separate conventional-memory allocations, zeros BSS, and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls run on the kernel stack. Exit restores the console and releases both allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
 

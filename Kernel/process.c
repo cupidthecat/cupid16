@@ -8,7 +8,7 @@
 #define ENOMEM 12
 #define WNOHANG 1u
 
-enum process_state { PROCESS_FREE, PROCESS_READY, PROCESS_WAITING, PROCESS_ZOMBIE };
+enum process_state { PROCESS_FREE, PROCESS_READY, PROCESS_WAITING, PROCESS_PIPE_WAIT, PROCESS_ZOMBIE };
 
 /* Keep this layout in step with app_frame in exec.inc and irq_frame in timer.inc. */
 struct app_frame {
@@ -20,6 +20,7 @@ _Static_assert(sizeof(struct app_frame) == 26, "Real-mode interrupt frame size")
 struct process {
     struct exec_image image;
     struct syscall_state calls;
+    struct pipe_io pipe_io;
     enum process_state state;
     uint16_t frame;
     int16_t pid, parent, wait_pid;
@@ -42,6 +43,11 @@ static unsigned current;
 static uint16_t last_pid;
 static int16_t root_pid;
 static uint16_t root_status;
+
+static int is_live(const struct process *process)
+{
+    return process->state != PROCESS_FREE && process->state != PROCESS_ZOMBIE;
+}
 
 static struct process *find_process(int16_t pid)
 {
@@ -93,6 +99,26 @@ static int select_next(void)
     return 0;
 }
 
+/** Leave for the console only when no live application remains. */
+static _Noreturn void resume_processes(void)
+{
+    unsigned slot;
+
+    for (;;) {
+        if (select_next()) {
+            exec_resume();
+        }
+        for (slot = 0; slot < PROCESS_LIMIT && !is_live(&processes[slot]); ++slot) {
+        }
+        if (slot == PROCESS_LIMIT) {
+            syscall_active = 0;
+            exec_leave(root_status);
+        }
+        /* A blocked group stays parked until one of its operations can finish. */
+        __asm__ volatile ("hlt" : : : "memory");
+    }
+}
+
 /** Build a fresh entry frame at the bottom of the initial stack. */
 static void install_image(struct process *process, const struct exec_image *image)
 {
@@ -121,8 +147,7 @@ static void release_image(struct process *process)
     arena_release(&kernel_arena, process->image.data_segment, EXEC_OWNER);
     for (slot = 0; slot < PROCESS_LIMIT; ++slot) {
         other = &processes[slot];
-        if (other != process && other->image.code_segment == text &&
-            (other->state == PROCESS_READY || other->state == PROCESS_WAITING)) {
+        if (other != process && other->image.code_segment == text && is_live(other)) {
             return;
         }
     }
@@ -244,8 +269,58 @@ int16_t process_wait(int16_t pid, uint16_t status, uint16_t options, uint16_t fr
     parent->wait_pid = pid;
     parent->wait_status = status;
     parent->state = PROCESS_WAITING;
-    select_next();
-    exec_resume();
+    resume_processes();
+}
+
+/** Write the saved syscall result before returning a process to the run queue. */
+static void finish_syscall(struct process *process, int16_t result)
+{
+    exec_copy_to(process->image.data_segment, process->frame + offsetof(struct app_frame, ax),
+                 &result, sizeof result);
+    process->state = PROCESS_READY;
+}
+
+void process_service_pipes(void)
+{
+    unsigned slot;
+    struct process *process;
+    uint16_t before;
+    int progress;
+    int16_t result;
+
+    /* A writer can supply a blocked reader, which can make room for that writer. */
+    do {
+        progress = 0;
+        for (slot = 0; slot < PROCESS_LIMIT; ++slot) {
+            process = &processes[slot];
+            if (process->state == PROCESS_PIPE_WAIT) {
+                before = process->pipe_io.done;
+                result = pipe_transfer(&process->pipe_io);
+                if (result != PIPE_PENDING) {
+                    finish_syscall(process, result);
+                    progress = 1;
+                } else if (process->pipe_io.done != before) {
+                    progress = 1;
+                }
+            }
+        }
+    } while (progress);
+}
+
+int16_t process_pipe(struct pipe_io *io, uint16_t frame)
+{
+    struct process *process = &processes[current];
+    int16_t result = pipe_transfer(io);
+
+    if (result != PIPE_PENDING) {
+        process_service_pipes();
+        return result;
+    }
+    process->frame = frame;
+    process->pipe_io = *io;
+    process->state = PROCESS_PIPE_WAIT;
+    process_service_pipes();
+    resume_processes();
 }
 
 /** Complete a blocked wait by setting the parent's saved syscall result. */
@@ -255,9 +330,7 @@ static void wake_parent(struct process *parent, struct process *child)
 
     if (parent->state == PROCESS_WAITING && matches(parent->wait_pid, child->pid)) {
         pid = reap(parent, child, parent->wait_status);
-        exec_copy_to(parent->image.data_segment, parent->frame + offsetof(struct app_frame, ax),
-                     &pid, sizeof pid);
-        parent->state = PROCESS_READY;
+        finish_syscall(parent, pid);
     }
 }
 
@@ -315,9 +388,5 @@ _Noreturn void process_exit(uint16_t status)
     } else {
         process->state = PROCESS_FREE;
     }
-    if (select_next()) {
-        exec_resume();
-    }
-    syscall_active = 0;
-    exec_leave(root_status);
+    resume_processes();
 }

@@ -52,8 +52,8 @@ out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
 out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
 
-out/release/kernel.elf: out/release/files.o out/release/minix.o out/release/vfs.o out/release/exec.o out/release/process.o out/release/syscall.o out/release/tty.o
-out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/vfs.o out/debug/exec.o out/debug/process.o out/debug/syscall.o out/debug/tty.o
+out/release/kernel.elf: out/release/files.o out/release/minix.o out/release/vfs.o out/release/exec.o out/release/process.o out/release/pipe.o out/release/syscall.o out/release/tty.o
+out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/vfs.o out/debug/exec.o out/debug/process.o out/debug/pipe.o out/debug/syscall.o out/debug/tty.o
 
 out/%/files.o: Kernel/files.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -72,6 +72,10 @@ out/%/exec.o: Kernel/exec.c Makefile
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/process.o: Kernel/process.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/%/pipe.o: Kernel/pipe.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -114,13 +118,17 @@ out/host/libc-app.o: Tests/libc_app.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/apps/cat.elf out/host/libc-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+out/host/pipe-app.o: Tests/pipe_app.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/apps/cat.elf out/host/libc-app.elf out/host/pipe-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
 out/apps/cat: out/apps/cat.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
-out/host/libc-app.aout: out/host/libc-app.elf Tools/build_aout.py
+out/host/libc-app.aout out/host/pipe-app.aout: %.aout: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
 out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix.h FileSystems/vfs.c FileSystems/vfs.h Makefile
@@ -135,10 +143,11 @@ out/host/file-app.aout: Tests/file_app.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(NASM) -f bin -o $@ $<
 
-test: release debug apps out/host/minix-test out/host/app.aout out/host/file-app.aout out/host/libc-app.aout
+test: release debug apps out/host/minix-test out/host/app.aout out/host/file-app.aout out/host/libc-app.aout out/host/pipe-app.aout
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
 		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat \
-		--libc-app out/host/libc-app.aout out/release/cupid16.img out/debug/cupid16.img
+		--libc-app out/host/libc-app.aout --pipe-app out/host/pipe-app.aout \
+		out/release/cupid16.img out/debug/cupid16.img
 
 run: release
 	$(QEMU) -boot order=a -drive file=out/release/cupid16.img,if=floppy,format=raw,readonly=on \

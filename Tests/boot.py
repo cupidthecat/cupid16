@@ -397,6 +397,22 @@ def check_native_apps(qemu, boot_image, work, native_cat, libc_application, appl
     assert data_disk.read_bytes() == contents
 
 
+def check_pipes(qemu, boot_image, work, native_cat, pipe_application):
+    disk = work / "pipes.img"
+    contents = minix_image.image(native_cat=native_cat, pipe_application=pipe_application)
+    disk.write_bytes(contents)
+    with boot(qemu, boot_image, disk) as (serial, _):
+        read_prompt(serial)
+        arena = command(serial, "arena")
+        result = command(serial, "run /pipe-check")
+        assert result == (
+            b"run /pipe-check\r\nPipe streams passed\r\nHello from a pipe\r\nPipeline passed\r\nExit 0\r\n"
+            + PROMPT
+        ), result
+        assert command(serial, "arena") == arena
+    assert disk.read_bytes() == contents
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nasm", required=True)
@@ -406,6 +422,7 @@ def main():
     parser.add_argument("--file-app", type=Path, required=True)
     parser.add_argument("--cat", type=Path, required=True)
     parser.add_argument("--libc-app", type=Path, required=True)
+    parser.add_argument("--pipe-app", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -425,6 +442,8 @@ def main():
         check_native_apps(args.qemu, args.release, work, args.cat.read_bytes(),
                           args.libc_app.read_bytes(), args.app.read_bytes())
         print("Native C startup, heap, process, file and terminal reads, and cat passed")
+        check_pipes(args.qemu, args.release, work, args.cat.read_bytes(), args.pipe_app.read_bytes())
+        print("Pipe blocking, byte order, descriptor copies, and native pipeline passed")
 
 
 if __name__ == "__main__":

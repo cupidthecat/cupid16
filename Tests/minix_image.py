@@ -14,7 +14,8 @@ STREAM = b"".join(f"Line {index:02d} crosses the application read buffer.\n".enc
                   for index in range(30))
 
 
-def image(application=None, file_application=None, native_cat=None, libc_application=None):
+def image(application=None, file_application=None, native_cat=None, libc_application=None,
+          pipe_application=None):
     disk = bytearray(ZONES * BLOCK)
     struct.pack_into("<6HI2H", disk, BLOCK, 32, ZONES, 1, 1, FIRST_DATA, 0,
                      (7 + 512 + 512 * 512) * BLOCK, 0x138F, 1)
@@ -95,6 +96,9 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
         root.append((26, "heap-wide"))
         regular_file(27, 102, 0o100755, libc_application[:-1])
         root.append((27, "exec-short"))
+    if pipe_application is not None:
+        regular_file(28, 109, 0o100755, pipe_application)
+        root.append((28, "pipe-check"))
     directory(1, 5, 5 + (native_cat is not None), root)
     directory(2, 18, 2, etc)
     inode(3, 0o100644, len(WELCOME), 1, [1439])
@@ -140,7 +144,8 @@ if __name__ == "__main__":
     parser.add_argument("--file-app", type=Path)
     parser.add_argument("--cat", type=Path)
     parser.add_argument("--libc-app", type=Path)
+    parser.add_argument("--pipe-app", type=Path)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    sources = (args.app, args.file_app, args.cat, args.libc_app)
+    sources = (args.app, args.file_app, args.cat, args.libc_app, args.pipe_app)
     args.output.write_bytes(image(*(path.read_bytes() if path is not None else None for path in sources)))

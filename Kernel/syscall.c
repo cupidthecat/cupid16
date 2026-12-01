@@ -16,6 +16,7 @@
 #define ENOTDIR 20
 #define EISDIR 21
 #define EINVAL 22
+#define ENFILE 23
 #define EMFILE 24
 #define ESPIPE 29
 #define EROFS 30
@@ -33,6 +34,8 @@ enum descriptor_kind {
     FD_INPUT,
     FD_OUTPUT,
     FD_FILE,
+    FD_PIPE_READ,
+    FD_PIPE_WRITE,
 };
 
 extern void exec_copy_to(uint16_t segment, uint16_t offset, const void *data, uint16_t count);
@@ -67,8 +70,34 @@ void syscall_set_memory(uint16_t segment, uint16_t extent, uint16_t data_end, ui
     syscall_active->program_break = (data_end + 1u) & 0xfffeu;
 }
 
+static int is_pipe(const struct app_descriptor *file)
+{
+    return file->kind == FD_PIPE_READ || file->kind == FD_PIPE_WRITE;
+}
+
+static enum pipe_direction endpoint(const struct app_descriptor *file)
+{
+    return file->kind == FD_PIPE_WRITE ? PIPE_WRITE : PIPE_READ;
+}
+
+/** Hold the shared file position or pipe end represented by a copied descriptor. */
+static void hold_file(const struct app_descriptor *file)
+{
+    if (file->kind == FD_FILE) {
+        ++file_refs[file->slot];
+    } else if (is_pipe(file)) {
+        pipe_hold(file->slot, endpoint(file));
+    }
+}
+
 static void close_file(struct app_descriptor *file)
 {
+    if (is_pipe(file)) {
+        pipe_drop(file->slot, endpoint(file));
+        file->kind = FD_FREE;
+        process_service_pipes();
+        return;
+    }
     if (file->kind == FD_FILE && --file_refs[file->slot] == 0) {
         vfs_close(&files[file->slot / VFS_DESCRIPTOR_COUNT], file->slot % VFS_DESCRIPTOR_COUNT);
     }
@@ -82,9 +111,7 @@ void syscall_clone(struct syscall_state *child, uint16_t segment)
     *child = *syscall_active;
     child->data_segment = segment;
     for (index = 0; index < APP_FD_COUNT; ++index) {
-        if (child->descriptors[index].kind == FD_FILE) {
-            ++file_refs[child->descriptors[index].slot];
-        }
+        hold_file(&child->descriptors[index]);
     }
 }
 
@@ -115,10 +142,67 @@ static struct app_descriptor *find_file(uint16_t descriptor)
     return &syscall_active->descriptors[descriptor];
 }
 
+static uint16_t free_descriptor(uint16_t first)
+{
+    while (first < APP_FD_COUNT && syscall_active->descriptors[first].kind != FD_FREE) {
+        ++first;
+    }
+    return first;
+}
+
 static uint16_t user_range(uint16_t segment, uint16_t offset, uint16_t count)
 {
     return segment == syscall_active->data_segment && offset < syscall_active->data_extent &&
            count <= syscall_active->data_extent - offset;
+}
+
+/** Reserve both descriptors before publishing a new pipe. */
+static int16_t open_pipe(uint16_t segment, uint16_t offset)
+{
+    struct app_descriptor *entries = syscall_active->descriptors;
+    uint16_t descriptors[2];
+    int16_t slot;
+
+    if (offset == 0 || !user_range(segment, offset, sizeof descriptors)) {
+        return -EFAULT;
+    }
+    descriptors[0] = free_descriptor(0);
+    descriptors[1] = free_descriptor(descriptors[0] + 1u);
+    if (descriptors[1] >= APP_FD_COUNT) {
+        return -EMFILE;
+    }
+    slot = pipe_create();
+    if (slot < 0) {
+        return slot;
+    }
+    entries[descriptors[0]] = (struct app_descriptor){FD_PIPE_READ, (uint8_t)slot};
+    entries[descriptors[1]] = (struct app_descriptor){FD_PIPE_WRITE, (uint8_t)slot};
+    exec_copy_to(segment, offset, descriptors, sizeof descriptors);
+    return 0;
+}
+
+/** Copy to the requested or lowest free slot, closing a replaced destination. */
+static int16_t duplicate(uint16_t old, uint16_t target, int exact)
+{
+    const struct app_descriptor *source = find_file(old);
+    struct app_descriptor *destination;
+
+    if (source == 0 || (exact && target >= APP_FD_COUNT)) {
+        return -EBADF;
+    }
+    if (!exact) {
+        target = free_descriptor(0);
+        if (target >= APP_FD_COUNT) {
+            return -EMFILE;
+        }
+    }
+    if (old != target) {
+        destination = &syscall_active->descriptors[target];
+        hold_file(source);
+        close_file(destination);
+        *destination = *source;
+    }
+    return (int16_t)target;
 }
 
 /** Move the heap end without entering static data, the stack, or its live frame. */
@@ -203,11 +287,9 @@ static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
 /** Open a pathname from the application segment, relative to the volume root. */
 static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
 {
-    uint16_t descriptor;
     uint16_t slot;
     uint16_t table;
-    uint16_t first_free = APP_FD_COUNT;
-    uint16_t opened = 0;
+    uint16_t descriptor;
     struct app_descriptor *entries = syscall_active->descriptors;
     const char *path;
     enum vfs_status status;
@@ -227,15 +309,8 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
         return result;
     }
 
-    for (descriptor = 0; descriptor < APP_FD_COUNT; ++descriptor) {
-        if (entries[descriptor].kind == FD_FREE && first_free == APP_FD_COUNT) {
-            first_free = descriptor;
-        }
-        if (entries[descriptor].kind == FD_FILE) {
-            ++opened;
-        }
-    }
-    if (first_free == APP_FD_COUNT || opened >= VFS_DESCRIPTOR_COUNT) {
+    descriptor = free_descriptor(0);
+    if (descriptor >= APP_FD_COUNT) {
         return -EMFILE;
     }
     for (table = 0; table < PROCESS_LIMIT; ++table) {
@@ -243,15 +318,15 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
         if (status == VFS_OK) {
             slot += table * VFS_DESCRIPTOR_COUNT;
             file_refs[slot] = 1;
-            entries[first_free].slot = (uint8_t)slot;
-            entries[first_free].kind = FD_FILE;
-            return (int16_t)first_free;
+            entries[descriptor].slot = (uint8_t)slot;
+            entries[descriptor].kind = FD_FILE;
+            return (int16_t)descriptor;
         }
         if (status != VFS_TABLE_FULL) {
             return vfs_error(status);
         }
     }
-    return -EMFILE;
+    return -ENFILE;
 }
 
 /** Load a new image through a temporary handle, leaving application slots alone. */
@@ -295,16 +370,25 @@ static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t len
     }
 }
 
-/** Copy terminal input or file data into a validated application buffer. */
+/** Transfer through a pipe, retaining a caller's frame if it has to wait. */
+static int16_t transfer_pipe(const struct app_descriptor *file, uint16_t offset,
+                             uint16_t count, uint16_t segment, uint16_t frame)
+{
+    struct pipe_io io = {segment, offset, count, 0, file->slot, (uint8_t)endpoint(file)};
+
+    return process_pipe(&io, frame);
+}
+
+/** Copy terminal, pipe, or file data into a validated application buffer. */
 static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offset,
-                               uint16_t count, uint16_t segment)
+                               uint16_t count, uint16_t segment, uint16_t frame)
 {
     uint16_t total = 0;
     uint16_t chunk;
     uint16_t received;
     enum vfs_status status;
 
-    if (file->kind == FD_OUTPUT) {
+    if (file->kind == FD_OUTPUT || file->kind == FD_PIPE_WRITE) {
         return -EBADF;
     }
     if (count == 0) {
@@ -325,6 +409,9 @@ static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offse
     if (count > INT16_MAX) {
         count = INT16_MAX;
     }
+    if (file->kind == FD_PIPE_READ) {
+        return transfer_pipe(file, offset, count, segment, frame);
+    }
     while (total < count) {
         chunk = count - total;
         if (chunk > SCRATCH_BYTES) {
@@ -344,14 +431,14 @@ static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offse
     return (int16_t)total;
 }
 
-/** Write a near application buffer to a console output descriptor. */
+/** Write a near application buffer to its pipe or console output descriptor. */
 static int16_t write_file(const struct app_descriptor *file, uint16_t offset,
-                          uint16_t count, uint16_t segment)
+                          uint16_t count, uint16_t segment, uint16_t frame)
 {
     uint16_t remaining;
     uint16_t chunk;
 
-    if (file->kind != FD_OUTPUT) {
+    if (file->kind != FD_OUTPUT && file->kind != FD_PIPE_WRITE) {
         return -EBADF;
     }
     if (count == 0) {
@@ -362,6 +449,9 @@ static int16_t write_file(const struct app_descriptor *file, uint16_t offset,
     }
     if (count > INT16_MAX) {
         count = INT16_MAX;
+    }
+    if (file->kind == FD_PIPE_WRITE) {
+        return transfer_pipe(file, offset, count, segment, frame);
     }
     remaining = count;
     while (remaining != 0) {
@@ -453,6 +543,12 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 36:
         /* Floppy writes complete synchronously. */
         return 0;
+    case 41:
+        return duplicate(bx, 0, 0);
+    case 42:
+        return open_pipe(ds, bx);
+    case 45:
+        return duplicate(bx, cx, 1);
     default:
         break;
     }
@@ -465,9 +561,9 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     }
     switch (number) {
     case 3:
-        return read_descriptor(file, cx, dx, ds);
+        return read_descriptor(file, cx, dx, ds, frame);
     case 4:
-        return write_file(file, cx, dx, ds);
+        return write_file(file, cx, dx, ds, frame);
     case 6:
         close_file(file);
         return 0;

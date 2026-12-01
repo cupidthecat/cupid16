@@ -3,6 +3,7 @@ cpu 286
 
 global open, read, write, close, _execve, brk, _sbrk, _lseek, sync, exit, _exit, errno
 global fork, wait4, _getpid
+global dup, dup2, pipe
 
 section .text
 
@@ -41,6 +42,9 @@ file_call brk, 17, 1
 file_call _lseek, 19, 3
 file_call _getpid, 20, 1
 file_call sync, 36, 0
+file_call dup, 41, 1
+file_call pipe, 42, 1
+file_call dup2, 45, 2
 file_call _sbrk, 69, 2
 
 ; The mode argument is present only when O_CREAT is set.
