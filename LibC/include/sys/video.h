@@ -22,6 +22,13 @@ struct video_rect {
     int16_t height; ///< Number of rows.
 };
 
+/** @brief A visible span of pixels on one indexed scanline. */
+struct video_row {
+    uint16_t x;     ///< First visible column.
+    uint16_t y;     ///< Visible scanline.
+    uint16_t count; ///< Number of palette indices to copy.
+};
+
 /**
  * @brief Acquire a VGA display, switch modes, or release it.
  *
@@ -43,5 +50,16 @@ int video_mode(uint16_t mode);
  * @return Zero on success or -1 with errno set.
  */
 int video_fill(const struct video_rect *area, uint16_t color);
+
+/**
+ * @brief Copy a visible span directly to the packed 256-color display.
+ *
+ * The caller clips the span within one scanline of VIDEO_INDEXED.
+ *
+ * @param[in] row Scanline position and number of palette indices.
+ * @param[in] pixels Source bytes containing row->count indices.
+ * @return Zero on success or -1 with errno set.
+ */
+int video_write_row(const struct video_row *row, const uint8_t *pixels);
 
 #endif

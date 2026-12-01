@@ -3,6 +3,7 @@
  * @brief Exercise the native drawing service with inspectable framebuffer edges.
  */
 #include <errno.h>
+#include <graphics.h>
 #include <sys/video.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -25,6 +26,25 @@ static int check_owner(void) {
     return waitpid(child, &status, 0) == child && status == 0;
 }
 
+/** @brief Draw a translated clip, two lines and a strided transparent bitmap. */
+static int canvas_frame(uint16_t mode) {
+    static const uint8_t pixels[] = {9, 255, 9, 199, 15, 9, 255};
+    const struct graphics_image image = {pixels, sizeof pixels, 3, 2, 4, 255};
+    const struct video_rect clip = {90, 60, 16, 16};
+    const struct video_rect area = {0, 0, 40, 32};
+    struct graphics_canvas canvas;
+
+    if (graphics_init(&canvas, mode) || graphics_clip(&canvas, &clip))
+        return 0;
+    graphics_origin(&canvas, (struct graphics_point){88, 58});
+    return graphics_fill(&canvas, &area, 6) == 0 &&
+           graphics_line(&canvas, (struct graphics_point){INT16_MIN, 4},
+                         (struct graphics_point){INT16_MAX, 4}, 14) == 0 &&
+           graphics_line(&canvas, (struct graphics_point){18, 18}, (struct graphics_point){0, 0},
+                         10) == 0 &&
+           graphics_blit(&canvas, (struct graphics_point){5, 9}, &image) == 0;
+}
+
 /** @brief Draw expected planar edge cases and wait for the screenshot test. */
 static int planar_frame(void) {
     char gate;
@@ -36,16 +56,24 @@ static int planar_frame(void) {
         fill(-3, 200, 5, 12, 2) || fill(630, 470, 32000, 32000, 14) ||
         fill(32000, 100, 32000, 20, 15))
         return 0;
-    return write(STDOUT_FILENO, "planar ready\n", 13) == 13 && read(STDIN_FILENO, &gate, 1) == 1;
+    return canvas_frame(VIDEO_PLANAR) && write(STDOUT_FILENO, "planar ready\n", 13) == 13 &&
+           read(STDIN_FILENO, &gate, 1) == 1;
 }
 
 /** @brief Draw a packed frame and wait while the test reads pixels. */
 static int indexed_frame(void) {
     char gate;
+    struct video_row row = {319, 199, 2};
     if (video_mode(VIDEO_INDEXED) || fill(0, 0, 320, 200, 1) || fill(13, 21, 21, 20, 4) ||
         fill(15, 22, 1, 1, 15) || fill(-3, 150, 5, 12, 2) || fill(310, 190, 32000, 32000, 35))
         return 0;
-    return write(STDOUT_FILENO, "indexed ready\n", 14) == 14 && read(STDIN_FILENO, &gate, 1) == 1;
+    if (video_write_row(&row, 0) != -1 || errno != EINVAL)
+        return 0;
+    row.count = 1;
+    if (video_write_row(&row, 0) != -1 || errno != EFAULT)
+        return 0;
+    return canvas_frame(VIDEO_INDEXED) && write(STDOUT_FILENO, "indexed ready\n", 14) == 14 &&
+           read(STDIN_FILENO, &gate, 1) == 1;
 }
 
 /** @brief Test explicit restore, exit or successful image replacement. */

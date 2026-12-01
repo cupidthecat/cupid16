@@ -1,0 +1,104 @@
+/**
+ * @file graphics.h
+ * @brief Clipped drawing in a window or the entire native display.
+ */
+#ifndef CUPID16_GRAPHICS_H
+#define CUPID16_GRAPHICS_H
+
+#include <sys/video.h>
+
+/** @brief A point in coordinates relative to a drawing context's origin. */
+struct graphics_point {
+    int16_t x; ///< Column.
+    int16_t y; ///< Row.
+};
+
+/** @brief State for drawing to a screen area. Initialize it before use. */
+struct graphics_canvas {
+    struct video_rect clip;       ///< Visible area in screen coordinates.
+    struct graphics_point origin; ///< Screen location of the local coordinate (0, 0).
+    uint16_t mode;                ///< Display mode used for this canvas.
+};
+
+/** @brief Byte-indexed bitmap with an optional transparent palette index. */
+struct graphics_image {
+    const uint8_t *pixels; ///< First pixel in the top row.
+    uint16_t bytes;        ///< Number of bytes available at pixels.
+    uint16_t width;        ///< Pixels in a row.
+    uint16_t height;       ///< Number of rows.
+    uint16_t stride;       ///< Byte distance from one row to the next.
+    int16_t transparent;   ///< Palette index to skip, or -1 for opaque drawing.
+};
+
+/**
+ * @brief Initialize a canvas covering an entire display mode.
+ *
+ * Acquire the corresponding mode with video_mode before drawing. Canvases
+ * may be copied by value to draw with different origins or clipping.
+ *
+ * @param[out] canvas Object to initialize.
+ * @param[in] mode VIDEO_PLANAR or VIDEO_INDEXED.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_init(struct graphics_canvas *canvas, uint16_t mode);
+
+/**
+ * @brief Set the screen location of the drawing origin.
+ *
+ * @param[in,out] canvas Initialized drawing context.
+ * @param[in] origin Screen location of local coordinate (0, 0).
+ */
+void graphics_origin(struct graphics_canvas *canvas, struct graphics_point origin);
+
+/**
+ * @brief Restrict an initialized canvas to a screen rectangle.
+ *
+ * The rectangle is intersected with the display. A null rectangle resets
+ * the clip to the full display. Clipping does not change the origin.
+ *
+ * @param[in,out] canvas Initialized drawing context.
+ * @param[in] area Screen rectangle or null.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_clip(struct graphics_canvas *canvas, const struct video_rect *area);
+
+/**
+ * @brief Fill the visible part of a local rectangle with one palette index.
+ *
+ * @param[in] canvas Initialized drawing context for the active display.
+ * @param[in] area Rectangle in local coordinates.
+ * @param[in] color Palette index in the active mode.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_fill(const struct graphics_canvas *canvas, const struct video_rect *area,
+                  uint16_t color);
+
+/**
+ * @brief Rasterize a clipped line, including each visible endpoint.
+ *
+ * Swapping the endpoints produces the same pixels.
+ *
+ * @param[in] canvas Initialized drawing context for the active display.
+ * @param[in] first First point in local coordinates.
+ * @param[in] last Last point in local coordinates.
+ * @param[in] color Palette index in the active mode.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_line(const struct graphics_canvas *canvas, struct graphics_point first,
+                  struct graphics_point last, uint16_t color);
+
+/**
+ * @brief Copy visible bitmap pixels and leave transparent pixels untouched.
+ *
+ * A planar image may use indices 0 through 15 and its transparent index.
+ * The bitmap and its row padding must fit in a single near buffer.
+ *
+ * @param[in] canvas Initialized drawing context for the active display.
+ * @param[in] at Local position of the image's upper-left corner.
+ * @param[in] image Source bitmap and storage bounds.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_blit(const struct graphics_canvas *canvas, struct graphics_point at,
+                  const struct graphics_image *image);
+
+#endif

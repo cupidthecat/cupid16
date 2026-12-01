@@ -1431,6 +1431,32 @@ static int16_t fill_display(uint16_t segment, uint16_t offset, uint16_t color) {
 }
 
 /**
+ * @brief Copy one clipped span from the display owner's near segment.
+ *
+ * @param[in] segment Caller's data segment.
+ * @param[in] offset Offset of the scanline description.
+ * @param[in] pixels Offset of the palette-index bytes.
+ * @return Zero on success or a negative native error code.
+ */
+static int16_t write_display_row(uint16_t segment, uint16_t offset, uint16_t pixels) {
+    struct video_row row;
+    if (display_owner != syscall_active)
+        return -EPERM;
+    if (!offset || !user_range(segment, offset, sizeof row))
+        return -EFAULT;
+    exec_copy_from(&row, segment, offset, sizeof row);
+    if (graphics_active != VIDEO_INDEXED || row.y >= 200u || row.x >= 320u ||
+        row.count > 320u - row.x)
+        return -EINVAL;
+    if (row.count) {
+        if (!pixels || !user_range(segment, pixels, row.count))
+            return -EFAULT;
+        vga_write_row(row.y * 320u + row.x, segment, pixels, row.count);
+    }
+    return 0;
+}
+
+/**
  * @brief Dispatch INT 80h with the caller's registers and saved stack frame
  * offset.
  *
@@ -1526,6 +1552,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return change_display(bx);
     case 262:
         return fill_display(ds, bx, cx);
+    case 263:
+        return write_display_row(ds, bx, cx);
     default:
         break;
     }
