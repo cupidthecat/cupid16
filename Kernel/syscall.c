@@ -1,4 +1,5 @@
 #include "syscall.h"
+#include "exec.h"
 #include "tty.h"
 
 #define SCRATCH_BYTES 512u
@@ -7,6 +8,8 @@
 
 #define ENOENT 2
 #define EIO 5
+#define E2BIG 7
+#define ENOEXEC 8
 #define EBADF 9
 #define ENOMEM 12
 #define EFAULT 14
@@ -49,20 +52,23 @@ static uint16_t heap_ceiling;
 static uint16_t program_break;
 static uint8_t *transfer;
 
-void syscall_begin(const struct vfs_table *mount, uint16_t segment, uint16_t extent,
-                   uint16_t data_end, uint16_t heap_limit, uint8_t *scratch)
+void syscall_begin(const struct vfs_table *mount, uint8_t *scratch)
 {
     vfs_mount(&files, mount->driver, mount->volume);
     descriptors[0].kind = FD_INPUT;
     descriptors[1].kind = FD_OUTPUT;
     descriptors[2].kind = FD_OUTPUT;
+    transfer = scratch;
+    tty_reset();
+}
+
+void syscall_set_memory(uint16_t segment, uint16_t extent, uint16_t data_end, uint16_t heap_limit)
+{
     data_segment = segment;
     data_extent = extent;
     heap_floor = data_end;
     heap_ceiling = heap_limit;
     program_break = (data_end + 1u) & 0xfffeu;
-    transfer = scratch;
-    tty_reset();
 }
 
 static void close_file(struct app_descriptor *file)
@@ -147,25 +153,12 @@ static int16_t vfs_error(enum vfs_status status)
     }
 }
 
-/** Open a pathname from the application segment, relative to the volume root. */
-static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
+/** Copy a near pathname to scratch and resolve relative names from the root. */
+static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
 {
     uint16_t limit;
     uint16_t length;
-    uint16_t descriptor;
-    uint16_t slot;
     char *path = (char *)transfer + 1;
-    enum vfs_status status;
-
-    if ((flags & OPEN_ACCESS) == OPEN_ACCESS) {
-        return -EINVAL;
-    }
-    if (flags & (OPEN_ACCESS | OPEN_CREATE | OPEN_TRUNCATE)) {
-        return -EROFS;
-    }
-    if (flags & ~(OPEN_NOCTTY | OPEN_NONBLOCK)) {
-        return -EINVAL;
-    }
     if (!user_range(segment, offset, 1)) {
         return -EFAULT;
     }
@@ -186,6 +179,32 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
     if (*path != '/') {
         *--path = '/';
     }
+    *result = path;
+    return 0;
+}
+
+/** Open a pathname from the application segment, relative to the volume root. */
+static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
+{
+    uint16_t descriptor;
+    uint16_t slot;
+    const char *path;
+    enum vfs_status status;
+    int16_t result;
+
+    if ((flags & OPEN_ACCESS) == OPEN_ACCESS) {
+        return -EINVAL;
+    }
+    if (flags & (OPEN_ACCESS | OPEN_CREATE | OPEN_TRUNCATE)) {
+        return -EROFS;
+    }
+    if (flags & ~(OPEN_NOCTTY | OPEN_NONBLOCK)) {
+        return -EINVAL;
+    }
+    result = copy_path(segment, offset, &path);
+    if (result < 0) {
+        return result;
+    }
 
     for (descriptor = 0; descriptor < APP_FD_COUNT; ++descriptor) {
         if (descriptors[descriptor].kind == FD_FREE) {
@@ -199,6 +218,47 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t segment)
         }
     }
     return -EMFILE;
+}
+
+/** Load a new image through a temporary handle, leaving application slots alone. */
+static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t length,
+                               uint16_t segment)
+{
+    struct vfs_table loader = {0};
+    struct exec_image image;
+    const char *path;
+    uint16_t descriptor;
+    enum vfs_status opened;
+    enum exec_status status;
+    int16_t result = copy_path(segment, pathname, &path);
+
+    if (result < 0) {
+        return result;
+    }
+    if (!user_range(segment, startup, length)) {
+        return -EFAULT;
+    }
+    vfs_mount(&loader, files.driver, files.volume);
+    opened = vfs_open(&loader, path, &descriptor);
+    if (opened != VFS_OK) {
+        return vfs_error(opened);
+    }
+    status = exec_prepare(&loader, descriptor, segment, startup, length, &image);
+    vfs_close(&loader, descriptor);
+    switch (status) {
+    case EXEC_OK:
+        exec_replace(&image);
+    case EXEC_BAD_IMAGE:
+        return -ENOEXEC;
+    case EXEC_NO_MEMORY:
+        return -ENOMEM;
+    case EXEC_ARGUMENT_LIMIT:
+        return -E2BIG;
+    case EXEC_BAD_ARGUMENTS:
+        return -EINVAL;
+    default:
+        return -EIO;
+    }
 }
 
 /** Copy terminal input or file data into a validated application buffer. */
@@ -327,6 +387,9 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
 
     if (number == 5) {
         return open_file(bx, cx, ds);
+    }
+    if (number == 11) {
+        return replace_program(bx, cx, dx, ds);
     }
     if (number == 17) {
         return set_break(bx, frame);

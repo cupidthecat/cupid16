@@ -10,6 +10,7 @@ static volatile char startup_bss;
 static volatile char startup_data = 'i';
 
 extern int _sbrk(int increment, void **previous);
+extern int _execve(const char *path, const void *startup, size_t length);
 
 /** Check the syscall ABI before the allocator takes ownership of the break. */
 static int check_break(char **argv)
@@ -137,6 +138,88 @@ static int argument_is(const char *argument, const char *name)
     return 0;
 }
 
+/** Replace the image after checking that failed loads leave live state alone. */
+static int check_exec(void)
+{
+    static char long_value[220];
+    char *args[] = {"successor", "replace", "0", 0};
+    char *environment[] = {"MODE=exec", long_value, 0};
+    uint16_t bad_offset[] = {1, 4, 0, 0};
+    uint8_t unterminated[] = {1, 0, 8, 0, 0, 0, 0, 0, 'x'};
+    uint8_t *owned = malloc(37);
+    char bytes[2];
+    unsigned index;
+
+    if (owned == 0) {
+        return 60;
+    }
+    owned[36] = 'p';
+    startup_data = 'a';
+    startup_bss = 'b';
+    for (index = 3; index <= 10; ++index) {
+        if (open("/etc/welcome", O_RDONLY) != (int)index) {
+            return 61;
+        }
+    }
+    if (read(3, bytes, 2) != 2 || bytes[0] != 'W' || bytes[1] != 'e' || close(2) != 0) {
+        return 62;
+    }
+    if (execve("/missing", args, environment) != -1 || errno != ENOENT ||
+        execve("/exec-short", args, environment) != -1 || errno != ENOEXEC ||
+        _execve("/libc-check", bad_offset, sizeof bad_offset) != -1 || errno != EINVAL ||
+        _execve("/libc-check", unterminated, sizeof unterminated) != -1 || errno != EINVAL) {
+        return 63;
+    }
+    if (_execve("/libc-check", (const void *)(uintptr_t)0xffffu, 6) != -1 || errno != EFAULT ||
+        _execve("/heap-legacy", (const void *)(uintptr_t)1u, 8192) != -1 || errno != E2BIG ||
+        startup_data != 'a' || startup_bss != 'b' || owned[36] != 'p' ||
+        lseek(3, 0, SEEK_CUR) != 2) {
+        return 64;
+    }
+    PRINT_MARKER("Exec failure checks passed\n");
+    long_value[0] = 'X';
+    long_value[1] = '=';
+    for (index = 2; index < sizeof long_value - 1u; ++index) {
+        long_value[index] = 'x';
+    }
+    execve("/libc-check", args, environment);
+    return 65;
+}
+
+/** Verify the new startup state and chain two more replacements through execv. */
+static int check_replacement(char **argv, char **envp)
+{
+    static const char expected[] = "lcome ";
+    char stage[] = "0";
+    char *args[] = {"successor", "replace", stage, 0};
+    char bytes[2];
+    unsigned step;
+
+    if (!argument_is(argv[1], "replace") || argv[3] != 0 || envp != &argv[4] ||
+        environ != envp || envp[0] == 0 || envp[1] == 0 || envp[2] != 0 ||
+        !argument_is(envp[0], "MODE=exec") || envp[1][0] != 'X' || envp[1][1] != '=' ||
+        envp[1][218] != 'x' || envp[1][219] != 0 || startup_data != 'i' ||
+        startup_bss != 0 || errno != 0) {
+        return 66;
+    }
+    step = (unsigned)(argv[2][0] - '0');
+    if (step > 2 || argv[2][1] != 0 || read(3, bytes, 2) != 2 ||
+        bytes[0] != expected[step * 2u] || bytes[1] != expected[step * 2u + 1u] ||
+        write(2, bytes, 2) != -1 || errno != EBADF) {
+        return 67;
+    }
+    if (step < 2) {
+        stage[0] = (char)('1' + step);
+        execv("libc-check", args);
+        return 68;
+    }
+    if (read(10, bytes, 2) != 2 || bytes[0] != 'W' || bytes[1] != 'e') {
+        return 69;
+    }
+    PRINT_MARKER("Exec replacement passed\n");
+    return 41;
+}
+
 /** Check terminal read boundaries and report progress before blocking again. */
 static int check_terminal(void)
 {
@@ -179,14 +262,43 @@ static int check_terminal(void)
 int main(int argc, char **argv, char **envp)
 {
     static const char success[] = "Native C runtime passed\n";
+    char pending[3];
     int fd;
 
+    if (argc == 3 && argument_is(argv[0], "successor")) {
+        return check_replacement(argv, envp);
+    }
+    if (argc == 0 && argv[0] == 0 && envp == &argv[1] && environ == envp && envp[0] == 0) {
+        if (read(0, pending, sizeof pending) != sizeof pending ||
+            pending[0] != 'c' || pending[1] != 'd' || pending[2] != '\n') {
+            return 70;
+        }
+        PRINT_MARKER("Empty startup vectors passed\n");
+        return 0;
+    }
     if (argc != 2 || argv[0][0] != '/' || argv[2] != 0 || envp != &argv[3] ||
         environ != envp || environ[0] != 0 || startup_data != 'i' || startup_bss != 0 || errno != 0) {
         return 90;
     }
     if (argument_is(argv[1], "tty")) {
         return check_terminal();
+    }
+    if (argument_is(argv[1], "exec")) {
+        return check_exec();
+    }
+    if (argument_is(argv[1], "exec-empty")) {
+        PRINT_MARKER("Exec input ready\n");
+        if (read(0, pending, 2) != 2 || pending[0] != 'a' || pending[1] != 'b') {
+            return 70;
+        }
+        execve("/libc-check", 0, 0);
+        return 70;
+    }
+    if (argument_is(argv[1], "exec-distinct")) {
+        char *args[] = {"hello", "Cupid16", 0};
+
+        execve("/hello", args, 0);
+        return 70;
     }
     if (argument_is(argv[1], "heap") || argument_is(argv[1], "wide")) {
         return check_heap(argv, argument_is(argv[1], "wide"));

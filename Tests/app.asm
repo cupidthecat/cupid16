@@ -11,7 +11,7 @@ section .header start=0 align=1
 
 section .text start=32 vstart=0 align=1
 code_start:
-    hlt
+    jmp $                       ; The header must start execution at start.
 start:
     mov bp, sp
     cmp word [bp], 2

@@ -5,6 +5,7 @@
 #define EXEC_OWNER 0x4558u
 #define HEADER_SIZE 32u
 #define STARTUP_SIZE 112u
+#define MIN_STARTUP_SIZE 6u
 #define DEFAULT_HEAP 4096u
 #define DEFAULT_STACK 4096u
 #define STACK_FLOOR 256u
@@ -19,12 +20,25 @@ struct aout_image {
     uint16_t stack_hint;
 };
 
+struct startup_source {
+    const uint8_t *near_data;
+    uint16_t segment;
+    uint16_t offset;
+    uint16_t length;
+};
+
 extern void exec_copy_to(uint16_t segment, uint16_t offset, const void *data, uint16_t count);
+extern void exec_copy_from(void *data, uint16_t segment, uint16_t offset, uint16_t count);
+extern void exec_copy_between(uint16_t destination, uint16_t destination_offset,
+                              uint16_t source, uint16_t source_offset, uint16_t count);
 extern void exec_clear(uint16_t segment, uint16_t count);
 extern uint16_t exec_enter(uint16_t code, uint16_t data, uint16_t entry,
                            uint16_t stack, uint16_t stack_hint);
+extern _Noreturn void exec_restart(uint16_t code, uint16_t data, uint16_t entry,
+                                   uint16_t stack, uint16_t stack_hint);
 
 static uint8_t transfer[512];
+static struct exec_image foreground;
 
 static uint16_t get_word(const uint8_t *field)
 {
@@ -159,57 +173,182 @@ static enum exec_status load_segment(struct vfs_table *table, uint16_t descripto
     return EXEC_OK;
 }
 
-enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor,
-                                  uint16_t argc, const char *const *argv, uint16_t *exit_status)
+static uint16_t startup_word(const struct exec_image *image, uint16_t offset)
 {
-    uint8_t startup[STARTUP_SIZE];
-    struct aout_image image;
-    uint16_t used = build_startup(argc, argv, startup);
-    uint16_t code_segment;
-    uint16_t data_segment;
-    uint16_t stack;
-    uint16_t index;
+    uint16_t value;
+
+    exec_copy_from(&value, image->data_segment, image->stack + offset, sizeof value);
+    return value;
+}
+
+/** Find the last terminated string boundary without copying the whole block to the kernel. */
+static uint16_t last_terminator(const struct exec_image *image, uint16_t first, uint16_t end)
+{
+    uint16_t count;
+
+    while (end > first) {
+        count = end - first;
+        if (count > sizeof transfer) {
+            count = sizeof transfer;
+        }
+        end -= count;
+        exec_copy_from(transfer, image->data_segment, image->stack + end, count);
+        while (count != 0) {
+            if (transfer[--count] == 0) {
+                return end + count;
+            }
+        }
+    }
+    return 0;
+}
+
+/** Check the two vectors and turn their relative string offsets into near pointers. */
+static uint16_t rebase_startup(const struct exec_image *image, uint16_t length)
+{
+    uint16_t argc = startup_word(image, 0);
+    uint16_t argv_end;
+    uint16_t env_end;
+    uint16_t first;
+    uint16_t last;
+    uint16_t offset;
+    uint16_t value;
+
+    if (argc > (length - MIN_STARTUP_SIZE) / 2u) {
+        return 0;
+    }
+    argv_end = 2u + argc * 2u;
+    if (startup_word(image, argv_end) != 0) {
+        return 0;
+    }
+    for (env_end = argv_end + 2u; env_end <= length - 2u; env_end += 2u) {
+        if (startup_word(image, env_end) == 0) {
+            break;
+        }
+    }
+    if (env_end > length - 2u) {
+        return 0;
+    }
+    first = env_end + 2u;
+    last = last_terminator(image, first, length);
+    for (offset = 2u; offset < env_end; offset += 2u) {
+        if (offset != argv_end) {
+            value = startup_word(image, offset);
+            if (value < first || value > last) {
+                return 0;
+            }
+            value += image->stack;
+            exec_copy_to(image->data_segment, image->stack + offset, &value, sizeof value);
+        }
+    }
+    return 1;
+}
+
+/** Release a fully or partly loaded application image. */
+static void release_image(const struct exec_image *image)
+{
+    if (image->data_segment != 0) {
+        arena_release(&kernel_arena, image->data_segment, EXEC_OWNER);
+    }
+    if (image->code_segment != 0) {
+        arena_release(&kernel_arena, image->code_segment, EXEC_OWNER);
+    }
+}
+
+/** Stage code, data, and the startup block before publishing a new image. */
+static enum exec_status load_image(struct vfs_table *table, uint16_t descriptor,
+                                   const struct startup_source *source, struct exec_image *image)
+{
+    struct aout_image header;
     enum exec_status status;
 
-    if (used == 0) {
+    if (source->length < MIN_STARTUP_SIZE) {
         return EXEC_BAD_ARGUMENTS;
     }
     status = read_exact(table, descriptor, transfer, HEADER_SIZE);
     if (status != EXEC_OK) {
         return status;
     }
-    if (!decode_header(transfer, used, &image)) {
-        return EXEC_BAD_IMAGE;
+    if (!decode_header(transfer, source->length, &header)) {
+        return decode_header(transfer, MIN_STARTUP_SIZE, &header) ? EXEC_ARGUMENT_LIMIT : EXEC_BAD_IMAGE;
     }
 
-    code_segment = arena_alloc(&kernel_arena,
-                               (uint16_t)(((uint32_t)image.code_size + 15u) / 16u), EXEC_OWNER);
-    if (code_segment == 0) {
+    image->code_segment = arena_alloc(&kernel_arena,
+                                      (uint16_t)(((uint32_t)header.code_size + 15u) / 16u), EXEC_OWNER);
+    if (image->code_segment == 0) {
         return EXEC_NO_MEMORY;
     }
-    data_segment = arena_alloc(&kernel_arena, image.extent / 16u, EXEC_OWNER);
-    if (data_segment == 0) {
-        arena_release(&kernel_arena, code_segment, EXEC_OWNER);
+    image->data_segment = arena_alloc(&kernel_arena, header.extent / 16u, EXEC_OWNER);
+    if (image->data_segment == 0) {
+        release_image(image);
         return EXEC_NO_MEMORY;
     }
 
-    status = load_segment(table, descriptor, code_segment, image.code_size);
+    status = load_segment(table, descriptor, image->code_segment, header.code_size);
     if (status == EXEC_OK) {
-        exec_clear(data_segment, image.extent);
-        status = load_segment(table, descriptor, data_segment, image.data_size);
+        exec_clear(image->data_segment, header.extent);
+        status = load_segment(table, descriptor, image->data_segment, header.data_size);
     }
-    if (status == EXEC_OK) {
-        stack = (image.extent - used) & 0xfffeu;
-        for (index = 1; index <= argc; ++index) {
-            set_word(startup + index * 2u, stack + get_word(startup + index * 2u));
-        }
-        exec_copy_to(data_segment, stack, startup, used);
-        syscall_begin(table, data_segment, image.extent, image.data_end,
-                      stack - image.stack_hint, transfer);
-        *exit_status = exec_enter(code_segment, data_segment, image.entry, stack, image.stack_hint);
-        syscall_end();
+    if (status != EXEC_OK) {
+        release_image(image);
+        return status;
     }
-    arena_release(&kernel_arena, data_segment, EXEC_OWNER);
-    arena_release(&kernel_arena, code_segment, EXEC_OWNER);
-    return status;
+
+    image->extent = header.extent;
+    image->data_end = header.data_end;
+    image->entry = header.entry;
+    image->stack = (header.extent - source->length) & 0xfffeu;
+    image->stack_hint = header.stack_hint;
+    if (source->near_data != 0) {
+        exec_copy_to(image->data_segment, image->stack, source->near_data, source->length);
+    } else {
+        exec_copy_between(image->data_segment, image->stack, source->segment, source->offset,
+                          source->length);
+    }
+    if (!rebase_startup(image, source->length)) {
+        release_image(image);
+        return EXEC_BAD_ARGUMENTS;
+    }
+    return EXEC_OK;
+}
+
+enum exec_status exec_prepare(struct vfs_table *table, uint16_t descriptor, uint16_t segment,
+                              uint16_t offset, uint16_t length, struct exec_image *image)
+{
+    const struct startup_source source = {0, segment, offset, length};
+
+    return load_image(table, descriptor, &source, image);
+}
+
+static void set_memory(const struct exec_image *image)
+{
+    syscall_set_memory(image->data_segment, image->extent, image->data_end,
+                       image->stack - image->stack_hint);
+}
+
+_Noreturn void exec_replace(const struct exec_image *image)
+{
+    release_image(&foreground);
+    foreground = *image;
+    set_memory(&foreground);
+    exec_restart(foreground.code_segment, foreground.data_segment, foreground.entry,
+                 foreground.stack, foreground.stack_hint);
+}
+
+enum exec_status exec_foreground(struct vfs_table *table, uint16_t descriptor,
+                                  uint16_t argc, const char *const *argv, uint16_t *exit_status)
+{
+    uint8_t startup[STARTUP_SIZE];
+    const struct startup_source source = {startup, 0, 0, build_startup(argc, argv, startup)};
+    enum exec_status status = load_image(table, descriptor, &source, &foreground);
+
+    if (status != EXEC_OK) {
+        return status;
+    }
+    syscall_begin(table, transfer);
+    set_memory(&foreground);
+    *exit_status = exec_enter(foreground.code_segment, foreground.data_segment, foreground.entry,
+                              foreground.stack, foreground.stack_hint);
+    syscall_end();
+    release_image(&foreground);
+    return EXEC_OK;
 }

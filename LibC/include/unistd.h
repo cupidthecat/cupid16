@@ -26,6 +26,12 @@ off_t lseek(int fd, off_t offset, int origin);
 /** Release a descriptor. Return zero on success or -1 on error. */
 int close(int fd);
 
+/** Replace the current program with path, using the supplied arguments and environment. */
+int execve(const char *path, char *const argv[], char *const envp[]);
+
+/** Replace the current program and carry its current environment forward. */
+int execv(const char *path, char *const argv[]);
+
 /** Set the first byte beyond the heap. Return zero on success or -1 on error. */
 int brk(const void *address);
 
