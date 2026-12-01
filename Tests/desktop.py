@@ -1,6 +1,7 @@
 """Exercise desktop keyboard and mouse input through the visible VGA surface."""
 
 import argparse
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -66,21 +67,31 @@ def check_clock(monitor, screenshot):
 
     # Sample the second hand and the seconds field without sending any input.
     previous = None
+    numerals = {tuple(glyphs[ord(str(n))]): n for n in range(10)}
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
-        width, _, pixels = dump(monitor, screenshot)
-        hand = set()
-        for y in range(82, 159):
-            for x in range(427, 504):
-                offset = (width * y + x) * 3
-                if pixels[offset:offset + 3] == bytes(RED):
-                    hand.add((x, y))
-        digits = tuple(pixels[3 * (width * y + 552):3 * (width * y + 564)]
-                       for y in range(110, 117))
-        if 26 <= len(hand) <= 39 and (465, 120) in hand and any(bytes(BLACK) in row for row in digits):
-            if previous and hand != previous[0] and digits != previous[1]:
-                return
-            previous = hand, digits
+        stride, _, pixels = dump(monitor, screenshot)
+
+        def pixel(x, y):
+            start = (stride * y + x) * 3
+            return pixels[start:start + 3]
+
+        seconds = 0
+        for left in (552, 558):
+            glyph = tuple(sum(0x80 >> dx for dx in range(width)
+                              if pixel(left + dx, y) == bytes(BLACK)) for y in range(110, 117))
+            if glyph not in numerals:
+                break
+            seconds = seconds * 10 + numerals[glyph]
+        else:
+            angle = math.tau * seconds / 60
+            x = 465 + round(38 * math.sin(angle))
+            y = 120 - round(38 * math.cos(angle))
+            if any(pixel(x + dx, y + dy) == bytes(RED)
+                   for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+                if previous is not None and seconds != previous:
+                    return
+                previous = seconds
         time.sleep(0.1)
     raise AssertionError("Clock hands and digital seconds did not advance together")
 

@@ -56,10 +56,10 @@ enum video_event_type {
     VIDEO_EVENT_TIMEOUT = 3, ///< A timed wait expired with no input pending.
 };
 
-/** @brief One keyboard or pointer event, distinguished by type. */
+/** @brief Display input or timeout, distinguished by type. */
 struct video_event {
     uint16_t type; ///< A video_event_type value.
-    uint16_t tick; ///< Low word of the BIOS tick count at delivery.
+    uint16_t tick; ///< Low word of the system tick count at delivery.
 
     /** @brief Report corresponding to the event type. */
     union {

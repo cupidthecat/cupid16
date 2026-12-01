@@ -13,7 +13,7 @@
  *
  * @param[in] canvas Window canvas with the current damage clip.
  * @param[in] center Center of the dial in window coordinates.
- * @param[in] radius Face radius in pixels, from 1 to 64.
+ * @param[in] radius Face radius in pixels, from 6 to 64.
  * @param[in] parts Broken-down time to display.
  * @return Zero on success or -1 on a drawing error.
  */
