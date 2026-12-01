@@ -146,6 +146,8 @@ commands:
     dw ticks_command, show_ticks
     dw arena_command, show_arena
     dw clear_command, screen_clear
+    dw mount_command, mount_files
+    dw unmount_command, unmount_files
 %if DEBUG_BUILD
     dw arena_test_command, show_arena_test
     dw task_test_command, show_task_test
@@ -154,6 +156,10 @@ path_commands:
     dw list_command, show_files
     dw file_command, show_file
     dw append_command, append_file
+    dw open_command, open_file
+    dw read_command, read_file
+    dw seek_command, seek_file
+    dw close_command, close_file
     dw 0
 
 help_command: db "help", 0
@@ -164,6 +170,12 @@ clear_command: db "clear", 0
 list_command: db "ls", 0
 file_command: db "cat", 0
 append_command: db "append", 0
+mount_command: db "mount", 0
+unmount_command: db "umount", 0
+open_command: db "open", 0
+read_command: db "read", 0
+seek_command: db "seek", 0
+close_command: db "close", 0
 prompt: db "cupid16> ", 0
 help_text: db "help    List commands", 13, 10
            db "memory  Show BIOS conventional memory", 13, 10
@@ -173,6 +185,12 @@ help_text: db "help    List commands", 13, 10
            db "ls      List a directory on the data floppy", 13, 10
            db "cat     Read a file on the data floppy", 13, 10
            db "append  Create a file or append a line on the data floppy", 13, 10
+           db "mount   Open the data floppy for read-only access", 13, 10
+           db "umount  Release the mounted data floppy", 13, 10
+           db "open    Open a file and get a descriptor", 13, 10
+           db "read    Read bytes from a descriptor", 13, 10
+           db "seek    Set a descriptor position", 13, 10
+           db "close   Release a descriptor", 13, 10
 %if DEBUG_BUILD
            db "memtest Run the paragraph allocator tests", 13, 10
            db "schedtest Run the scheduler tests", 13, 10

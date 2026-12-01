@@ -36,7 +36,9 @@ The console opens a MINIX V1 volume on the floppy drive opposite the boot drive.
 
 The console can create and append to regular files through direct, single-indirect, and double-indirect block pointers. Directory growth uses the same block mapping. The filesystem clears the clean flag before writing, builds replacement data and indirect blocks before saving the inode, and publishes new directory entries after the file inode. Replaced blocks stay allocated until their new references are saved. A failed update can leave space for a filesystem checker to reclaim. A volume marked unclean can still be read and requires a check before another write. New files use mode `0644` with owner and group zero. File timestamps are pending a clock interface.
 
-Put a VFS between application path resolution and on-disk formats. Extend writable root support to file descriptors and filesystem repair before adding FAT exchange volumes.
+The VFS keeps a volume driver separate from the descriptor table. Each descriptor owns a 32-bit position. The MINIX driver provides inode lookup and reads, and `cat` streams through the same interface as the console's descriptor commands. Console mounts are read-only and can be released after all descriptors are closed.
+
+Application-owned descriptor tables, descriptor writes, and filesystem repair are pending. The console table is shared by its commands.
 
 The executable loader accepts verified 16-bit a.out variants in stages. Implement bounds-checked segment placement, startup arguments and environment, relocations, syscall dispatch, and explicit error returns. Record every verified executable variant and syscall. Cupid16 applications use its own startup code, libc, and SDK. The native libc starts with static linking.
 

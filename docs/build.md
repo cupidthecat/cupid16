@@ -37,6 +37,8 @@ At the console, `ls` lists the root directory, `ls /etc` lists a subdirectory, a
 
 To write to a data image in QEMU, use `make run DATA_FLOPPY=out/minix.img DATA_FLOPPY_WRITE=1`. At the console, `append /etc/notes hello` creates the file or adds a line to it. To create an empty file, omit the text. Appends can grow files past the first seven blocks. If the volume needs a filesystem check, the console reports that before writing.
 
+Use `mount` to start a read-only session. `open /etc/welcome` prints a descriptor. For descriptor zero, `read 0 7` prints seven raw bytes, and `seek 0 -7 end` moves seven bytes back from the end of the file. The seek origin can be `set`, `cur`, or `end`. Each read takes up to 512 bytes. Close the descriptors and run `umount` before swapping the data floppy or using `append`. The console has eight descriptor slots.
+
 Each configuration produces a raw 1.44 MB image, flat kernel binary, ELF symbols, linker map, and NASM listing. Make tracks assembly and C includes and rebuilds dependent outputs. The image builder pads unused sectors with zeroes and writes the final image after validating the boot sector. The inputs contain no build timestamps.
 
 In QEMU, type commands in the guest window or through COM1. For a serial connection use 9600 baud, eight data bits, no parity, and one stop bit. Send carriage return to submit a command.

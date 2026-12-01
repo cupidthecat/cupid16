@@ -226,6 +226,30 @@ def check_files(qemu, boot_image, work, minix_check):
         assert b"Usage: cat /file\r\n" in command(serial, "cat relative")
         assert b"Unknown command." in command(serial, "help unexpected")
         assert b"Data floppy I/O failed.\r\n" in command(serial, "append /etc/welcome locked")
+        assert b"No data floppy is mounted." in command(serial, "open /etc/welcome")
+        assert command(serial, "mount") == b"mount\r\n" + PROMPT
+        assert command(serial, "open /etc/welcome") == b"open /etc/welcome\r\n0\r\n" + PROMPT
+        assert command(serial, "open /etc/welcome") == b"open /etc/welcome\r\n1\r\n" + PROMPT
+        assert command(serial, "read 0 4") == b"read 0 4\r\nWelc" + PROMPT
+        assert command(serial, "cat /etc/empty") == b"cat /etc/empty\r\n" + PROMPT
+        assert command(serial, "read 1 2") == b"read 1 2\r\nWe" + PROMPT
+        assert command(serial, "seek 0 -7 end ") == b"seek 0 -7 end \r\n" + PROMPT
+        assert command(serial, "read 0 12") == b"read 0 12\r\nloppy.\n" + PROMPT
+        assert b"Data floppy is busy." in command(serial, "umount")
+        assert b"Data floppy is read-only." in command(serial, "append /etc/empty mounted")
+        assert command(serial, "close 0") == b"close 0\r\n" + PROMPT
+        assert b"Invalid file descriptor." in command(serial, "read 0 1")
+        assert command(serial, "open /etc/sparse") == b"open /etc/sparse\r\n0\r\n" + PROMPT
+        assert command(serial, "seek 0 531456") == b"seek 0 531456\r\n" + PROMPT
+        assert command(serial, "read 0 6") == b"read 0 6\r\ndouble" + PROMPT
+        assert command(serial, "close 0") == b"close 0\r\n" + PROMPT
+        assert command(serial, "close 1") == b"close 1\r\n" + PROMPT
+        assert command(serial, "umount") == b"umount\r\n" + PROMPT
+        assert command(serial, "mount") == b"mount\r\n" + PROMPT
+        assert command(serial, "open /etc/welcome") == b"open /etc/welcome\r\n0\r\n" + PROMPT
+        assert command(serial, "read 0 2") == b"read 0 2\r\nWe" + PROMPT
+        assert command(serial, "close 0") == b"close 0\r\n" + PROMPT
+        assert command(serial, "umount") == b"umount\r\n" + PROMPT
     assert data_disk.read_bytes() == contents
 
     offset = minix_image.INODE_TABLE * minix_image.BLOCK + 2 * 32 + 14
@@ -274,7 +298,7 @@ def main():
         check_corruption(args.qemu, args.release, work)
         print("Corrupt payload rejection passed")
         check_files(args.qemu, args.release, work, args.minix_check)
-        print("MINIX console reads, write protection, and reboot persistence passed")
+        print("MINIX console descriptors, write protection, and reboot persistence passed")
 
 
 if __name__ == "__main__":

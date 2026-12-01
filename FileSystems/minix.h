@@ -2,6 +2,7 @@
 #define CUPID16_MINIX_H
 
 #include <stdint.h>
+#include "vfs.h"
 
 #define MINIX_NAME_MAX 30u
 #define MINIX_BLOCK_SIZE 1024u
@@ -25,6 +26,13 @@ enum minix_status {
 typedef uint16_t (*minix_sector_reader)(uint16_t sector, void *destination);
 typedef uint16_t (*minix_sector_writer)(uint16_t sector, const void *source);
 
+struct minix_inode {
+    uint16_t number;
+    uint16_t mode;
+    uint32_t size;
+    uint16_t zones[9];
+};
+
 struct minix_volume {
     minix_sector_reader read_sector;
     minix_sector_writer write_sector;
@@ -37,15 +45,11 @@ struct minix_volume {
     uint16_t first_data;
     uint16_t state;
     uint32_t max_size;
+    struct minix_inode open_inode;
     uint8_t buffer[MINIX_BLOCK_SIZE];
 };
 
-struct minix_inode {
-    uint16_t number;
-    uint16_t mode;
-    uint32_t size;
-    uint16_t zones[9];
-};
+extern const struct vfs_driver minix_vfs_driver;
 
 struct minix_dirent {
     uint16_t inode;

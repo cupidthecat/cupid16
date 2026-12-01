@@ -1,0 +1,140 @@
+#include "vfs.h"
+
+enum vfs_status vfs_mount(struct vfs_table *table, const struct vfs_driver *driver, void *volume)
+{
+    if (table->driver != 0) {
+        return VFS_BUSY;
+    }
+    table->volume = volume;
+    table->driver = driver;
+    return VFS_OK;
+}
+
+enum vfs_status vfs_unmount(struct vfs_table *table)
+{
+    uint16_t index;
+
+    if (table->driver == 0) {
+        return VFS_UNMOUNTED;
+    }
+    for (index = 0; index < VFS_DESCRIPTOR_COUNT; ++index) {
+        if (table->files[index].used) {
+            return VFS_BUSY;
+        }
+    }
+    table->driver = 0;
+    table->volume = 0;
+    return VFS_OK;
+}
+
+static struct vfs_descriptor *file_at(struct vfs_table *table, uint16_t descriptor)
+{
+    if (descriptor >= VFS_DESCRIPTOR_COUNT || !table->files[descriptor].used) {
+        return 0;
+    }
+    return &table->files[descriptor];
+}
+
+enum vfs_status vfs_open(struct vfs_table *table, const char *path, uint16_t *descriptor)
+{
+    uint16_t index;
+    struct vfs_descriptor *file;
+    enum vfs_status status;
+
+    if (table->driver == 0) {
+        return VFS_UNMOUNTED;
+    }
+    for (index = 0; index < VFS_DESCRIPTOR_COUNT; ++index) {
+        if (!table->files[index].used) {
+            file = &table->files[index];
+            status = table->driver->lookup(table->volume, path, &file->node);
+            if (status == VFS_OK) {
+                file->position = 0;
+                file->used = 1;
+                *descriptor = index;
+            }
+            return status;
+        }
+    }
+    return VFS_TABLE_FULL;
+}
+
+enum vfs_status vfs_read(struct vfs_table *table, uint16_t descriptor, uint8_t *buffer,
+                         uint16_t requested, uint16_t *count)
+{
+    struct vfs_descriptor *file = file_at(table, descriptor);
+    const uint8_t *data;
+    uint16_t chunk;
+    uint16_t index;
+    enum vfs_status status;
+
+    *count = 0;
+    if (file == 0) {
+        return VFS_BAD_DESCRIPTOR;
+    }
+    while (*count < requested) {
+        if (file->position >= file->node.size) {
+            return *count != 0 ? VFS_OK : VFS_END;
+        }
+        status = table->driver->read(table->volume, file->node.number, file->position,
+                                     &data, &chunk);
+        if (status != VFS_OK) {
+            return *count != 0 ? VFS_OK : status;
+        }
+        if (chunk == 0 || chunk > file->node.size - file->position) {
+            return *count != 0 ? VFS_OK : VFS_CORRUPT;
+        }
+        if (chunk > requested - *count) {
+            chunk = requested - *count;
+        }
+        for (index = 0; index < chunk; ++index) {
+            buffer[*count + index] = data[index];
+        }
+        file->position += chunk;
+        *count += chunk;
+    }
+    return VFS_OK;
+}
+
+enum vfs_status vfs_seek(struct vfs_table *table, uint16_t descriptor, int32_t offset,
+                         enum vfs_origin origin, uint32_t *position)
+{
+    struct vfs_descriptor *file = file_at(table, descriptor);
+    uint32_t base;
+    uint32_t amount = (uint32_t)offset;
+
+    if (file == 0) {
+        return VFS_BAD_DESCRIPTOR;
+    }
+    switch (origin) {
+    case VFS_FROM_START:
+        base = 0;
+        break;
+    case VFS_FROM_CURRENT:
+        base = file->position;
+        break;
+    case VFS_FROM_END:
+        base = file->node.size;
+        break;
+    default:
+        return VFS_BAD_SEEK;
+    }
+    if ((offset < 0 && (uint32_t)(0 - amount) > base) ||
+        (offset >= 0 && amount > UINT32_MAX - base)) {
+        return VFS_BAD_SEEK;
+    }
+    file->position = base + amount;
+    *position = file->position;
+    return VFS_OK;
+}
+
+enum vfs_status vfs_close(struct vfs_table *table, uint16_t descriptor)
+{
+    struct vfs_descriptor *file = file_at(table, descriptor);
+
+    if (file == 0) {
+        return VFS_BAD_DESCRIPTOR;
+    }
+    file->used = 0;
+    return VFS_OK;
+}
