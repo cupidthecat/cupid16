@@ -10,6 +10,14 @@ org 0x7c00
 
     jmp 0x0000:start
 
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               start
+; SYNOPSIS:     Load and check the contiguous real-mode kernel.
+; CALLED BY:    BIOS boot entry.
+; PASS:         DL = boot drive
+; RETURN:       Far jump to the kernel with the boot drive in DL.
+; STRATEGY:     Read one sector at a time to stay within BIOS DMA boundaries.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 start:
     cli
     xor ax, ax
@@ -85,6 +93,12 @@ start:
 .bad_checksum:
     mov si, checksum_error
 
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               failure
+; SYNOPSIS:     Display a fatal boot error and halt.
+; PASS:         DS:SI = zero-terminated error message
+; RETURN:       Never.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 failure:
     push ds
     push si

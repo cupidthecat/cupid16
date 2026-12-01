@@ -1,9 +1,24 @@
 bits 16
 cpu 286
-org 0
+
+section .text.entry progbits alloc exec nowrite align=1
 
 %include "boot.inc"
 
+global entry
+extern __bss_start, __bss_size
+extern kernel_arena, arena_init, arena_available, arena_largest
+%if DEBUG_BUILD
+extern arena_test
+%endif
+
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               entry
+; SYNOPSIS:     Set up the kernel segment and enter the diagnostic console.
+; CALLED BY:    Floppy loader via far jump.
+; PASS:         CS:IP = kernel segment:0000, DL = BIOS boot drive
+; RETURN:       Never.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 entry:
     cli
     mov ax, cs
@@ -12,12 +27,24 @@ entry:
     mov ds, ax
     mov es, ax
     cld
+    xor ax, ax
+    mov di, __bss_start
+    mov cx, __bss_size
+    rep stosb
     mov [boot_drive], dl
     call timer_install
     sti
 
+    push ds
+    push es
     int 0x12
+    pop es
+    pop ds
     mov [conventional_kib], ax
+    push ax
+    push word kernel_arena
+    call arena_init
+    add sp, 4
     call screen_clear
     call serial_init
     mov si, banner
@@ -31,13 +58,21 @@ entry:
 %endif
     jmp monitor
 
+section .text
+
 %include "timer.inc"
 %include "console.inc"
 %include "monitor.inc"
+%include "runtime.inc"
 
+section .rodata
 banner: db "Cupid16 real-mode console", 13, 10, "Type help for commands.", 13, 10, 0
 %if DEBUG_BUILD
 debug_banner: db "Debug build. Boot drive 0x", 0
 %endif
-boot_drive: db 0
-conventional_kib: dw 0
+
+section .bss
+boot_drive: resb 1
+conventional_kib: resw 1
+
+section .note.GNU-stack noalloc

@@ -121,6 +121,16 @@ def check_console(qemu, image, debug=False, full=False):
         memory = read_prompt(serial)
         report = re.search(rb"Conventional memory: (\d+) KiB\r\n", memory)
         assert report and 128 <= int(report.group(1)) <= 640, memory
+        paragraphs = (int(report.group(1)) - 128) * 64
+        serial.sendall(b"arena\r")
+        arena = read_prompt(serial)
+        assert f"Free paragraphs: {paragraphs}, largest gap: {paragraphs}\r\n".encode() in arena, arena
+        if debug:
+            serial.sendall(b"memtest\r")
+            result = read_prompt(serial)
+            assert b"Arena tests passed.\r\n" in result, result
+            serial.sendall(b"arena\r")
+            assert read_prompt(serial) == arena, "The tests changed the live arena"
         first = tick_count(serial)
         time.sleep(0.2)
         assert tick_count(serial) > first, "IRQ0 did not advance the tick counter"
@@ -190,9 +200,9 @@ def main():
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
     check_console(args.qemu, args.release, full=True)
-    print("Release console, keyboard, serial input, and timer passed")
+    print("Release console, keyboard, serial input, IRQ0, and arena reporting passed")
     check_console(args.qemu, args.debug, debug=True, full=True)
-    print("Debug console, keyboard, serial input, and timer passed")
+    print("Debug console and target paragraph allocator tests passed")
     with TemporaryDirectory(prefix="cupid16-") as temporary:
         work = Path(temporary)
         check_layout(args.nasm, args.qemu, args.release, work)

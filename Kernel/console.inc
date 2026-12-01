@@ -9,6 +9,12 @@ screen_clear:
     popa
     ret
 
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               serial_init
+; SYNOPSIS:     Set up the BIOS-reported COM1 UART for polled I/O.
+; PASS:         DS = kernel data segment
+; DESTROYED:    AX, DX, flags
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 serial_init:
     push es
     mov ax, 0x0040
@@ -43,7 +49,13 @@ serial_init:
 .done:
     ret
 
-; Preserve registers so callers can print while traversing strings and buffers.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               console_putc
+; SYNOPSIS:     Display one character and mirror it to COM1 when present.
+; PASS:         AL = character, DS = kernel data segment
+; DESTROYED:    Flags.
+; STRATEGY:     Bound the UART wait so the display remains usable.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 console_putc:
     pusha
     push ds
@@ -91,7 +103,14 @@ console_newline:
     mov al, 10
     jmp console_putc
 
-; Return a keyboard or serial byte in AL. Sleep between polls when idle.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               console_getc
+; SYNOPSIS:     Wait for a character from the BIOS keyboard or COM1.
+; PASS:         DS = kernel data segment, interrupts enabled
+; RETURN:       AL = input byte
+; DESTROYED:    AH, flags
+; STRATEGY:     Check the keyboard first. Sleep between polls when idle.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 console_getc:
     push dx
 .poll:
@@ -138,7 +157,12 @@ console_hex_byte:
 .write:
     jmp console_putc
 
-; Print an unsigned 16-bit integer in AX.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               console_decimal
+; SYNOPSIS:     Display an unsigned 16-bit integer in base ten.
+; PASS:         AX = integer, DS = kernel data segment
+; DESTROYED:    AX, BX, CX, DX, flags
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 console_decimal:
     mov bx, 10
     xor cx, cx
@@ -156,4 +180,7 @@ console_decimal:
     loop .write
     ret
 
-serial_port: dw 0
+section .bss
+serial_port: resw 1
+
+section .text
