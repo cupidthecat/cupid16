@@ -1,10 +1,8 @@
-%define LINE_CAPACITY 31
+%define LINE_CAPACITY 79
 
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 ;                               monitor
-; SYNOPSIS:     Read an edited command line and dispatch it by name.
-; PASS:         DS = kernel data segment
-; RETURN:       Never.
+; Read and dispatch commands. DS is the kernel data segment.
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 monitor:
     mov si, prompt
@@ -49,11 +47,24 @@ monitor:
     mov di, line
 .compare:
     lodsb
+    test al, al
+    jz .name_end
     cmp al, [di]
     jne .next
     inc di
-    test al, al
-    jnz .compare
+    jmp .compare
+.name_end:
+    cmp byte [di], 0
+    je .invoke
+    cmp bx, path_commands
+    jb .next
+    cmp byte [di], ' '
+    jne .next
+.skip_spaces:
+    inc di
+    cmp byte [di], ' '
+    je .skip_spaces
+.invoke:
     call word [bx + 2]
     jmp monitor
 .next:
@@ -126,6 +137,9 @@ commands:
 %if DEBUG_BUILD
     dw arena_test_command, show_arena_test
 %endif
+path_commands:
+    dw list_command, show_files
+    dw file_command, show_file
     dw 0
 
 help_command: db "help", 0
@@ -133,12 +147,16 @@ memory_command: db "memory", 0
 ticks_command: db "ticks", 0
 arena_command: db "arena", 0
 clear_command: db "clear", 0
+list_command: db "ls", 0
+file_command: db "cat", 0
 prompt: db "cupid16> ", 0
 help_text: db "help    List commands", 13, 10
            db "memory  Show BIOS conventional memory", 13, 10
            db "ticks   Show timer interrupts since startup", 13, 10
            db "arena   Show free and contiguous paragraphs", 13, 10
            db "clear   Clear the PC display", 13, 10
+           db "ls      List a directory on the data floppy", 13, 10
+           db "cat     Read a file on the data floppy", 13, 10
 %if DEBUG_BUILD
            db "memtest Run the paragraph allocator tests", 13, 10
 %endif

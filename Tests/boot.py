@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import json
+import struct
 from pathlib import Path
 import re
 import socket
@@ -10,6 +11,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 import time
+
+import minix_image
 
 TIMEOUT = 20
 PROMPT = b"cupid16> "
@@ -39,7 +42,7 @@ def qmp(stream, execute, **arguments):
 
 
 @contextmanager
-def boot(qemu, image):
+def boot(qemu, image, data_image=None):
     with listen() as serial, listen() as monitor, TemporaryFile() as errors:
         args = [
             qemu, "-machine", "pc", "-m", "4", "-display", "none", "-no-reboot",
@@ -47,6 +50,8 @@ def boot(qemu, image):
             f"file={image},if=floppy,format=raw,readonly=on",
             "-serial", qemu_address(serial), "-qmp", qemu_address(monitor),
         ]
+        if data_image is not None:
+            args.extend(["-drive", f"file={data_image},if=floppy,index=1,format=raw,readonly=on"])
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stderr=errors) as process:
             try:
                 serial_conn, _ = serial.accept()
@@ -192,10 +197,48 @@ def check_layout(nasm, qemu, image, work):
     check_console(qemu, multitrack)
 
 
+def command(serial, text):
+    serial.sendall(text.encode("ascii") + b"\r")
+    return read_prompt(serial)
+
+
+def check_files(qemu, boot_image, work, minix_check):
+    data_disk = work / "minix.img"
+    contents = minix_image.image()
+    data_disk.write_bytes(contents)
+    subprocess.run([str(minix_check.resolve()), str(data_disk)], check=True)
+    with boot(qemu, boot_image, data_disk) as (serial, _):
+        read_prompt(serial)
+        assert b"etc\r\n" + minix_image.LONG_NAME.encode("ascii") + b"\r\n" in command(serial, "ls")
+        assert b"welcome\r\nempty\r\nsparse\r\n" in command(serial, "ls   /etc/")
+        assert minix_image.WELCOME.replace(b"\n", b"\r\n") in command(serial, "cat //etc/./welcome")
+        assert b"Thirty-byte name.\r\n" in command(serial, f"cat /{minix_image.LONG_NAME}")
+        assert command(serial, "cat /etc/empty") == b"cat /etc/empty\r\n" + PROMPT
+        assert b"Path not found.\r\n" in command(serial, "cat /etc/missing")
+        assert b"Not a directory.\r\n" in command(serial, "cat /etc/welcome/")
+        assert b"Not a regular file.\r\n" in command(serial, "cat /etc")
+        assert b"Usage: cat /file\r\n" in command(serial, "cat relative")
+        assert b"Unknown command." in command(serial, "help unexpected")
+
+    offset = minix_image.INODE_TABLE * minix_image.BLOCK + 2 * 32 + 14
+    struct.pack_into("<H", contents, offset, 0xFFFF)
+    corrupt_disk = work / "bad-minix.img"
+    corrupt_disk.write_bytes(contents)
+    with boot(qemu, boot_image, corrupt_disk) as (serial, _):
+        read_prompt(serial)
+        assert b"Invalid MINIX volume.\r\n" in command(serial, "cat /etc/welcome")
+        assert b"Thirty-byte name.\r\n" in command(serial, f"cat /{minix_image.LONG_NAME}")
+
+    with boot(qemu, boot_image, boot_image) as (serial, _):
+        read_prompt(serial)
+        assert b"Expected a MINIX V1 data floppy" in command(serial, "ls")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nasm", required=True)
     parser.add_argument("--qemu", required=True)
+    parser.add_argument("--minix-check", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -209,6 +252,8 @@ def main():
         print("Image layout, reproducibility, and multi-track loading passed")
         check_corruption(args.qemu, args.release, work)
         print("Corrupt payload rejection passed")
+        check_files(args.qemu, args.release, work, args.minix_check)
+        print("MINIX console reads and corrupt filesystem rejection passed")
 
 
 if __name__ == "__main__":

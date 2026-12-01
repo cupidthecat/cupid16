@@ -11,6 +11,8 @@ SECTIONS
 {
     . = 0;
     .text : {
+        /* Use single-byte NOPs in the gaps between 16-bit code sections. */
+        FILL(0x90)
         KEEP(*(.text.entry))
         *(.text .text.*)
     } :code

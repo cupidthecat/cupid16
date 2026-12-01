@@ -28,7 +28,9 @@ Real-mode permissions are enforced by system software. The later protected-mode 
 
 ## Filesystems and applications
 
-Put a VFS between path resolution and on-disk formats. Implement a writable MINIX root filesystem before FAT exchange volumes. Validate superblocks, directory entries, allocation maps, and block references before use. Exercise full disks, unsupported formats, interrupted writes, and reboot persistence with independent fixtures.
+The console reads a MINIX V1 volume on the floppy drive opposite the boot drive. The filesystem reader takes a sector callback. On the current PC build that callback uses BIOS reads on 1.44 MB media. The reader checks the superblock, allocation maps, inode references, and zone bounds. It uses one 1 KiB block buffer and resolves paths from the root inode.
+
+Put a VFS between application path resolution and on-disk formats. Add a writable root volume before FAT exchange volumes. Exercise full disks, unsupported formats, interrupted writes, and reboot persistence with independent fixtures.
 
 The executable loader accepts verified 16-bit a.out variants in stages. Implement bounds-checked segment placement, startup arguments and environment, relocations, syscall dispatch, and explicit error returns. Record every verified executable variant and syscall. Cupid16 applications use its own startup code, libc, and SDK. The native libc starts with static linking.
 
@@ -52,4 +54,4 @@ Keep the approved game port and content separate from first-party OS components.
 
 Introduce `Drivers/`, `FileSystems/`, `Libraries/`, `Graphics/`, `UI/`, `Desktop/`, `Applications/`, `Utilities/`, `Network/`, `Games/`, `SDK/`, `Resources/`, and `Installed/` as the corresponding components acquire their first maintained code or build inputs.
 
-Low-level routine comments use short `SYNOPSIS`, `PASS`, `RETURN`, and `DESTROYED` fields where they describe a calling contract. Use `STRATEGY` for the part that would be hard to infer from the instructions alone.
+Document assembly routines with plain semicolon comments. Describe register inputs, stack arguments, and results where the caller needs them. Use Javadoc/Doxygen blocks for C interfaces.

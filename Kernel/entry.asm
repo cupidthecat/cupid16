@@ -14,10 +14,8 @@ extern arena_test
 
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 ;                               entry
-; SYNOPSIS:     Set up the kernel segment and enter the diagnostic console.
-; CALLED BY:    Floppy loader via far jump.
-; PASS:         CS:IP = kernel segment:0000, DL = BIOS boot drive
-; RETURN:       Never.
+; The floppy loader jumps here with the BIOS boot drive in DL. Set up the
+; kernel segment and enter the diagnostic console.
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 entry:
     cli
@@ -62,6 +60,8 @@ section .text
 
 %include "timer.inc"
 %include "console.inc"
+%include "floppy.inc"
+%include "files.inc"
 %include "monitor.inc"
 %include "runtime.inc"
 

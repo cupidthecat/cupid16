@@ -2,10 +2,12 @@
 
 Use GNU Make 4, NASM 2.16 or later, Python 3.9 or later, GCC-IA16, and IA16 binutils. Add QEMU with `qemu-system-i386` on your path for the automated tests and interactive session.
 
+The test target also uses a host C compiler. Set `HOST_CC=gcc` if your compiler is installed as `gcc` rather than `cc`.
+
 The CI toolchain uses pinned Ubuntu 24.04 x86-64 packages. The same setup works on Ubuntu 24.04 or later, including WSL. Run these commands from the repository.
 
 ```sh
-sudo apt install curl make nasm python3 qemu-system-x86 libgmp10 libmpc3 libmpfr6
+sudo apt install curl make gcc nasm python3 qemu-system-x86 libgmp10 libmpc3 libmpfr6
 toolchain="$HOME/cupid16-ia16"
 sh Tools/install-ia16.sh "$toolchain"
 export PATH="$toolchain/usr/bin:$PATH"
@@ -21,6 +23,15 @@ The installer verifies both archives and extracts them into the specified direct
 | `make debug` | Build `out/debug/cupid16.img` with the BIOS boot drive diagnostic and `memtest`. |
 | `make -j2 test` | Build both configurations and boot the regression images in QEMU. |
 | `make run` | Boot the release image in QEMU with COM1 connected to the host terminal. |
+
+Generate a read-only data floppy for the console and attach it as drive B.
+
+```sh
+python3 Tests/minix_image.py out/minix.img
+make run DATA_FLOPPY=out/minix.img
+```
+
+At the console, `ls` lists the root directory, `ls /etc` lists a subdirectory, and `cat /etc/welcome` reads a file. Use MINIX V1 volumes with 30-byte names and 1 KiB zones.
 
 Each configuration produces a raw 1.44 MB image, flat kernel binary, ELF symbols, linker map, and NASM listing. Make tracks assembly and C includes and rebuilds dependent outputs. The image builder pads unused sectors with zeroes and writes the final image after validating the boot sector. The inputs contain no build timestamps.
 

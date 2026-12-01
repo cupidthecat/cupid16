@@ -27,7 +27,8 @@ To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS 
 | Area | Status | Evidence or next check |
 | --- | --- | --- |
 | Raw 1.44 MB floppy layout | Verified | QEMU covers deterministic packing, multi-track reads, and payload corruption. |
-| MBR, MINIX, FAT12 and FAT16 | Not started | Test fixtures, format limits, malformed metadata, and persistence across reboot. |
+| MINIX V1 with 30-byte names | Partially verified | QEMU reads directories and files from a second floppy. The reader supports 1 KiB zones and read-only access. |
+| MBR, FAT12 and FAT16 | Not started | Test fixtures, format limits, malformed metadata, and persistence across reboot. |
 | a.out, split I/D, far text, relocations, compression | Not started | Verify header layouts and run independent unmodified binaries. |
 | Kernel C startup and runtime | Partially verified | The real-mode boot initializes BSS, calls freestanding GCC-IA16 code, and exercises a near `memcpy` while shifting allocator entries. |
 | Syscall ABI and application libc | Not started | Verify numbers, registers, layouts, errors, startup, and process semantics. |
