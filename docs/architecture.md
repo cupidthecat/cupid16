@@ -44,9 +44,11 @@ Each foreground application starts with its own descriptor table. Its file handl
 
 `dup` and `dup2` create another reference to the same terminal, open-file position, or pipe endpoint. Each pipe has an 80-byte circular buffer. A blocked read or write parks the caller's frame and saves its transfer progress. Reads, writes, and closes service waiting operations before returning. Closing the last writer lets readers drain the buffer and then see EOF.
 
-The foreground loader accepts 32-byte and 64-byte split-I/D a.out headers for programs with near code and data. It stages code and data in separate conventional-memory allocations. For a compressed segment, the loader reads the file backward through a 512-byte window and expands into the destination segment. It checks the input bounds, match distances, and exact expanded size. Failed loads release both allocations before returning.
+The foreground loader accepts 32-, 48- and 64-byte split-I/D a.out headers. It stages near text, optional far text, and private data in separate conventional-memory allocations. Each segment can be raw or, with a 64-byte header, compressed. The loader expands compressed bytes backward through a 512-byte window and checks the input bounds, match distances and final size.
 
-The loader zeros BSS and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls run on the kernel stack. Exit restores the console and releases both allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
+Relocation tables follow the initialized sections in near text, far text and data order. Each eight-byte record identifies a word in its section and the segment address to store there. Both bytes must fit in the initialized section. The loader releases every staged allocation if a read or relocation fails. IRQ0 and INT 80h accept calls from either code segment on the active process's stack. Fork shares both text segments and copies data. A stored real-mode segment address keeps its original value in the copy. Programs that need the child's private data address must use its current DS.
+
+The loader zeros BSS and places arguments and an empty environment on the application stack. The application starts with interrupts enabled. Its `INT 80h` calls run on the kernel stack. The last process to exit returns control to the console and releases the remaining allocations. Sync returns success because floppy writes complete synchronously and the kernel has no pending writeback.
 
 Foreground applications share real-mode memory access with the kernel. Recovery from application faults is pending. The native libc starts with static linking.
 

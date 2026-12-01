@@ -1,6 +1,6 @@
 global exec_copy_to, exec_copy_from, exec_copy_between, exec_clear, exec_enter, exec_resume, exec_leave
 extern exec_syscall
-extern process_segment, process_code, process_frame
+extern process_segment, process_code, process_far_code, process_frame
 
 struc app_frame
     .di: resw 1
@@ -141,11 +141,18 @@ exec_interrupt:
     pusha
     mov bx, sp
     mov ax, ss
+    test ax, ax
+    jz .unsupported
     cmp ax, [cs:process_segment]
     jne .unsupported
     mov ax, [ss:bx + app_frame.cs]
     cmp ax, [cs:process_code]
+    je .user_code
+    test ax, ax
+    jz .unsupported
+    cmp ax, [cs:process_far_code]
     jne .unsupported
+.user_code:
 
     mov [cs:exec_user_sp], bx
     mov bp, [ss:bx + app_frame.ax]
@@ -189,6 +196,7 @@ exec_leave:
     mov bp, sp
     mov ax, [bp + 2]
     mov sp, [exec_kernel_sp]
+    mov word [process_far_code], 0
     mov word [process_code], 0
     mov word [process_segment], 0
     pop di

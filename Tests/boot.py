@@ -636,6 +636,67 @@ def check_root_builder(qemu, boot_image, work):
             assert command(serial, "read 0 2") == b"read 0 2\r\n" + data + PROMPT
 
 
+def check_relocated_programs(nasm, qemu, boot_images, work):
+    far = work / "far.aout"
+    subprocess.run([nasm, "-f", "bin", "-o", str(far), "Tests/far_text.asm"], check=True)
+    raw = far.read_bytes()
+    near_size, = struct.unpack_from("<I", raw, 8)
+    far_size, = struct.unpack_from("<I", raw, 48)
+    start = 64 + near_size
+    far_code = raw[start:start + far_size]
+    stream = packed_image.Stream(far_code[-1])
+    stream.literals(far_code[:-1])
+    stored = stream.finish()
+    packed = bytearray(raw[:start] + stored + raw[start + far_size:])
+    struct.pack_into("<H", packed, 60, len(stored))
+
+    near_path = work / "near-rel.aout"
+    subprocess.run([nasm, "-f", "bin", "-o", str(near_path), "Tests/near_reloc.asm"], check=True)
+    near = near_path.read_bytes()
+
+    def change(image, offset, fmt, value):
+        result = bytearray(image)
+        struct.pack_into(fmt, result, offset, value)
+        return result
+
+    # Only the record in the second input window patches the word read at startup.
+    many = change(near[:-8], 12, "<I", 4) + bytes(2)
+    many = change(many, 36, "<I", 65 * 8)
+    many += struct.pack("<IHH", 2, 0xfffd, 80) * 64 + near[-8:]
+    programs = {
+        "many-rel": many,
+        "far": raw, "far-packed": packed, "near-rel": near,
+        "bad-rel": change(raw, -2, "<H", 81),
+        "bad-symbol": change(raw, -4, "<H", 0xfffc),
+        "bad-offset": change(raw, -8, "<I", 0x10000),
+        "cross-end": change(near, -8, "<I", 1),
+        "no-far": change(near, -4, "<H", 0xfffb),
+        "unaligned-table": change(raw, 32, "<I", 7),
+        "short-table": raw[:-1],
+        "nonzero-base": change(raw, 44, "<I", 1),
+        "oversize-far": change(raw, 48, "<I", 65536),
+    }
+    image = work / "relocated.img"
+    builder = [sys.executable, "Tools/build_minix.py"]
+    for name, contents in programs.items():
+        source = work / (name + ".aout")
+        source.write_bytes(contents)
+        builder.extend(["--program", str(source), "/bin/" + name])
+    subprocess.run([*builder, str(image)], check=True)
+    statuses = {"far": 42, "far-packed": 42, "near-rel": 24, "many-rel": 24}
+    for boot_image in boot_images:
+        with boot(qemu, boot_image, image) as (serial, _):
+            read_prompt(serial)
+            arena = command(serial, "arena")
+            for name in programs:
+                expected = (f"Exit {statuses[name]}" if name in statuses
+                            else "Invalid or unsupported a.out image.")
+                cmd = f"run /bin/{name}"
+                result = command(serial, cmd)
+                assert result == f"{cmd}\r\n{expected}\r\n".encode() + PROMPT, result
+                assert command(serial, "arena") == arena
+
+
 def check_packed_programs(qemu, boot_images, work, application, shell):
     programs = packed_image.fixtures(application)
     image = work / "packed.img"
@@ -727,6 +788,8 @@ def main():
         check_packed_programs(args.qemu, (args.release, args.debug), work,
                               args.app.read_bytes(), args.sh)
         print("Packed near text and data, malformed streams, and execve cleanup passed")
+        check_relocated_programs(args.nasm, args.qemu, (args.release, args.debug), work)
+        print("Relocations, far calls, IRQ0 dispatch and image replacement passed in both builds")
 
 
 if __name__ == "__main__":

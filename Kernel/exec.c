@@ -1,8 +1,16 @@
+/**
+ * @file exec.c
+ * @brief Loads real-mode executable segments and builds the initial stack.
+ */
 #include "exec.h"
 #include "arena.h"
 #include "process.h"
 
 #define HEADER_SIZE 32u
+/**
+ * @brief Header length in bytes for near executables with relocations.
+ */
+#define RELOCATION_HEADER_SIZE 48u
 #define EXTENDED_HEADER_SIZE 64u
 #define PACKED_TABLE_SIZE 52u
 #define PACKED_END 16u
@@ -14,15 +22,49 @@
 #define STACK_FLOOR 256u
 #define DATA_LIMIT 0xfff0ul
 
+/**
+ * @brief On-disk type of a 16-bit segment-word relocation.
+ */
+#define RELOC_SEGMENT_WORD 80u
+
+/**
+ * @brief Section symbols defined by the split-I/D executable format.
+ */
+enum {
+    RELOC_NEAR_TEXT = 0xfffeu, ///< Resolve to the near code segment.
+    RELOC_DATA = 0xfffdu,      ///< Resolve to the data segment.
+    RELOC_FAR_TEXT = 0xfffbu   ///< Resolve to the second code segment.
+};
+
+/**
+ * @brief Load order of the segments and their relocation tables on disk.
+ */
+enum section_index {
+    NEAR_TEXT,    ///< Entry code segment.
+    FAR_TEXT,     ///< Optional second code segment.
+    DATA,         ///< Initialized bytes in the private data segment.
+    SECTION_COUNT ///< Number of entries in the loader's section table.
+};
+
+/**
+ * @brief Sizes and assigned address of one section in a staged executable.
+ */
+struct image_section {
+    uint16_t size;        ///< Number of initialized bytes after expansion.
+    uint16_t stored;      ///< Packed size in bytes, or zero for raw input.
+    uint16_t segment;     ///< Allocated base paragraph, or zero for an absent section.
+    uint32_t reloc_bytes; ///< Length of this section's relocation table in bytes.
+};
+
+/**
+ * @brief Validated layout of an image awaiting execution.
+ */
 struct aout_image {
-    uint16_t code_size;
-    uint16_t data_size;
-    uint16_t code_packed;
-    uint16_t data_packed;
-    uint16_t data_end;
-    uint16_t extent;
-    uint16_t entry;
-    uint16_t stack_hint;
+    struct image_section sections[SECTION_COUNT]; ///< In file order.
+    uint16_t data_end;                            ///< First byte after BSS.
+    uint16_t extent;                              ///< Total bytes allocated to DS.
+    uint16_t entry;                               ///< Initial IP in near text.
+    uint16_t stack_hint; ///< Stack reservation passed to the program in DX.
 };
 
 struct startup_source {
@@ -74,15 +116,15 @@ static void set_word(uint8_t *field, uint16_t value)
 }
 
 /**
- * @brief Validates a near split-I/D header and computes its data extent.
+ * @brief Validate split-I/D section sizes and reserve space for the initial stack.
+ *
  * @param[in] header Base header and its extension when present.
  * @param[in] argument_bytes Size of the startup vectors and strings.
  * @param[out] image Validated sizes, entry point, and stack reservation.
  * @return Nonzero if the image and startup block fit.
  */
 static uint16_t decode_header(const uint8_t *header, uint16_t argument_bytes,
-                              struct aout_image *image)
-{
+                              struct aout_image *image) {
     uint32_t type = get_long(header);
     uint16_t version = get_word(header + 6);
     uint32_t code = get_long(header + 8);
@@ -91,27 +133,41 @@ static uint16_t decode_header(const uint8_t *header, uint16_t argument_bytes,
     uint32_t entry = get_long(header + 20);
     uint16_t heap = get_word(header + 24);
     uint16_t stack = get_word(header + 26);
-    uint16_t offset;
     uint32_t extent;
+    uint32_t far_size;
 
     if ((type != 0x04200301ul && type != 0x04300301ul) ||
-        (header[4] != HEADER_SIZE && header[4] != EXTENDED_HEADER_SIZE) ||
-        version > 1 || code == 0 || code > UINT16_MAX ||
-        data > DATA_LIMIT || bss > DATA_LIMIT || entry >= code) {
+        (header[4] != HEADER_SIZE && header[4] != RELOCATION_HEADER_SIZE &&
+         header[4] != EXTENDED_HEADER_SIZE) ||
+        version > 1 || code == 0 || code > UINT16_MAX || data > DATA_LIMIT || bss > DATA_LIMIT ||
+        entry >= code) {
         return 0;
     }
-    image->code_packed = 0;
-    image->data_packed = 0;
-    if (header[4] == EXTENDED_HEADER_SIZE) {
-        /* Relocations, explicit bases, and a third code segment need their own loader. */
-        for (offset = HEADER_SIZE; offset < 56u; offset += 2u) {
-            if (get_word(header + offset) != 0) {
-                return 0;
-            }
+    *image = (struct aout_image){0};
+    image->sections[NEAR_TEXT].size = (uint16_t)code;
+    image->sections[DATA].size = (uint16_t)data;
+    if (header[4] >= RELOCATION_HEADER_SIZE) {
+        if (get_long(header + 40) != 0 || get_long(header + 44) != 0) {
+            return 0;
         }
-        image->code_packed = get_word(header + 56u);
-        image->data_packed = get_word(header + 58u);
-        if (get_long(header + 60u) != 0 || (image->data_packed != 0 && data == 0)) {
+        image->sections[NEAR_TEXT].reloc_bytes = get_long(header + 32);
+        image->sections[DATA].reloc_bytes = get_long(header + 36);
+    }
+    if (header[4] == EXTENDED_HEADER_SIZE) {
+        far_size = get_long(header + 48);
+        if (far_size > UINT16_MAX || get_word(header + 62) != 0) {
+            return 0;
+        }
+        image->sections[FAR_TEXT].size = (uint16_t)far_size;
+        image->sections[FAR_TEXT].reloc_bytes = get_long(header + 52);
+        image->sections[NEAR_TEXT].stored = get_word(header + 56);
+        image->sections[DATA].stored = get_word(header + 58);
+        image->sections[FAR_TEXT].stored = get_word(header + 60);
+    }
+    for (unsigned i = 0; i < SECTION_COUNT; ++i) {
+        const struct image_section *section = &image->sections[i];
+        if (section->reloc_bytes % 8 != 0 ||
+            (section->size == 0 && (section->stored || section->reloc_bytes))) {
             return 0;
         }
     }
@@ -140,8 +196,6 @@ static uint16_t decode_header(const uint8_t *header, uint16_t argument_bytes,
     if (extent > DATA_LIMIT) {
         return 0;
     }
-    image->code_size = (uint16_t)code;
-    image->data_size = (uint16_t)data;
     image->data_end = (uint16_t)(data + bss);
     image->extent = (uint16_t)extent;
     image->entry = (uint16_t)entry;
@@ -448,6 +502,58 @@ static enum exec_status load_segment(struct vfs_table *table, uint16_t descripto
     return status;
 }
 
+/**
+ * @brief Replace segment words in one initialized section with their load addresses.
+ *
+ * @param[in,out] table Descriptor table for the open executable.
+ * @param[in] descriptor File positioned at the first relocation for this section.
+ * @param[in] sections Staged addresses of near text, far text and data.
+ * @param[in] place Section containing the words to patch.
+ * @return EXEC_OK on success, EXEC_BAD_IMAGE for an invalid record or truncated
+ * table, or EXEC_IO if the volume could not be read.
+ */
+static enum exec_status relocate_section(struct vfs_table *table, uint16_t descriptor,
+                                         const struct image_section *sections,
+                                         const struct image_section *place) {
+    uint32_t remaining = place->reloc_bytes;
+
+    while (remaining != 0) {
+        uint16_t count = remaining < sizeof transfer ? (uint16_t)remaining : sizeof transfer;
+        enum exec_status status = read_exact(table, descriptor, transfer, count);
+        if (status != EXEC_OK) {
+            return status;
+        }
+        for (unsigned i = 0; i < count; i += 8) {
+            const uint8_t *record = transfer + i;
+            uint32_t offset = get_long(record);
+            uint16_t base;
+            if (get_word(record + 6) != RELOC_SEGMENT_WORD || place->size < 2 ||
+                offset > place->size - 2u) {
+                return EXEC_BAD_IMAGE;
+            }
+            switch (get_word(record + 4)) {
+                case RELOC_NEAR_TEXT:
+                    base = sections[NEAR_TEXT].segment;
+                    break;
+                case RELOC_DATA:
+                    base = sections[DATA].segment;
+                    break;
+                case RELOC_FAR_TEXT:
+                    base = sections[FAR_TEXT].segment;
+                    break;
+                default:
+                    return EXEC_BAD_IMAGE;
+            }
+            if (base == 0) {
+                return EXEC_BAD_IMAGE;
+            }
+            exec_copy_to(place->segment, (uint16_t)offset, &base, sizeof base);
+        }
+        remaining -= count;
+    }
+    return EXEC_OK;
+}
+
 static uint16_t startup_word(const struct exec_image *image, uint16_t offset)
 {
     uint16_t value;
@@ -518,21 +624,35 @@ static uint16_t rebase_startup(const struct exec_image *image, uint16_t length)
     return 1;
 }
 
-/** Release a fully or partly loaded application image. */
-static void release_image(const struct exec_image *image)
-{
+/**
+ * @brief Free each allocation acquired for an unpublished executable.
+ *
+ * @param[in] image Staged image with zeroes in unallocated segment fields.
+ */
+static void release_image(const struct exec_image *image) {
     if (image->data_segment != 0) {
         arena_release(&kernel_arena, image->data_segment, EXEC_OWNER);
+    }
+    if (image->far_segment != 0) {
+        arena_release(&kernel_arena, image->far_segment, EXEC_OWNER);
     }
     if (image->code_segment != 0) {
         arena_release(&kernel_arena, image->code_segment, EXEC_OWNER);
     }
 }
 
-/** Stage code, data, and the startup block before publishing a new image. */
+/**
+ * @brief Load and relocate an executable before its first instruction runs.
+ *
+ * @param[in,out] table Descriptor table containing the executable.
+ * @param[in] descriptor Open file positioned at its header.
+ * @param[in] source Argument and environment block to copy into the new stack.
+ * @param[out] image Receives the allocated segments and initial registers on success.
+ * @return EXEC_OK on success, or the error that prevented loading. A failed
+ * load releases all allocations made for this image.
+ */
 static enum exec_status load_image(struct vfs_table *table, uint16_t descriptor,
-                                   const struct startup_source *source, struct exec_image *image)
-{
+                                   const struct startup_source *source, struct exec_image *image) {
     struct aout_image header;
     enum exec_status status;
 
@@ -540,32 +660,42 @@ static enum exec_status load_image(struct vfs_table *table, uint16_t descriptor,
         return EXEC_BAD_ARGUMENTS;
     }
     status = read_exact(table, descriptor, transfer, HEADER_SIZE);
-    if (status == EXEC_OK && transfer[4] == EXTENDED_HEADER_SIZE) {
-        status = read_exact(table, descriptor, transfer + HEADER_SIZE,
-                            EXTENDED_HEADER_SIZE - HEADER_SIZE);
+    if (status == EXEC_OK &&
+        (transfer[4] == RELOCATION_HEADER_SIZE || transfer[4] == EXTENDED_HEADER_SIZE)) {
+        status = read_exact(table, descriptor, transfer + HEADER_SIZE, transfer[4] - HEADER_SIZE);
     }
     if (status != EXEC_OK) {
         return status;
     }
     if (!decode_header(transfer, source->length, &header)) {
-        return decode_header(transfer, MIN_STARTUP_SIZE, &header) ? EXEC_ARGUMENT_LIMIT : EXEC_BAD_IMAGE;
+        return decode_header(transfer, MIN_STARTUP_SIZE, &header) ? EXEC_ARGUMENT_LIMIT
+                                                                  : EXEC_BAD_IMAGE;
     }
 
-    image->code_segment = arena_alloc(&kernel_arena,
-                                      (uint16_t)(((uint32_t)header.code_size + 15u) / 16u), EXEC_OWNER);
-    if (image->code_segment == 0) {
-        return EXEC_NO_MEMORY;
+    for (unsigned i = 0; i < SECTION_COUNT; ++i) {
+        struct image_section *section = &header.sections[i];
+        uint32_t bytes = i == DATA ? header.extent : section->size;
+        if (bytes != 0) {
+            section->segment = arena_alloc(&kernel_arena, (bytes + 15) / 16, EXEC_OWNER);
+            if (section->segment == 0) {
+                status = EXEC_NO_MEMORY;
+                break;
+            }
+        }
     }
-    image->data_segment = arena_alloc(&kernel_arena, header.extent / 16u, EXEC_OWNER);
-    if (image->data_segment == 0) {
-        release_image(image);
-        return EXEC_NO_MEMORY;
-    }
-
-    status = load_segment(table, descriptor, image->code_segment, header.code_size, header.code_packed);
+    image->code_segment = header.sections[NEAR_TEXT].segment;
+    image->far_segment = header.sections[FAR_TEXT].segment;
+    image->data_segment = header.sections[DATA].segment;
     if (status == EXEC_OK) {
         exec_clear(image->data_segment, header.extent);
-        status = load_segment(table, descriptor, image->data_segment, header.data_size, header.data_packed);
+        for (unsigned i = 0; i < SECTION_COUNT && status == EXEC_OK; ++i) {
+            const struct image_section *section = &header.sections[i];
+            status =
+                load_segment(table, descriptor, section->segment, section->size, section->stored);
+        }
+        for (unsigned i = 0; i < SECTION_COUNT && status == EXEC_OK; ++i) {
+            status = relocate_section(table, descriptor, header.sections, &header.sections[i]);
+        }
     }
     if (status != EXEC_OK) {
         release_image(image);
