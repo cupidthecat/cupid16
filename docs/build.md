@@ -15,6 +15,8 @@ make -j2 test PYTHON=python3
 
 The installer verifies both archives and extracts them into the specified directory. The kernel links its own code and uses the compiler in freestanding mode. Set `CC16`, `LD16`, and `OBJCOPY16` to use an existing installation.
 
+Run `memtest` from the debug console while the arena is empty. It checks handle ownership, nested locks, relocation around pinned blocks, and the contents of a full 64 KiB segment after an overlapping move.
+
 | Command | Result |
 | --- | --- |
 | `make`, `make image`, `make release` | Build `out/release/cupid16.img`. |

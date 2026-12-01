@@ -18,9 +18,11 @@ As native drivers come online, give each one explicit ownership of ports, IRQs, 
 
 ## Memory and processes
 
-The conventional-memory arena starts at physical `0x20000` and ends at the lower of the BIOS conventional-memory limit and `0xA0000`. A paragraph is 16 bytes. The arena stores up to 32 live fixed allocations in segment order and uses the first gap large enough for a request. Each allocation fits within one 64 KiB segment. Release requires the block's base segment and its owner. The `arena` command reports total free paragraphs and the largest gap. Callers must serialize allocation and release.
+The conventional-memory arena starts at physical `0x20000` and ends at the lower of the BIOS conventional-memory limit and `0xA0000`. A paragraph is 16 bytes. The arena keeps up to 32 fixed or movable allocations in segment order. It allocates from the first gap that fits and limits each block to 64 KiB. The `arena` command reports total free paragraphs and the largest gap. Callers serialize operations on each arena.
 
-The planned movable block interface uses handles. Callers lock a block before resolving its handle to an address. Compaction and eviction operate only on unlocked blocks. Reloadable read-only resources can be shared and reclaimed under pressure.
+Fixed blocks use a base segment and an owner. Movable blocks use a 32-bit handle and an owner. A lock returns the current base segment and pins it until the caller drops the matching lock. A caller can release a movable block after all its locks are gone. An arena issues each handle once during its lifetime.
+
+If a movable request fits in the total free space but has no contiguous gap, the allocator compacts and tries once more. Compaction slides unlocked blocks down within each run between fixed or locked blocks. It copies the block before updating the handle's address. Reloadable resources and memory beyond conventional RAM remain future work.
 
 The kernel scheduler saves the 16-bit general and segment registers on each task's stack. IRQ0 picks a runnable task in round-robin order and restores its frame with `iret`. The boot task keeps its initial stack. Three worker slots and the idle task each have a 1 KiB stack in the kernel segment. A worker can sleep until a tick deadline or return to release its slot. When no task is ready, the idle task halts until an interrupt. The console owns firmware calls. Worker entry routines use the kernel's near C calling convention.
 
