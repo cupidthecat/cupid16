@@ -152,7 +152,7 @@ static int check_metadata(void)
         return 59;
     }
     if (lstat("../welcome-link", &file) < 0 || !S_ISLNK(file.st_mode) || file.st_size != 12 ||
-        stat("../welcome-link", &file) != -1 || errno != ENOSYS) {
+        stat("../welcome-link", &file) != 0 || !S_ISREG(file.st_mode) || file.st_ino != 3) {
         return 61;
     }
     if (fstat(STDIN_FILENO, &file) < 0 || !S_ISCHR(file.st_mode) ||
@@ -311,6 +311,55 @@ static int check_link(void) {
 }
 
 /**
+ * @brief Verify native symbolic-link calls, loop errors and buffer bounds.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
+static int check_symlink(void) {
+    static const char passed[] = "Native symbolic links passed\n";
+    struct stat link_info, file_info;
+    char text[12];
+    int fd;
+
+    if (chdir("/etc") != 0 || symlink("welcome", "relative") != 0 ||
+        symlink("empty", "relative") != -1 || errno != EEXIST ||
+        symlink("welcome", (const char *)0xffffu) != -1 || errno != EFAULT ||
+        symlink((const char *)0xffffu, "extra") != -1 || errno != EFAULT) {
+        return 90;
+    }
+    text[3] = 'x';
+    text[7] = 'x';
+    if (readlink("relative", text, 3) != 3 || text[0] != 'w' || text[2] != 'l' || text[3] != 'x' ||
+        readlink("relative", text, sizeof text) != 7 || text[6] != 'e' || text[7] != 'x' ||
+        readlink("relative", text, 0) != -1 || errno != EINVAL ||
+        readlink("welcome", text, sizeof text) != -1 || errno != EINVAL ||
+        readlink("relative", (char *)0xffffu, 1) != -1 || errno != EFAULT) {
+        return 91;
+    }
+    if (lstat("relative", &link_info) != 0 || !S_ISLNK(link_info.st_mode) ||
+        link_info.st_size != 7 || stat("relative", &file_info) != 0 ||
+        !S_ISREG(file_info.st_mode) || file_info.st_ino == link_info.st_ino ||
+        stat("relative/", &file_info) != -1 || errno != ENOTDIR) {
+        return 92;
+    }
+    fd = open("relative", O_RDONLY);
+    if (fd < 0 || read(fd, text, 1) != 1 || text[0] != 'W' || close(fd) != 0 ||
+        unlink("relative") != 0 || stat("welcome", &file_info) != 0 ||
+        symlink("absent-file", "dangling") != 0 ||
+        open("dangling", O_WRONLY | O_CREAT | O_EXCL, 0600) != -1 || errno != EEXIST) {
+        return 93;
+    }
+    fd = open("dangling", O_RDWR | O_CREAT, 0600);
+    if (fd < 0 || write(fd, "made", 4) != 4 || close(fd) != 0 || unlink("dangling") != 0 ||
+        stat("absent-file", &file_info) != 0 || file_info.st_size != 4 ||
+        symlink("loop", "loop") != 0 || stat("loop", &file_info) != -1 || errno != ELOOP ||
+        lstat("loop", &link_info) != 0 || !S_ISLNK(link_info.st_mode) || unlink("loop") != 0) {
+        return 94;
+    }
+    return write(STDOUT_FILENO, passed, sizeof passed - 1u) == sizeof passed - 1u ? 0 : 95;
+}
+
+/**
  * @brief Exercise directory operations across fork and program replacement.
  *
  * @param[in] argc Startup argument count.
@@ -331,6 +380,9 @@ int main(int argc, char **argv)
         }
         if (equal(argv[1], "link")) {
             return check_link();
+        }
+        if (equal(argv[1], "symlink")) {
+            return check_symlink();
         }
         if (equal(argv[1], "unlink")) {
             return check_unlink();

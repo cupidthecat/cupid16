@@ -568,6 +568,9 @@ def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, nati
         assert command(serial, "runw /dir-check link") == (
             b"runw /dir-check link\r\nNative hard links passed\r\nExit 0\r\n" + PROMPT
         )
+        assert command(serial, "runw /dir-check symlink") == (
+            b"runw /dir-check symlink\r\nNative symbolic links passed\r\nExit 0\r\n" + PROMPT
+        )
         assert command(serial, "runw /dir-check unlink") == (
             b"runw /dir-check unlink\r\nNative unlink passed\r\nExit 0\r\n" + PROMPT
         )
@@ -596,6 +599,7 @@ def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, nati
         assert command(serial, "run /bin/ls /kept") == b"run /bin/ls /kept\r\nsub\r\nExit 0\r\n" + PROMPT
         assert command(serial, "cat /kept/sub/note") == b"cat /kept/sub/note\r\npreserved\r\n" + PROMPT
         assert command(serial, "cat /etc/hard-link") == b"cat /etc/hard-link\r\nab" + PROMPT
+        assert command(serial, "cat /etc/absent-file") == b"cat /etc/absent-file\r\nmade" + PROMPT
         assert command(serial, "cat /etc/hard-original") == (
             b"cat /etc/hard-original\r\nPath not found.\r\n" + PROMPT
         )
@@ -630,6 +634,10 @@ def check_system_root(qemu, boot_image, work, root):
             (b"mkdir links; ln state/run state/alias links", b""),
             (b"ln state/run; cat run; rm run", b"saved\r\nshared\r\n"),
             (b"echo dash > ./-dash; ln -- -dash links; rm -- -dash", b""),
+            (b"ln -s state/run indirect; cat indirect", b"saved\r\nshared\r\n"),
+            (b"ln -s missing state/dangling; echo through > state/dangling", b""),
+            (b"ln -s /bin/cat tool; ./tool state/missing", b"through\r\n"),
+            (b"ln -s state state-path; cd state-path; pwd; cd /var", b"/var/state\r\n"),
         )
         for line, output in cases:
             serial.sendall(line + b"\r")
@@ -639,12 +647,19 @@ def check_system_root(qemu, boot_image, work, root):
         assert read_prompt(serial) == b"exit\r\nExit 0\r\n" + PROMPT
     with boot(qemu, boot_image, session) as (serial, _):
         read_prompt(serial)
-        for name in ("state/run", "state/alias", "links/run", "links/alias"):
+        for name in ("state/run", "state/alias", "links/run", "links/alias", "indirect"):
             path = "/var/" + name
             assert command(serial, "cat " + path) == (
                 ("cat " + path + "\r\nsaved\r\nshared\r\n").encode("ascii") + PROMPT
             )
         assert command(serial, "cat /var/links/-dash") == b"cat /var/links/-dash\r\ndash\r\n" + PROMPT
+        assert command(serial, "cat /var/state/dangling") == (
+            b"cat /var/state/dangling\r\nthrough\r\n" + PROMPT
+        )
+        assert command(serial, "run /bin/ln -s later /var/read-only") == (
+            b"run /bin/ln -s later /var/read-only\r\n"
+            b"ln: later -> /var/read-only: read-only filesystem\r\nExit 1\r\n" + PROMPT
+        )
         assert command(serial, "run /bin/ln /var/state/run /var/extra") == (
             b"run /bin/ln /var/state/run /var/extra\r\n"
             b"ln: /var/state/run -> /var/extra: read-only filesystem\r\nExit 1\r\n" + PROMPT
@@ -1136,7 +1151,7 @@ def main():
             check_directory_mutations(args.qemu, image, work, args.sh.read_bytes(),
                                       args.ls.read_bytes(), args.mkdir.read_bytes(), args.rmdir.read_bytes(),
                                       args.dir_app.read_bytes())
-        print("Native directory changes, hard links, and unlink passed in both builds")
+        print("Native directory changes, hard and symbolic links, and unlink passed in both builds")
         check_system_root(args.qemu, args.release, work, args.system_root)
         print("Installed root hierarchy, ln, rm, and writable session persistence passed")
         check_root_builder(args.qemu, args.release, work)

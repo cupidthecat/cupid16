@@ -38,7 +38,7 @@ Real-mode permissions are enforced by system software. The later protected-mode 
 
 ## Filesystems and applications
 
-The console opens a MINIX V1 volume on the floppy drive opposite the boot drive. The filesystem takes sector callbacks. The current PC build uses BIOS transfers on 1.44 MB media. The reader checks the superblock, allocation maps, inode references, and zone bounds. It uses one 1 KiB block buffer and resolves a path from either the volume root or the process's working directory inode.
+The console opens a MINIX V1 volume on the floppy drive opposite the boot drive. The filesystem takes sector callbacks. The current PC build uses BIOS transfers on 1.44 MB media. The reader checks the superblock, allocation maps, inode references, and zone bounds. It uses one 1 KiB block buffer and resolves a path from either the volume root or the process's working directory inode. A relative symbolic-link target starts at the directory containing the link. The resolver follows up to six links per pathname. Operations such as `lstat` and `unlink` select the final link itself.
 
 The console can create and append to regular files through direct, single-indirect, and double-indirect block pointers. Directory growth uses the same block mapping. The filesystem clears the clean flag before writing, builds replacement data and indirect blocks before saving the inode, and publishes new directory entries after the file inode. Replaced blocks stay allocated until their new references are saved. A failed update can leave space for a filesystem checker to reclaim. A volume marked unclean can still be read and requires a check before another write. New files use mode `0644` with owner and group zero. File timestamps are pending a clock interface.
 

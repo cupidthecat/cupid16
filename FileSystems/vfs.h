@@ -205,12 +205,13 @@ struct vfs_driver {
      *
      * @param[in,out] volume Driver-specific mount context.
      * @param[in] cwd Working directory inode, or zero for the root.
-     * @param[in] path Null-terminated pathname.
+     * @param[in] path NUL-terminated pathname.
      * @param[out] metadata Destination for the inode attributes.
+     * @param[in] follow Nonzero to follow the final symbolic link.
      * @return VFS_OK or a lookup error.
      */
     enum vfs_status (*path_info)(void *volume, uint16_t cwd, const char *path,
-                                 struct vfs_metadata *metadata);
+                                 struct vfs_metadata *metadata, int follow);
     /**
      * @brief Read attributes for an already open inode.
      *
@@ -251,6 +252,30 @@ struct vfs_driver {
      */
     enum vfs_status (*link)(void *volume, uint16_t cwd, const char *source,
                             const char *destination);
+
+    /**
+     * @brief Create a symbolic link containing the supplied target text.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] target NUL-terminated target text.
+     * @param[in] path NUL-terminated pathname for the new link.
+     * @return VFS_OK or a lookup or creation error.
+     */
+    enum vfs_status (*symlink)(void *volume, uint16_t cwd, const char *target, const char *path);
+
+    /**
+     * @brief Borrow a symbolic link's stored target.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] path NUL-terminated pathname ending in the link to read.
+     * @param[out] target Borrowed target bytes valid until the next driver call.
+     * @param[out] length Target length in bytes, excluding its terminator.
+     * @return VFS_OK or a lookup or read error.
+     */
+    enum vfs_status (*readlink)(void *volume, uint16_t cwd, const char *path,
+                                const uint8_t **target, uint16_t *length);
 };
 
 /**
@@ -397,6 +422,31 @@ enum vfs_status vfs_link(struct vfs_table *table, uint16_t cwd, const char *sour
                          const char *destination);
 
 /**
+ * @brief Create a symbolic link at an unused pathname.
+ *
+ * @param[in,out] table Mounted filesystem.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] target NUL-terminated text to store without resolving it.
+ * @param[in] path NUL-terminated pathname for the new link.
+ * @return VFS_OK, VFS_UNMOUNTED, or a filesystem error.
+ */
+enum vfs_status vfs_symlink(struct vfs_table *table, uint16_t cwd, const char *target,
+                            const char *path);
+
+/**
+ * @brief Borrow the stored text of a symbolic link.
+ *
+ * @param[in,out] table Mounted filesystem.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] path NUL-terminated pathname ending in a symbolic link.
+ * @param[out] target Borrowed bytes valid until the next driver call.
+ * @param[out] length Number of target bytes, excluding its terminator.
+ * @return VFS_OK, VFS_UNMOUNTED, or a filesystem error.
+ */
+enum vfs_status vfs_readlink(struct vfs_table *table, uint16_t cwd, const char *path,
+                             const uint8_t **target, uint16_t *length);
+
+/**
  * @brief Checks the table for an open description of the inode.
  *
  * @param[in] table Descriptor table for the volume.
@@ -406,7 +456,7 @@ enum vfs_status vfs_link(struct vfs_table *table, uint16_t cwd, const char *sour
 int vfs_is_open(const struct vfs_table *table, uint16_t inode);
 
 /**
- * @brief Reads the metadata of the object named by a path.
+ * @brief Read metadata after following the final symbolic link.
  *
  * @param[in,out] table Filesystem mount.
  * @param[in] cwd Working inode for relative paths. Zero selects the root.
@@ -416,6 +466,18 @@ int vfs_is_open(const struct vfs_table *table, uint16_t inode);
  */
 enum vfs_status vfs_stat(struct vfs_table *table, uint16_t cwd, const char *path,
                          struct vfs_metadata *metadata);
+
+/**
+ * @brief Read metadata for the final link itself if the path ends in one.
+ *
+ * @param[in,out] table Filesystem mount.
+ * @param[in] cwd Working inode for relative paths. Zero selects the root.
+ * @param[in] path NUL-terminated path to look up.
+ * @param[out] metadata Result on success.
+ * @return VFS_OK on success, or a lookup error.
+ */
+enum vfs_status vfs_lstat(struct vfs_table *table, uint16_t cwd, const char *path,
+                          struct vfs_metadata *metadata);
 
 /**
  * @brief Reads current metadata for an open descriptor.

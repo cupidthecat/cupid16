@@ -173,11 +173,35 @@ enum vfs_status vfs_link(struct vfs_table *table, uint16_t cwd, const char *sour
                                     : VFS_READ_ONLY;
 }
 
+enum vfs_status vfs_symlink(struct vfs_table *table, uint16_t cwd, const char *target,
+                            const char *path) {
+    if (table->driver == 0) {
+        return VFS_UNMOUNTED;
+    }
+    return table->driver->symlink != 0 ? table->driver->symlink(table->volume, cwd, target, path)
+                                       : VFS_READ_ONLY;
+}
+
+enum vfs_status vfs_readlink(struct vfs_table *table, uint16_t cwd, const char *path,
+                             const uint8_t **target, uint16_t *length) {
+    if (table->driver == 0) {
+        return VFS_UNMOUNTED;
+    }
+    return table->driver->readlink != 0
+               ? table->driver->readlink(table->volume, cwd, path, target, length)
+               : VFS_INVALID;
+}
+
 enum vfs_status vfs_stat(struct vfs_table *table, uint16_t cwd, const char *path,
-                         struct vfs_metadata *metadata)
-{
-    return table->driver != 0 ?
-           table->driver->path_info(table->volume, cwd, path, metadata) : VFS_UNMOUNTED;
+                         struct vfs_metadata *metadata) {
+    return table->driver != 0 ? table->driver->path_info(table->volume, cwd, path, metadata, 1)
+                              : VFS_UNMOUNTED;
+}
+
+enum vfs_status vfs_lstat(struct vfs_table *table, uint16_t cwd, const char *path,
+                          struct vfs_metadata *metadata) {
+    return table->driver != 0 ? table->driver->path_info(table->volume, cwd, path, metadata, 0)
+                              : VFS_UNMOUNTED;
 }
 
 enum vfs_status vfs_fstat(struct vfs_table *table, uint16_t descriptor,

@@ -71,6 +71,8 @@ On a writable volume, use `mkdir(path, mode)` from `<sys/stat.h>` and `rmdir(pat
 
 Use `link(source, destination)` from `<unistd.h>` to add a name for an existing file on the same volume. The two names share the same data and metadata. The call follows symbolic links in the source path and requires an unused name at the destination.
 
+Use `symlink(target, path)` to store a symbolic link, even if the target is absent. Relative targets start in the directory containing the link. `stat` follows the final link and `lstat` inspects it directly. `readlink` returns the target bytes without adding a NUL terminator.
+
 Use `unlink(path)` from `<unistd.h>` to remove a file name. Open descriptors remain usable until they close, and the filesystem reclaims storage after the last name and open description are gone.
 
 Use `stat`, `lstat`, or `fstat` from `<sys/stat.h>` to read file metadata. `fstat` reports the current size through any open descriptor for the file. MINIX V1 provides one on-disk timestamp, which Cupid16 returns in the three time fields. `lstat` can report a link stored on disk. Resolving symbolic links is pending.
@@ -121,7 +123,7 @@ Use `;`, `&&`, and `||` to combine commands on a line. The shell supports simple
 
 Use `cd /etc` to change the working directory, `pwd` to print it, and `ls` to list entries in disk order. `ls -a` includes dot entries and hidden names, and `ls -d` prints directory operands. Relative paths work in arguments, scripts, redirects, and `PATH` entries. `cd` by itself uses `HOME` and `cd -` returns to `OLDPWD`. The shell updates `PWD` and `OLDPWD` after changing directories.
 
-In a shell launched with `runw`, use `mkdir -p work/cache` to create missing directories and `mkdir -m 0750 work/private` to set a directory's access mode. `rmdir work/cache` removes an empty directory. With `-p`, it also removes its named parents as long as they are empty. Use `rm work/note` to remove a file. `rm -f` ignores missing operands, and `rm -- -note` treats a leading dash as part of the name. Use `ln work/note work/keep` to give a file another name, or `ln work/note work/log backup/` to add both names in an existing directory.
+In a shell launched with `runw`, use `mkdir -p work/cache` to create missing directories and `mkdir -m 0750 work/private` to set a directory's access mode. `rmdir work/cache` removes an empty directory. With `-p`, it also removes its named parents as long as they are empty. Use `rm work/note` to remove a file. `rm -f` ignores missing operands, and `rm -- -note` treats a leading dash as part of the name. Use `ln work/note work/keep` to give a file another name, or `ln work/note work/log backup/` to add both names in an existing directory. Use `ln -s target alias` to create a symbolic link.
 
 Use `<` to read from a file and `|` to connect up to three commands, subject to the available process slots. A pipeline returns the status of its last command. Start with `make run DATA_FLOPPY=out/native.img DATA_FLOPPY_WRITE=1` and enter `runw /bin/sh` to use `>` and `>>`. For example, `cat /etc/welcome > /etc/notes` creates or replaces the destination and `echo done >> /etc/notes` adds a line. Redirections on the same command run in the order they appear.
 
