@@ -10,7 +10,7 @@ make run
 make test
 ```
 
-The image is `out/release/cupid16.img`. Use `make debug` to build an image with a boot drive diagnostic and the `memtest` command.
+The image is `out/release/cupid16.img`. Use `make debug` to build an image with a boot drive diagnostic, `memtest` for the paragraph allocator, and `schedtest` for the kernel scheduler.
 
 - [Build and test instructions](docs/build.md)
 - [Architecture](docs/architecture.md)

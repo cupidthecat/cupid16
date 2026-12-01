@@ -8,7 +8,7 @@ The loader transfers control to `1000:0000` with the BIOS drive in `DL`. The cur
 
 The entry code clears the linker's BSS range before calling C. The small memory model uses near cdecl calls with `CS`, `DS`, and `SS` in the same segment. The linker enforces entry at offset zero and keeps the loaded code and BSS within the kernel's 32 KiB reservation.
 
-The kernel installs an IRQ0 handler through the real-mode interrupt vector table. The handler increments a 32-bit counter and chains to the BIOS interrupt handler, which still owns the hardware acknowledgment and clock maintenance. The diagnostic console uses BIOS keyboard and text video services and a polled COM1 UART if the BIOS reports a serial base address.
+The kernel installs an IRQ0 handler through the real-mode interrupt vector table. It increments a 32-bit counter and calls the BIOS handler for clock maintenance and the PIC acknowledgment. The scheduler runs after the BIOS returns, provided the interrupted frame belongs to kernel code and the kernel stack segment. The diagnostic console uses BIOS keyboard and text video services and a polled COM1 UART if the BIOS reports a serial base address.
 
 ## Kernel and drivers
 
@@ -22,7 +22,9 @@ The conventional-memory arena starts at physical `0x20000` and ends at the lower
 
 The planned movable block interface uses handles. Callers lock a block before resolving its handle to an address. Compaction and eviction operate only on unlocked blocks. Reloadable read-only resources can be shared and reclaimed under pressure.
 
-Save a complete interrupt context for each runnable process. Use the timer to preempt work, make blocking and wakeup explicit, and reclaim process-owned memory and descriptors on exit. Give the console process model PIDs, parent-child relationships, wait statuses, signals, inherited descriptors, credentials, process groups, sessions, and terminal ownership. Add pipes and queued messages beyond the kernel scheduler.
+The kernel scheduler saves the 16-bit general and segment registers on each task's stack. IRQ0 picks a runnable task in round-robin order and restores its frame with `iret`. The boot task keeps its initial stack. Three worker slots and the idle task each have a 1 KiB stack in the kernel segment. A worker can sleep until a tick deadline or return to release its slot. When no task is ready, the idle task halts until an interrupt. The console owns firmware calls. Worker entry routines use the kernel's near C calling convention.
+
+Application processes will need their own segment contexts and ownership of memory and descriptors. Give the console process model PIDs, parent-child relationships, wait statuses, signals, inherited descriptors, credentials, process groups, sessions, and terminal ownership. Add pipes and queued messages beyond the kernel scheduler.
 
 Real-mode permissions are enforced by system software. The later protected-mode configuration will use descriptor tables, privilege transitions, segment limits, and separate kernel and user contexts. Preserve the real-mode boot path for existing binaries. Account for the processor's mode-transition constraints when defining reboot and recovery.
 
@@ -48,7 +50,7 @@ Keep the approved game port and content separate from first-party OS components.
 
 ## Source layout
 
-`Boot/` holds BIOS entry and disk loading. `Kernel/` owns the timer, diagnostic console, and paragraph allocator. `Include/` contains shared assembly constants, `Build/` contains the kernel linker script, `Tools/` contains host build tools, and `Tests/` contains emulator regressions. Generated images, maps, and listings go under `out/`.
+`Boot/` holds BIOS entry and disk loading. `Kernel/` owns the timer, scheduler, diagnostic console, and paragraph allocator. `Include/` contains shared assembly constants, `Build/` contains the kernel linker script, `Tools/` contains host build tools, and `Tests/` contains emulator regressions. Generated images, maps, and listings go under `out/`.
 
 Introduce `Drivers/`, `FileSystems/`, `Libraries/`, `Graphics/`, `UI/`, `Desktop/`, `Applications/`, `Utilities/`, `Network/`, `Games/`, `SDK/`, `Resources/`, and `Installed/` as the corresponding components acquire their first maintained code or build inputs.
 

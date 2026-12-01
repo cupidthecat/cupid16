@@ -117,6 +117,7 @@ def check_console(qemu, image, debug=False, full=False):
         help_text = read_prompt(serial)
         assert b"helx\b \bp\r\n" in help_text, help_text
         assert b"List commands\r\n" in help_text, help_text
+        assert (b"schedtest" in help_text) == debug, help_text
         serial.sendall(b"memory\r")
         memory = read_prompt(serial)
         report = re.search(rb"Conventional memory: (\d+) KiB\r\n", memory)
@@ -131,6 +132,10 @@ def check_console(qemu, image, debug=False, full=False):
             assert b"Arena tests passed.\r\n" in result, result
             serial.sendall(b"arena\r")
             assert read_prompt(serial) == arena, "The tests changed the live arena"
+            for _ in range(2):
+                serial.sendall(b"schedtest\r")
+                result = read_prompt(serial)
+                assert b"Scheduler tests passed.\r\n" in result, result
         first = tick_count(serial)
         time.sleep(0.2)
         assert tick_count(serial) > first, "IRQ0 did not advance the tick counter"
@@ -202,7 +207,7 @@ def main():
     check_console(args.qemu, args.release, full=True)
     print("Release console, keyboard, serial input, IRQ0, and arena reporting passed")
     check_console(args.qemu, args.debug, debug=True, full=True)
-    print("Debug console and target paragraph allocator tests passed")
+    print("Debug console, paragraph allocator, and scheduler tests passed")
     with TemporaryDirectory(prefix="cupid16-") as temporary:
         work = Path(temporary)
         check_layout(args.nasm, args.qemu, args.release, work)

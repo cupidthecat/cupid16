@@ -1,3 +1,14 @@
+global timer_read
+
+struc irq_frame
+    .regs: resw 8
+    .es: resw 1
+    .ds: resw 1
+    .ip: resw 1
+    .cs: resw 1
+    .flags: resw 1
+endstruc
+
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 ;                               timer_install
 ; SYNOPSIS:     Install the kernel tick counter on the BIOS IRQ0 vector.
@@ -20,20 +31,46 @@ timer_install:
 
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 ;                               timer_irq
-; SYNOPSIS:     Advance the kernel tick counter and chain to firmware.
+; SYNOPSIS:     Advance the clock and dispatch on return from IRQ0.
 ; CALLED BY:    IRQ0.
-; RETURN:       Through the BIOS interrupt handler.
-; DESTROYED:    Nothing.
-; STRATEGY:     Leave the PIC acknowledgment and BIOS clock to firmware.
+; RETURN:       By IRET on the selected kernel stack.
+; STRATEGY:     Let the BIOS update its clock and acknowledge the PIC first.
+;               Keep firmware and nested IRQ0 frames on the interrupted stack.
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 timer_irq:
-    pushf
+    push ds
+    push es
+    pusha
     inc word [cs:tick_count]
-    jnz .chain
+    jnz .bios
     inc word [cs:tick_count + 2]
-.chain:
-    popf
-    jmp far [cs:bios_irq0]
+.bios:
+    inc byte [cs:bios_timer_depth]
+    cld
+    pushf
+    call far [cs:bios_irq0]
+    cli
+    dec byte [cs:bios_timer_depth]
+    jnz .restore
+
+    mov bx, sp
+    mov ax, cs
+    cmp [ss:bx + irq_frame.cs], ax
+    jne .restore
+    mov dx, ss
+    cmp dx, ax
+    jne .restore
+    mov ds, ax
+    mov es, ax
+    cld
+    push bx
+    call task_dispatch
+    mov sp, ax
+.restore:
+    popa
+    pop es
+    pop ds
+    iret
 
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 ;                               timer_read
@@ -53,5 +90,6 @@ timer_read:
 section .bss
 bios_irq0: resw 2
 tick_count: resw 2
+bios_timer_depth: resb 1
 
 section .text

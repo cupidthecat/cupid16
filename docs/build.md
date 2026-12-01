@@ -18,7 +18,7 @@ The installer verifies both archives and extracts them into the specified direct
 | Command | Result |
 | --- | --- |
 | `make`, `make image`, `make release` | Build `out/release/cupid16.img`. |
-| `make debug` | Build `out/debug/cupid16.img` with the BIOS boot drive diagnostic and `memtest`. |
+| `make debug` | Build `out/debug/cupid16.img` with the boot drive diagnostic, `memtest`, and `schedtest`. |
 | `make -j2 test` | Build both configurations and boot the regression images in QEMU. |
 | `make run` | Boot the release image in QEMU with COM1 connected to the host terminal. |
 
@@ -26,4 +26,4 @@ Each configuration produces a raw 1.44 MB image, flat kernel binary, ELF symbols
 
 In QEMU, type commands in the guest window or through COM1. For a serial connection use 9600 baud, eight data bits, no parity, and one stop bit. Send carriage return to submit a command.
 
-The regression test checks image packing, reads across floppy heads and cylinders, keyboard editing, serial input, BIOS memory reporting, advancing IRQ0 interrupts, and the error displayed for a damaged kernel. The debug suite exercises allocation, release, fragmentation, invalid ownership, and a full allocation table in the running kernel. NASM and GCC-IA16 target the 80286. QEMU runs the automated suite. See the [hardware matrix](support.md) for target hardware evidence.
+The regression test checks image packing, reads across floppy heads and cylinders, keyboard editing, serial input, BIOS memory reporting, advancing IRQ0 interrupts, and the error displayed for a damaged kernel. The debug suite exercises allocation and fragmentation, register preservation across preemption, timed sleep, and reuse of exited task slots. NASM and GCC-IA16 target the 80286. QEMU runs the automated suite. See the [hardware matrix](support.md) for target hardware evidence.
