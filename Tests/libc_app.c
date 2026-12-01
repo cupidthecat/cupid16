@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <sys/reboot.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -460,6 +461,44 @@ static int check_terminal(void)
 }
 
 /**
+ * @brief Verify that a power request cannot end a busy foreground group.
+ *
+ * @return Zero on success, or the number of the failed check.
+ */
+static int check_power(void) {
+    int gate[2];
+    int status;
+    int busy;
+    pid_t child;
+    char byte;
+
+    if (reboot(REBOOT_MAGIC1, 0, RB_REBOOT) != -1 || errno != EINVAL ||
+        reboot(REBOOT_MAGIC1, REBOOT_MAGIC2, 0) != -1 || errno != EINVAL) {
+        return 95;
+    }
+    if (pipe(gate) < 0 || (child = fork()) < 0) {
+        return 96;
+    }
+    if (child == 0) {
+        close(gate[1]);
+        if (reboot(REBOOT_MAGIC1, REBOOT_MAGIC2, RB_POWEROFF) != -1 || errno != EPERM ||
+            read(gate[0], &byte, 1) != 0) {
+            _exit(97);
+        }
+        _exit(0);
+    }
+    close(gate[0]);
+    busy = reboot(REBOOT_MAGIC1, REBOOT_MAGIC2, RB_REBOOT) == -1 && errno == EBUSY;
+    close(gate[1]);
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status) ||
+        WEXITSTATUS(status) != 0 || !busy) {
+        return 98;
+    }
+    PRINT_MARKER("Power request guards passed\n");
+    return 0;
+}
+
+/**
  * @brief Exercise startup, errno, and file calls from compiler-generated code.
  *
  * @param[in] argc Startup argument count.
@@ -496,6 +535,9 @@ int main(int argc, char **argv, char **envp)
     }
     if (argument_is(argv[1], "slots")) {
         return check_process_slots();
+    }
+    if (argument_is(argv[1], "power")) {
+        return check_power();
     }
     if (argument_is(argv[1], "orphan")) {
         return check_orphan();

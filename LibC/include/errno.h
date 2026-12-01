@@ -12,6 +12,10 @@
 extern int errno;
 
 /**
+ * @brief The caller lacks permission for the operation.
+ */
+#define EPERM 1
+/**
  * @brief No entry matches the pathname.
  */
 #define ENOENT 2

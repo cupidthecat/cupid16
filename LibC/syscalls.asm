@@ -8,7 +8,7 @@ global fork, wait4, _getpid
 global dup, dup2, pipe
 global chdir, _getcwd, _read_directory
 global mkdir, rmdir
-global stat, lstat, fstat
+global stat, lstat, fstat, reboot
 
 section .text
 
@@ -53,6 +53,7 @@ file_call rmdir, 40, 1
 file_call dup, 41, 1
 file_call pipe, 42, 1
 file_call dup2, 45, 2
+file_call reboot, 55, 3
 file_call lstat, 57, 2
 file_call _sbrk, 69, 2
 file_call _getcwd, 256, 2

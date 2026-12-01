@@ -5,6 +5,7 @@
 
 #include "minix.h"
 #include "exec.h"
+#include "power.h"
 
 /**
  * @brief Selected volume size in 512-byte sectors.
@@ -550,6 +551,7 @@ static void run_program(const char *const *argv, uint16_t argc, uint16_t writabl
     if (open_status == VFS_OK) {
         status = exec_foreground(&open_files, descriptor, argc, argv, &exit_status);
         vfs_close(&open_files, descriptor);
+        power_apply();
         switch (status) {
         case EXEC_OK:
             print("Exit ");

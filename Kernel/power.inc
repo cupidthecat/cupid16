@@ -1,5 +1,6 @@
 ; Reset or power off after the console has released the mounted volume.
 
+global power_reboot, power_shutdown, power_halt
 extern filesystem_release
 
 ; Mark a warm restart for the BIOS and request a reset from the AT keyboard
@@ -31,30 +32,39 @@ power_reboot:
 ; Use the real-mode APM interface when the BIOS supplies it. The machines
 ; without firmware power-off support can be switched off after the halt.
 power_shutdown:
-    call filesystem_release
-    mov si, shutdown_message
-    call console_print
+    call power_quiesce
     xor bx, bx
     mov ax, 0x5300
     call power_apm
-    jc .halt
+    jc power_stopped
     cmp bx, 0x504d
-    jne .halt
+    jne power_stopped
     xor bx, bx
     mov ax, 0x5301
     call power_apm
-    jc .halt
+    jc power_stopped
     mov ax, 0x5307
     mov bx, 1
     mov cx, 3
     call power_apm
-.halt:
+    jmp power_stopped
+
+; Stop after releasing the mounted volume, without using firmware power-off.
+power_halt:
+    call power_quiesce
+power_stopped:
     mov si, power_off_message
     call console_print
     cli
 .stopped:
     hlt
     jmp .stopped
+
+; Release console resources while BIOS disk interrupts are available.
+power_quiesce:
+    call filesystem_release
+    mov si, shutdown_message
+    jmp console_print
 
 ; Invoke APM while preserving the kernel data segments and direction flag
 ; convention. The BIOS results, including carry, remain available.

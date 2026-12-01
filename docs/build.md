@@ -123,6 +123,12 @@ Use `<` to read from a file and `|` to connect up to three commands, subject to 
 
 The parser handles one line at a time. Field splitting, globbing, command substitution, control structures, and job control are pending.
 
+## Reboot or shut down
+
+Enter `reboot` or `shutdown` in the native shell or recovery monitor. Each command closes the active files and releases the boot volume. `shutdown` requests BIOS power-off. If the machine uses a manual power switch, wait for the halt message before turning it off.
+
+Run shell power commands as standalone commands in the foreground session. If another process is still running, the shell reports that the request is busy.
+
 ## Link another C program
 
 For a separate program with `main` in `app.c`, compile and link as follows. `Build/app.ld` places code and near data in separate segments. The packer uses the linked segment sizes to write the a.out header and omits zero-filled BSS from the executable.

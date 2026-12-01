@@ -12,6 +12,8 @@ The kernel installs an IRQ0 handler through the real-mode interrupt vector table
 
 Before opening the native shell, startup reads the BIOS Shift state and checks `/etc/boot.conf`. A held Shift key enters the recovery monitor before the first mount. Startup reads the configuration through a temporary read-only mount. The monitor remains available when the configuration is invalid, recovery is selected, or the shell exits.
 
+A native power request must come from the foreground session leader after its peers exit. The accepted request exits the leader through the usual process cleanup. Control returns to the console, which closes its executable and descriptors before invoking the BIOS or reset controller. The monitor uses the same shutdown path with the console stack already active.
+
 ## Kernel and drivers
 
 The planned kernel is modular and monolithic. Keep interrupt entry, context switching, port I/O, and segment manipulation in architecture code. Use freestanding C for subsystem policy where the toolchain and memory model permit it. Compile every baseline component for the 80286. Treat bus addresses, segment values, near pointers, and far pointers as distinct values, and use explicit byte layouts for disk and ABI structures.
