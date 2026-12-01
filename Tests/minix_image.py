@@ -34,9 +34,9 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
     for bit in range(1, ZONES - FIRST_DATA + 1):
         disk[3 * BLOCK + bit // 8] &= ~(1 << (bit % 8))
 
-    def inode(number, mode, size, links, zones):
+    def inode(number, mode, size, links, zones, uid=0, gid=0, modified=0):
         offset = INODE_TABLE * BLOCK + (number - 1) * 32
-        struct.pack_into("<HHIIBB9H", disk, offset, mode, 0, size, 0, 0, links,
+        struct.pack_into("<HHIIBB9H", disk, offset, mode, uid, size, modified, gid, links,
                          *(zones + [0] * (9 - len(zones))))
         disk[2 * BLOCK + number // 8] |= 1 << (number % 8)
 
@@ -135,7 +135,10 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
         root.append((31, "write-check"))
     if dir_application is not None:
         regular_file(33, 170, 0o100755, dir_application)
-        root.extend([(33, "dir-check"), (34, "deep")])
+        target = b"/etc/welcome"
+        inode(42, 0o120777, len(target), 1, [197])
+        zone(197, target)
+        root.extend([(33, "dir-check"), (34, "deep"), (42, "welcome-link")])
         for depth in range(6):
             number = 34 + depth
             entries = [(number, "."), (number - 1 if depth else 1, "..")]
@@ -144,7 +147,7 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
             directory(number, 177 + depth, 2 + (depth < 5), entries)
     directory(1, FIRST_DATA, 5 + has_bin + (dir_application is not None), root)
     directory(2, 18, 2, etc)
-    inode(3, 0o100644, len(WELCOME), 1, [1439])
+    inode(3, 0o100644, len(WELCOME), 1, [1439], uid=0x32ab, gid=57, modified=0x65432100)
     zone(1439, WELCOME)
     long_text = b"Thirty-byte name.\n"
     inode(4, 0o100644, len(long_text), 1, [9])

@@ -32,6 +32,12 @@
 
 #define OPEN_NOCTTY 0400u
 #define OPEN_NONBLOCK 04000u
+#define MODE_TYPE 0170000u
+#define MODE_SYMLINK 0120000u
+#define MODE_TERMINAL 0020600u
+#define MODE_PIPE 0010600u
+#define DATA_VOLUME_ID 1u
+#define STAT_BYTES 32u
 
 enum descriptor_kind {
     FD_FREE,
@@ -436,6 +442,85 @@ static int16_t mutate_directory(uint16_t offset, uint16_t mode, uint16_t segment
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
+/**
+ * @brief Writes the 32-byte near ABI record to a validated result buffer.
+ *
+ * MINIX V1 stores one timestamp, so it supplies all three time fields.
+ *
+ * @param[in] segment Application data segment.
+ * @param[in] pointer Validated offset of the result buffer.
+ * @param[in] volume Device ID to report for the inode.
+ * @param[in] metadata Filesystem or descriptor metadata.
+ * @return Zero after copying the record.
+ */
+static int16_t return_metadata(uint16_t segment, uint16_t pointer, uint16_t volume,
+                               const struct vfs_metadata *metadata)
+{
+    uint16_t low_time = (uint16_t)metadata->modified;
+    uint16_t high_time = (uint16_t)(metadata->modified >> 16);
+    uint16_t record[] = {
+        volume, metadata->inode, 0, metadata->mode, metadata->links,
+        metadata->uid, metadata->gid, metadata->device,
+        (uint16_t)metadata->size, (uint16_t)(metadata->size >> 16),
+        low_time, high_time, low_time, high_time, low_time, high_time,
+    };
+
+    _Static_assert(sizeof record == STAT_BYTES, "Invalid stat record size");
+    exec_copy_to(segment, pointer, record, sizeof record);
+    return 0;
+}
+
+static int16_t stat_path(uint16_t offset, uint16_t pointer, uint16_t segment, int follow)
+{
+    struct vfs_metadata metadata;
+    const char *path;
+    int16_t result = copy_path(segment, offset, &path);
+    enum vfs_status status;
+
+    if (result < 0) {
+        return result;
+    }
+    if (pointer == 0 || !user_range(segment, pointer, STAT_BYTES)) {
+        return -EFAULT;
+    }
+    status = vfs_stat(&files[0], syscall_active->cwd, path, &metadata);
+    if (status != VFS_OK) {
+        return vfs_error(status);
+    }
+    if (follow && (metadata.mode & MODE_TYPE) == MODE_SYMLINK) {
+        return -ENOSYS;
+    }
+    return return_metadata(segment, pointer, DATA_VOLUME_ID, &metadata);
+}
+
+static int16_t stat_descriptor(uint16_t descriptor, uint16_t pointer, uint16_t segment)
+{
+    const struct app_descriptor *file = find_file(descriptor);
+    struct vfs_metadata metadata = {0};
+    enum vfs_status status;
+
+    if (file == 0) {
+        return -EBADF;
+    }
+    if (pointer == 0 || !user_range(segment, pointer, STAT_BYTES)) {
+        return -EFAULT;
+    }
+    if (file->kind == FD_FILE) {
+        status = vfs_fstat(&files[file->slot / VFS_DESCRIPTOR_COUNT],
+                           file->slot % VFS_DESCRIPTOR_COUNT, &metadata);
+        return status == VFS_OK ?
+               return_metadata(segment, pointer, DATA_VOLUME_ID, &metadata) : vfs_error(status);
+    }
+    if (is_pipe(file)) {
+        metadata.inode = 2u + file->slot;
+        metadata.mode = MODE_PIPE;
+    } else {
+        metadata.inode = 1u;
+        metadata.mode = MODE_TERMINAL;
+    }
+    return return_metadata(segment, pointer, 0, &metadata);
+}
+
 /** Copy the whole path on success, leaving the caller's buffer alone on error. */
 static int16_t get_working_dir(uint16_t pointer, uint16_t size, uint16_t segment)
 {
@@ -671,6 +756,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return change_dir(bx, ds);
     case 17:
         return set_break(bx, frame);
+    case 18:
+        return stat_path(bx, cx, ds, 1);
     case 20:
         if (bx != 0 && !user_range(ds, bx, sizeof parent)) {
             return -EFAULT;
@@ -680,8 +767,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
             exec_copy_to(ds, bx, &parent, sizeof parent);
         }
         return pid;
-    case 69:
-        return change_break((int16_t)bx, cx, ds, frame);
+    case 28:
+        return stat_descriptor(bx, cx, ds);
     case 36:
         /* Floppy writes complete synchronously. */
         return 0;
@@ -695,6 +782,10 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return open_pipe(ds, bx);
     case 45:
         return duplicate(bx, cx, 1);
+    case 57:
+        return stat_path(bx, cx, ds, 0);
+    case 69:
+        return change_break((int16_t)bx, cx, ds, frame);
     case 256:
         return get_working_dir(bx, cx, ds);
     default:

@@ -37,6 +37,9 @@ struct minix_inode {
     uint32_t size;
     uint16_t zones[9];
     uint8_t links; /**< Number of on-disk directory references. */
+    uint8_t gid;   /**< Group ID stored in the V1 inode. */
+    uint16_t uid;  /**< Owner ID stored in the V1 inode. */
+    uint32_t modified; /**< Modification time stored in the V1 inode. */
 };
 
 struct minix_volume {

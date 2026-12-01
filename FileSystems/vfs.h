@@ -56,6 +56,18 @@ struct vfs_dirent {
     char name[VFS_NAME_MAX + 1u];
 };
 
+/** @brief Metadata returned by a filesystem for a path or an open inode. */
+struct vfs_metadata {
+    uint32_t size;     /**< Logical size in bytes. */
+    uint32_t modified; /**< Modification time in seconds since the Unix epoch. */
+    uint16_t inode;    /**< Inode number on the mounted volume. */
+    uint16_t mode;     /**< File type and access bits. */
+    uint16_t links;    /**< Number of names referring to the inode. */
+    uint16_t uid;      /**< Owner ID. */
+    uint16_t gid;      /**< Group ID. */
+    uint16_t device;   /**< Device number stored in a special file. */
+};
+
 /**
  * @brief Checks references outside the table performing a directory removal.
  * @param[in] inode Directory inode on the mounted volume.
@@ -82,6 +94,9 @@ struct vfs_driver {
     enum vfs_status (*rmdir)(void *volume, uint16_t cwd, const char *path,
                              int (*in_use)(const void *context, uint16_t inode),
                              const void *context);
+    enum vfs_status (*path_info)(void *volume, uint16_t cwd, const char *path,
+                                 struct vfs_metadata *metadata);
+    enum vfs_status (*inode_info)(void *volume, uint16_t inode, struct vfs_metadata *metadata);
 };
 
 struct vfs_descriptor {
@@ -153,6 +168,27 @@ enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *pat
  * @return Nonzero while at least one description holds the inode.
  */
 int vfs_is_open(const struct vfs_table *table, uint16_t inode);
+
+/**
+ * @brief Reads the metadata of the object named by a path.
+ * @param[in,out] table Filesystem mount.
+ * @param[in] cwd Working inode for relative paths. Zero selects the root.
+ * @param[in] path Path to look up.
+ * @param[out] metadata Result on success.
+ * @return VFS_OK on success, or a lookup error.
+ */
+enum vfs_status vfs_stat(struct vfs_table *table, uint16_t cwd, const char *path,
+                         struct vfs_metadata *metadata);
+
+/**
+ * @brief Reads current metadata for an open descriptor.
+ * @param[in,out] table Filesystem mount and open descriptions.
+ * @param[in] descriptor Open descriptor in the table.
+ * @param[out] metadata Result on success.
+ * @return VFS_OK on success, or a descriptor or filesystem error.
+ */
+enum vfs_status vfs_fstat(struct vfs_table *table, uint16_t descriptor,
+                          struct vfs_metadata *metadata);
 
 /** Return the next directory entry and advance the open description. */
 enum vfs_status vfs_next(struct vfs_table *table, uint16_t descriptor, struct vfs_dirent *entry);

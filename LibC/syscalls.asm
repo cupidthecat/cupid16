@@ -6,6 +6,7 @@ global fork, wait4, _getpid
 global dup, dup2, pipe
 global chdir, _getcwd, _read_directory
 global mkdir, rmdir
+global stat, lstat, fstat
 
 section .text
 
@@ -42,14 +43,17 @@ file_call wait4, 7, 3
 file_call _execve, 11, 3
 file_call chdir, 12, 1
 file_call brk, 17, 1
+file_call stat, 18, 2
 file_call _lseek, 19, 3
 file_call _getpid, 20, 1
+file_call fstat, 28, 2
 file_call sync, 36, 0
 file_call mkdir, 39, 2
 file_call rmdir, 40, 1
 file_call dup, 41, 1
 file_call pipe, 42, 1
 file_call dup2, 45, 2
+file_call lstat, 57, 2
 file_call _sbrk, 69, 2
 file_call _getcwd, 256, 2
 file_call _read_directory, 257, 2

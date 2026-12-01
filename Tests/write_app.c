@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define BOUNDARY (7L * 1024)
@@ -12,6 +13,7 @@ int main(void)
     static const char path[] = "/etc/write-check";
     static const char passed[] = "Native file writes passed\n";
     char bytes[6];
+    struct stat info;
     unsigned index;
     int file, reader, duplicate, appender;
 
@@ -28,6 +30,7 @@ int main(void)
         block[index] = 'a';
     }
     if (write(file, block, sizeof block) != sizeof block ||
+        fstat(reader, &info) != 0 || info.st_size != sizeof block ||
         lseek(reader, 0, SEEK_END) != sizeof block ||
         lseek(file, 510, SEEK_SET) != 510 || write(file, "XYZ", 3) != 3 ||
         lseek(reader, 509, SEEK_SET) != 509 || read(reader, bytes, 5) != 5 ||
@@ -50,6 +53,7 @@ int main(void)
     close(file);
     file = open(path, O_WRONLY | O_TRUNC);
     if (file < 0 || read(reader, bytes, 1) != 0 || lseek(reader, 0, SEEK_END) != 0 ||
+        fstat(reader, &info) != 0 || info.st_size != 0 ||
         write(file, "final", 5) != 5 || lseek(appender, 0, SEEK_SET) != 0 ||
         write(appender, "!\n", 2) != 2) {
         return 6;

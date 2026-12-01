@@ -65,6 +65,8 @@ Use `chdir` and `getcwd` to change and read the working directory. Children inhe
 
 On a writable volume, use `mkdir(path, mode)` from `<sys/stat.h>` and `rmdir(path)` from `<unistd.h>`. Removal requires an empty directory and fails with `EBUSY` while any foreground process has the directory open or uses it as its working directory.
 
+Use `stat`, `lstat`, or `fstat` from `<sys/stat.h>` to read file metadata. `fstat` reports the current size through any open descriptor for the file. MINIX V1 provides one on-disk timestamp, which Cupid16 returns in the three time fields. `lstat` can report a link stored on disk. Resolving symbolic links is pending.
+
 Use `fork` to start a child, then use `waitpid` from `<sys/wait.h>` to collect its exit status. The child receives its own copy of writable memory and inherits open descriptors with shared file positions. The foreground group has four process slots, including the original program and any unreaped children. `getpid` and `getppid` return the current and parent IDs.
 
 Use `pipe` to create read and write descriptors, and `dup2` to connect an endpoint to standard input or output before `execve`. Close unused copies in the parent and child. EOF reaches the reader after the last writer closes and the buffer drains. The foreground group can hold four pipes at once. Writes of up to 80 bytes enter the pipe together. A write with no readers returns `EPIPE` when it has transferred no bytes.
