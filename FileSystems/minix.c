@@ -4,6 +4,7 @@
 #define INODE_BYTES 32u
 #define DIR_ENTRY_BYTES 32u
 #define INODES_PER_BLOCK (MINIX_BLOCK_SIZE / INODE_BYTES)
+#define BITS_PER_SECTOR (SECTOR_BYTES * 8u)
 #define BITS_PER_BLOCK (MINIX_BLOCK_SIZE * 8u)
 #define DIRECT_ZONES 7u
 #define ZONES_PER_BLOCK (MINIX_BLOCK_SIZE / 2u)
@@ -59,6 +60,7 @@ enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
     volume->read_sector = read_sector;
     volume->write_sector = write_sector;
     volume->cached = UINT16_MAX;
+    volume->cached_bitmap_sector = UINT16_MAX;
     volume->open_inode.number = 0;
     status = load_block(volume, 1);
     if (status != MINIX_OK) {
@@ -91,15 +93,24 @@ enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
     return MINIX_OK;
 }
 
+/** Check an allocation bit without evicting a directory or data block. */
 static enum minix_status check_bit(struct minix_volume *volume, uint16_t map,
                                   uint16_t index)
 {
-    enum minix_status status = load_block(volume, map + index / BITS_PER_BLOCK);
+    uint16_t block = map + index / BITS_PER_BLOCK;
+    uint16_t sector = map * 2u + index / BITS_PER_SECTOR;
 
-    if (status != MINIX_OK) {
-        return status;
+    if (block >= volume->device_blocks) {
+        return MINIX_CORRUPT;
     }
-    return volume->buffer[(index % BITS_PER_BLOCK) / 8u] & (1u << (index % 8u))
+    if (sector != volume->cached_bitmap_sector) {
+        volume->cached_bitmap_sector = UINT16_MAX;
+        if (!volume->read_sector(sector, volume->bitmap)) {
+            return MINIX_IO;
+        }
+        volume->cached_bitmap_sector = sector;
+    }
+    return volume->bitmap[(index % BITS_PER_SECTOR) / 8u] & (1u << (index % 8u))
         ? MINIX_OK : MINIX_CORRUPT;
 }
 
@@ -395,9 +406,13 @@ static void store_long(uint8_t *bytes, uint32_t value)
 static enum minix_status flush_sector(struct minix_volume *volume, uint16_t block,
                                      uint16_t offset)
 {
-    uint16_t sector = offset / SECTOR_BYTES;
+    uint16_t in_block = offset / SECTOR_BYTES;
+    uint16_t sector = block * 2u + in_block;
 
-    if (!volume->write_sector(block * 2u + sector, volume->buffer + sector * SECTOR_BYTES)) {
+    if (sector == volume->cached_bitmap_sector) {
+        volume->cached_bitmap_sector = UINT16_MAX;
+    }
+    if (!volume->write_sector(sector, volume->buffer + in_block * SECTOR_BYTES)) {
         volume->cached = UINT16_MAX;
         return MINIX_IO;
     }
