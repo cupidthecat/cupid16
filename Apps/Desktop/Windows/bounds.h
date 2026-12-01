@@ -93,9 +93,10 @@ struct video_rect window_offset(struct video_rect next, struct video_rect minimu
  * @param[in] minimum Smallest usable window width and height.
  * @param[in,out] edges Edges selected so far, initially zero.
  * @param[in] sizing Nonzero to select and adjust edges.
- * @param[in] scan BIOS navigation scan code.
+ * @param[in] step Ordinary arrow displacement in pixels, either one or ten.
+ * @param[in] scan BIOS navigation scan code. Ctrl+arrow always moves one pixel.
  * @return Adjusted bounds, or the same area for an unrecognized key.
  */
 struct video_rect window_key_step(struct video_rect area, struct video_rect minimum, uint8_t *edges,
-                                  int sizing, uint8_t scan);
+                                  int sizing, int16_t step, uint8_t scan);
 #endif

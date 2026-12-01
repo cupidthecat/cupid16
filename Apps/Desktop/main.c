@@ -201,6 +201,7 @@ static struct {
     enum placement_mode mode;  ///< A single input source controls the preview.
     uint8_t window;            ///< Captured window while placement is active.
     uint8_t edges;             ///< Edges held during a resize.
+    uint8_t step;              ///< Arrow step in pixels during keyboard placement.
     struct video_rect outline; ///< Visible proposal, empty at the original bounds.
 } placement;
 
@@ -335,10 +336,10 @@ static void paint_desk(const struct graphics_canvas *canvas) {
     fill(canvas, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, BACKDROP);
     paint_launch_title(canvas);
     if (placement.mode == KEY_MOVE || placement.mode == KEY_SIZE) {
-        const char *hint = placement.mode == KEY_MOVE ? "Move with arrows" : "Size with arrows";
-        label(canvas, placement_hint.x, placement_hint.y + 4, hint, LIGHT);
-        label(canvas, placement_hint.x + 110, placement_hint.y + 4, "Enter applies   Esc cancels",
-              LIGHT);
+        int16_t x = placement_hint.x, y = placement_hint.y + 4;
+        label(canvas, x, y, placement.mode == KEY_MOVE ? "Move" : "Size", LIGHT);
+        label(canvas, x + 30, y, placement.step == 1 ? "1 px" : "10 px", LIGHT);
+        label(canvas, x + 72, y, "Arrows adjust  Space step  Enter OK  Esc cancel", LIGHT);
     }
     fill(canvas, x + 8, y, 24, 16, SELECT);
     fill(canvas, x + 5, y + 3, 24, 16, PANEL);
@@ -1409,6 +1410,7 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
             placement.mode = row == WIN_MOVE ? KEY_MOVE : KEY_SIZE;
             placement.window = window;
             placement.edges = 0;
+            placement.step = 10;
             redraw(&placement_hint);
         } else
             hide_window(row == WIN_MINIMIZE);
@@ -1704,10 +1706,13 @@ static void placement_key(const struct video_key *key) {
     else if (placement.mode != POINTER_DRAG) {
         if (key->character == '\r')
             finish_placement(current);
-        else if (!key->character)
+        else if (key->character == ' ') {
+            placement.step = placement.step == 1 ? 10 : 1;
+            redraw(&placement_hint);
+        } else if (!key->character)
             preview_bounds(window_key_step(current, minimum_size[placement.window],
                                            &placement.edges, placement.mode == KEY_SIZE,
-                                           key->scan));
+                                           placement.step, key->scan));
     }
 }
 

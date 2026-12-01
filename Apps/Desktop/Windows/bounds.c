@@ -81,20 +81,20 @@ struct video_rect window_offset(struct video_rect next, struct video_rect minimu
 }
 
 struct video_rect window_key_step(struct video_rect area, struct video_rect minimum, uint8_t *edges,
-                                  int sizing, uint8_t scan) {
+                                  int sizing, int16_t step, uint8_t scan) {
     int16_t dx = 0, dy = 0;
     switch (scan) {
         case 0x4b:
-            dx = -10;
+            dx = -step;
             break;
         case 0x4d:
-            dx = 10;
+            dx = step;
             break;
         case 0x48:
-            dy = -10;
+            dy = -step;
             break;
         case 0x50:
-            dy = 10;
+            dy = step;
             break;
         case 0x73:
             dx = -1;
