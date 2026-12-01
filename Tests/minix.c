@@ -1033,6 +1033,190 @@ static void check_interrupted_symlink(void) {
 }
 
 /**
+ * @brief Verify file identity, no-op renames and replacement of an open file.
+ */
+static void check_file_renames(void) {
+    struct vfs_table table = {0};
+    struct vfs_metadata source, target;
+    struct minix_inode inode;
+    const uint8_t *link;
+    uint8_t data[8];
+    uint16_t reader, overwritten, count;
+    unsigned before;
+
+    copy_fixture();
+    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_rename(&table, 0, "/etc/welcome", "/else-name", 0) == VFS_READ_ONLY);
+    assert(vfs_unmount(&table) == VFS_OK);
+    open_writable();
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_open(&table, "/etc/welcome", &reader) == VFS_OK);
+    assert(vfs_fstat(&table, reader, &source) == VFS_OK);
+    assert(vfs_link(&table, 0, "/etc/welcome", "/etc/alias") == VFS_OK);
+    before = writes;
+    assert(vfs_rename(&table, 0, "/etc/welcome", "/etc/alias", 0) == VFS_OK);
+    assert(vfs_rename(&table, 0, "/missing", "/else-name", 0) == VFS_NOT_FOUND);
+    assert(vfs_rename(&table, 0, "/etc/welcome", "/etc/new/", 0) == VFS_NOT_DIRECTORY);
+    assert(vfs_rename(&table, 0, "/etc/welcome", "/", 0) == VFS_BUSY);
+    assert(vfs_rename(&table, 0, "/etc/welcome", "/etc/.", 0) == VFS_INVALID);
+    assert(vfs_rename(&table, 0, "/etc/welcome", "/etc", 0) == VFS_NOT_FILE);
+    assert(vfs_rename(&table, 0, "/etc", "/etc/welcome", 0) == VFS_NOT_DIRECTORY);
+    assert(writes == before);
+    assert(vfs_unlink(&table, 0, "/etc/alias") == VFS_OK);
+
+    assert(vfs_rename(&table, 0, "/etc/welcome", "/etc/moved", 0) == VFS_OK);
+    assert(vfs_stat(&table, 0, "/etc/welcome", &target) == VFS_NOT_FOUND);
+    assert(vfs_stat(&table, 0, "/etc/moved", &target) == VFS_OK && target.inode == source.inode);
+    assert(vfs_rename(&table, 0, "/etc/moved", "/large/moved", 0) == VFS_OK);
+    assert(vfs_stat(&table, 0, "/etc/moved", &target) == VFS_NOT_FOUND);
+
+    assert(vfs_open_mode(&table, "/etc/empty", VFS_RDWR, 0, &overwritten) == VFS_OK);
+    assert(vfs_write(&table, overwritten, (const uint8_t *)"old", 3) == VFS_OK);
+    assert(vfs_rename(&table, 0, "/large/moved", "/etc/empty", 0) == VFS_OK);
+    assert(volume.state == 0);
+    assert(vfs_fstat(&table, overwritten, &target) == VFS_OK && target.links == 0);
+    assert(vfs_stat(&table, 0, "/etc/empty", &target) == VFS_OK && target.inode == source.inode);
+    {
+        uint32_t position;
+        assert(vfs_seek(&table, overwritten, 0, VFS_FROM_START, &position) == VFS_OK);
+    }
+    assert(vfs_read(&table, overwritten, data, 3, &count) == VFS_OK && count == 3);
+    assert(memcmp(data, "old", 3) == 0);
+    assert(vfs_read(&table, reader, data, 7, &count) == VFS_OK && count == 7);
+    assert(memcmp(data, "Welcome", 7) == 0);
+    assert(vfs_close(&table, overwritten) == VFS_OK && volume.state == 1);
+    assert(vfs_close(&table, reader) == VFS_OK);
+
+    assert(vfs_rename(&table, 0, "/etc/parent-link", "/etc/renamed-link", 0) == VFS_OK);
+    assert(vfs_readlink(&table, 0, "/etc/renamed-link", &link, &count) == VFS_OK);
+    assert(count == 19 && memcmp(link, "../etc-link/welcome", count) == 0);
+    assert(vfs_unmount(&table) == VFS_OK);
+    open_writable();
+    assert(minix_lookup(&volume, "/large/moved", &inode) == MINIX_MISSING);
+    assert(minix_lookup(&volume, "/etc/empty", &inode) == MINIX_OK && inode.number == source.inode);
+    expect_bytes(&inode, 0, "Welcome", 7, 36);
+    assert(fclose(disk) == 0);
+}
+
+/**
+ * @brief Check parent records, live directories, and blocked subtree moves.
+ */
+static void check_directory_renames(void) {
+    struct vfs_table table = {0};
+    struct minix_inode old_parent, new_parent, moved;
+    struct vfs_metadata current;
+    uint16_t cwd = 0, directory, old_links, target_links;
+    unsigned before;
+    char path[40];
+
+    copy_fixture();
+    open_writable();
+    assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+    assert(vfs_mkdir(&table, 0, "/etc/branch", 0750) == VFS_OK);
+    assert(vfs_mkdir(&table, 0, "/etc/branch/child", 0700) == VFS_OK);
+    assert(vfs_mkdir(&table, 0, "/outside", 0750) == VFS_OK);
+    assert(vfs_mkdir(&table, 0, "/outside/nonempty", 0700) == VFS_OK);
+    assert(vfs_mkdir(&table, 0, "/outside/nonempty/sub", 0700) == VFS_OK);
+    assert(minix_lookup(&volume, "/etc", &old_parent) == MINIX_OK);
+    assert(minix_lookup(&volume, "/outside", &new_parent) == MINIX_OK);
+    assert(minix_lookup(&volume, "/etc/branch", &moved) == MINIX_OK);
+    old_links = old_parent.links;
+    target_links = new_parent.links;
+    assert(vfs_open_at(&table, 0, "/etc/branch", VFS_DIRECTORY, 0, &directory) == VFS_OK);
+    assert(vfs_chdir(&table, &cwd, "/etc/branch/child") == VFS_OK);
+    before = writes;
+    assert(vfs_rename(&table, cwd, "/etc/branch", "cycle", 0) == VFS_INVALID);
+    assert(vfs_rename(&table, cwd, "/etc/branch", "/outside/nonempty", 0) == VFS_NOT_EMPTY);
+    assert(writes == before);
+
+    assert(vfs_rename(&table, cwd, "/etc/branch", "/outside/tree/", 0) == VFS_OK);
+    assert(vfs_getcwd(&table, cwd, path, sizeof path) == VFS_OK);
+    assert(strcmp(path, "/outside/tree/child") == 0);
+    assert(vfs_fstat(&table, directory, &current) == VFS_OK && current.inode == moved.number);
+    assert(vfs_close(&table, directory) == VFS_OK);
+    assert(minix_lookup(&volume, "/etc", &old_parent) == MINIX_OK &&
+           old_parent.links == old_links - 1);
+    assert(minix_lookup(&volume, "/outside", &new_parent) == MINIX_OK &&
+           new_parent.links == target_links + 1);
+    assert(minix_lookup(&volume, "/outside/tree/..", &old_parent) == MINIX_OK &&
+           old_parent.number == new_parent.number);
+
+    assert(vfs_mkdir(&table, 0, "/outside/empty", 0700) == VFS_OK);
+    assert(vfs_open_at(&table, 0, "/outside/empty", VFS_DIRECTORY, 0, &directory) == VFS_OK);
+    assert(vfs_rename(&table, cwd, "/outside/tree", "/outside/empty", 0) == VFS_BUSY);
+    assert(vfs_close(&table, directory) == VFS_OK);
+    assert(vfs_rename(&table, cwd, "/outside/tree", "/outside/empty", 0) == VFS_OK);
+    assert(vfs_getcwd(&table, cwd, path, sizeof path) == VFS_OK);
+    assert(strcmp(path, "/outside/empty/child") == 0);
+    assert(minix_lookup(&volume, "/outside", &new_parent) == MINIX_OK &&
+           new_parent.links == target_links + 1);
+    assert(vfs_mkdir(&table, 0, "/etc/destination", 0700) == VFS_OK);
+    assert(vfs_rename(&table, cwd, "/outside/empty", "/etc/destination", 0) == VFS_OK);
+    assert(vfs_getcwd(&table, cwd, path, sizeof path) == VFS_OK);
+    assert(strcmp(path, "/etc/destination/child") == 0);
+    assert(minix_lookup(&volume, "/outside", &new_parent) == MINIX_OK &&
+           new_parent.links == target_links);
+    assert(minix_lookup(&volume, "/etc", &old_parent) == MINIX_OK && old_parent.links == old_links);
+    assert(vfs_unmount(&table) == VFS_OK);
+    assert(fclose(disk) == 0);
+}
+
+/**
+ * @brief Interrupt a directory move at every sector write and check reachability.
+ */
+static void check_interrupted_rename(void) {
+    const char *source = "/etc/branch";
+    const char *target = "/large/new-branch";
+    struct vfs_table table = {0};
+    struct minix_inode original, found;
+    enum vfs_status status;
+    int old_present, new_present;
+    unsigned stop, total = 0;
+
+    for (stop = 0; stop <= total; ++stop) {
+        copy_fixture();
+        open_writable();
+        assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
+        assert(vfs_mkdir(&table, 0, source, 0755) == VFS_OK);
+        assert(vfs_mkdir(&table, 0, "/etc/branch/child", 0700) == VFS_OK);
+        assert(minix_lookup(&volume, source, &original) == MINIX_OK);
+        writes = 0;
+        fail_write = stop;
+        status = vfs_rename(&table, 0, source, target, 0);
+        if (stop == 0) {
+            assert(status == VFS_OK);
+            total = writes;
+        } else {
+            assert(status == VFS_IO && writes == stop);
+            assert(vfs_rename(&table, 0, "/etc/empty", "/etc/renamed", 0) == VFS_IO);
+        }
+        assert(vfs_unmount(&table) == VFS_OK);
+        open_writable();
+        assert(volume.state == (stop <= 1 ? 1 : 0));
+        old_present = minix_lookup(&volume, source, &found) == MINIX_OK;
+        if (old_present) {
+            assert(found.number == original.number);
+            assert(minix_lookup(&volume, "/etc/branch/child", &found) == MINIX_OK);
+        }
+        new_present = minix_lookup(&volume, target, &found) == MINIX_OK;
+        if (new_present) {
+            assert(found.number == original.number);
+            assert(minix_lookup(&volume, "/large/new-branch/child", &found) == MINIX_OK);
+        }
+        assert(old_present || new_present);
+        if (stop == 0) {
+            assert(new_present && !old_present);
+        } else if (stop == 1) {
+            assert(old_present && !new_present);
+        }
+        assert(minix_lookup(&volume, "/large/file221", &found) == MINIX_OK);
+        assert(fclose(disk) == 0);
+    }
+    assert(total > 5);
+}
+
+/**
  * @brief Run the host filesystem checks against a MINIX fixture image.
  *
  * @param[in] argc Two arguments including the program name.
@@ -1096,6 +1280,10 @@ int main(int argc, char **argv)
     check_symbolic_links();
     check_interrupted_symlink();
     puts("MINIX symbolic link creation, lookup, and recovery passed");
+    check_file_renames();
+    check_directory_renames();
+    check_interrupted_rename();
+    puts("MINIX file and directory rename, open replacements, and recovery passed");
     check_write_refusals();
     assert(fclose(fixture) == 0);
     puts("MINIX direct and indirect writes, directory growth, and recovery checks passed");

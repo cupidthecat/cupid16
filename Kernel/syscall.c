@@ -720,14 +720,15 @@ static int16_t mutate_directory(uint16_t offset, uint16_t mode, uint16_t segment
 }
 
 /**
- * @brief Add a name for an inode relative to the process's working directory.
+ * @brief Link or move a name relative to the process's working directory.
  *
  * @param[in] source Near offset of the existing pathname.
  * @param[in] destination Near offset of the new pathname.
  * @param[in] segment Caller's data segment.
+ * @param[in] move Nonzero to rename, or zero to create a hard link.
  * @return Zero on success or a negative errno value.
  */
-static int16_t link_file(uint16_t source, uint16_t destination, uint16_t segment) {
+static int16_t move_or_link(uint16_t source, uint16_t destination, uint16_t segment, int move) {
     char existing[PATH_BYTES];
     const char *name;
     int16_t result = copy_path_into(segment, source, existing, sizeof existing);
@@ -739,7 +740,8 @@ static int16_t link_file(uint16_t source, uint16_t destination, uint16_t segment
     if (result < 0) {
         return result;
     }
-    status = vfs_link(&files[0], syscall_active->cwd, existing, name);
+    status = move ? vfs_rename(&files[0], syscall_active->cwd, existing, name, directory_busy)
+                  : vfs_link(&files[0], syscall_active->cwd, existing, name);
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -1212,7 +1214,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         }
         return process_wait((int16_t)bx, cx, dx, frame);
     case 9:
-        return link_file(bx, cx, ds);
+        return move_or_link(bx, cx, ds, 0);
     case 10:
         return unlink_file(bx, ds);
     case 11:
@@ -1237,6 +1239,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 36:
         // Filesystem sector writes complete synchronously.
         return 0;
+    case 38:
+        return move_or_link(bx, cx, ds, 1);
     case 39:
         return mutate_directory(bx, cx, ds, 0);
     case 40:

@@ -7,7 +7,7 @@ global open, read, write, close, _execve, brk, _sbrk, _lseek, sync, exit, _exit,
 global fork, wait4, _getpid
 global dup, dup2, pipe
 global chdir, _getcwd, _read_directory
-global mkdir, rmdir, link, unlink, symlink, readlink
+global mkdir, rmdir, rename, link, unlink, symlink, readlink
 global stat, lstat, fstat, reboot
 
 section .text
@@ -50,6 +50,7 @@ file_call _lseek, 19, 3
 file_call _getpid, 20, 1
 file_call fstat, 28, 2
 file_call sync, 36, 0
+file_call rename, 38, 2
 file_call mkdir, 39, 2
 file_call rmdir, 40, 1
 file_call dup, 41, 1
