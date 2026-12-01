@@ -10,7 +10,7 @@ LD16 ?= ia16-elf-ld
 OBJCOPY16 ?= ia16-elf-objcopy
 AR16 ?= ia16-elf-ar
 HOST_CC ?= cc
-NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln
+NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv
 NATIVE_BINARIES := $(addprefix out/apps/,$(NATIVE_PROGRAMS))
 
 TARGET_CFLAGS := -march=i286 -mtune=i286 -mcmodel=small -mcdecl \
@@ -149,7 +149,7 @@ out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/process.o o
 out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/memory.o out/sdk/process.o out/sdk/directory.o
 	$(AR16) rcsD $@ $^
 
-out/apps/cat.o out/apps/ls.o out/apps/rm.o out/apps/ln.o: out/apps/%.o: Apps/%.c Makefile
+out/apps/cat.o out/apps/ls.o out/apps/rm.o out/apps/ln.o out/apps/mv.o: out/apps/%.o: Apps/%.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -178,13 +178,13 @@ out/host/dir-app.o: Tests/dir_app.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/apps/cat.elf out/apps/ls.elf out/apps/mkdir.elf out/apps/rmdir.elf out/apps/rm.elf out/apps/ln.elf out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+out/apps/cat.elf out/apps/ls.elf out/apps/mkdir.elf out/apps/rmdir.elf out/apps/rm.elf out/apps/ln.elf out/apps/mv.elf out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
 out/apps/sh.elf: out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
-out/apps/cat out/apps/sh out/apps/ls out/apps/mkdir out/apps/rmdir out/apps/rm out/apps/ln: %: %.elf Tools/build_aout.py
+out/apps/cat out/apps/sh out/apps/ls out/apps/mkdir out/apps/rmdir out/apps/rm out/apps/ln out/apps/mv: %: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
 out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout: %.aout: %.elf Tools/build_aout.py

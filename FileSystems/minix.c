@@ -1575,17 +1575,15 @@ static enum minix_status create_link(struct minix_volume *volume, uint16_t cwd, 
 }
 
 /**
- * @brief Verifies the dot entries and checks for any remaining children.
+ * @brief Read the parent inode number after validating the dot records.
  *
  * @param[in,out] volume Mounted volume and its caches.
- * @param[in] child Directory proposed for removal.
- * @param[in] parent Expected dot-dot inode number.
- * @return MINIX_OK for an empty directory with valid dot entries, or the
- *     validation error.
+ * @param[in] child Directory whose first two records must be dot and dot-dot.
+ * @param[out] parent Inode named by dot-dot on success.
+ * @return MINIX_OK or a disk or format error.
  */
-static enum minix_status empty_directory(struct minix_volume *volume, const struct minix_inode *child,
-                                          uint16_t parent)
-{
+static enum minix_status directory_parent(struct minix_volume *volume,
+                                          const struct minix_inode *child, uint16_t *parent) {
     struct vfs_dirent entry;
     uint32_t position = 0;
     enum minix_status status = minix_next(volume, child, &position, &entry);
@@ -1593,16 +1591,39 @@ static enum minix_status empty_directory(struct minix_volume *volume, const stru
     if (status != MINIX_OK) {
         return status == MINIX_END ? MINIX_CORRUPT : status;
     }
-    if (entry.offset != 0 || entry.inode != child->number || entry.name[0] != '.' || entry.name[1] != 0) {
+    if (entry.offset != 0 || entry.inode != child->number || entry.name[0] != '.' ||
+        entry.name[1] != 0) {
         return MINIX_CORRUPT;
     }
     status = minix_next(volume, child, &position, &entry);
     if (status != MINIX_OK) {
         return status == MINIX_END ? MINIX_CORRUPT : status;
     }
-    if (entry.offset != DIR_ENTRY_BYTES || entry.inode != parent ||
-        entry.name[0] != '.' || entry.name[1] != '.' || entry.name[2] != 0) {
+    if (entry.offset != DIR_ENTRY_BYTES || entry.name[0] != '.' || entry.name[1] != '.' ||
+        entry.name[2] != 0) {
         return MINIX_CORRUPT;
+    }
+    *parent = entry.inode;
+    return MINIX_OK;
+}
+
+/**
+ * @brief Verify the parent relationship and check for remaining children.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] child Directory proposed for removal.
+ * @param[in] parent Expected dot-dot inode number.
+ * @return MINIX_OK for a valid empty directory, or an error.
+ */
+static enum minix_status empty_directory(struct minix_volume *volume,
+                                         const struct minix_inode *child, uint16_t parent) {
+    struct vfs_dirent entry;
+    uint32_t position = 2u * DIR_ENTRY_BYTES;
+    uint16_t actual;
+    enum minix_status status = directory_parent(volume, child, &actual);
+
+    if (status != MINIX_OK || actual != parent) {
+        return status == MINIX_OK ? MINIX_CORRUPT : status;
     }
     status = minix_next(volume, child, &position, &entry);
     if (status == MINIX_END) {
@@ -1612,22 +1633,39 @@ static enum minix_status empty_directory(struct minix_volume *volume, const stru
 }
 
 /**
- * @brief Clear one directory record after the volume is marked dirty.
+ * @brief Replace one directory record after marking the volume dirty.
  *
- * @param[in,out] volume Mounted volume and its scratch buffer.
+ * @param[in,out] volume Mounted volume and its caches.
  * @param[in] zone Directory zone containing the record.
  * @param[in] slot Byte position within the directory.
- * @return MINIX_OK when the cleared record is on disk, or the I/O error.
+ * @param[in] inode Number named by the record, or zero for an unused record.
+ * @param[in] name Name bytes and their length.
+ * @return MINIX_OK when the record is on disk, or an I/O error.
  */
-static enum minix_status clear_entry(struct minix_volume *volume, uint16_t zone, uint32_t slot) {
+static enum minix_status write_entry(struct minix_volume *volume, uint16_t zone, uint32_t slot,
+                                     uint16_t inode, const struct minix_name *name) {
     uint16_t offset = (uint16_t)(slot % MINIX_BLOCK_SIZE);
     enum minix_status status = minix_load_zone(volume, zone);
 
     if (status != MINIX_OK) {
         return status;
     }
-    store_entry(volume->buffer + offset, 0, 0, 0);
+    store_entry(volume->buffer + offset, inode, name->text, name->length);
     return flush_sector(volume, zone, offset);
+}
+
+/**
+ * @brief Clear one directory record during an update.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] zone Directory zone containing the record.
+ * @param[in] slot Byte position within the directory.
+ * @return MINIX_OK when the cleared record is on disk, or the I/O error.
+ */
+static enum minix_status clear_entry(struct minix_volume *volume, uint16_t zone, uint32_t slot) {
+    const struct minix_name empty = {0};
+
+    return write_entry(volume, zone, slot, 0, &empty);
 }
 
 /**
@@ -1744,6 +1782,28 @@ static struct minix_reference *find_reference(struct minix_volume *volume, uint1
 }
 
 /**
+ * @brief Drop a detached name's link count while preserving any open descriptions.
+ *
+ * @param[in,out] volume Mounted volume during an update.
+ * @param[in,out] file Inode whose name was removed.
+ * @return MINIX_OK or an inode or bitmap write error.
+ */
+static enum minix_status drop_file_link(struct minix_volume *volume, struct minix_inode *file) {
+    struct minix_reference *reference = find_reference(volume, file->number);
+    enum minix_status status;
+
+    if (--file->links == 0 && reference == 0) {
+        return reclaim_inode(volume, file);
+    }
+    status = save_inode(volume, file, 0);
+    if (status == MINIX_OK && file->links == 0) {
+        reference->unlinked = 1;
+        ++volume->orphans;
+    }
+    return status;
+}
+
+/**
  * @brief Remove a file name while retaining any open descriptions of its inode.
  *
  * @param[in,out] volume Mounted volume and its caches.
@@ -1754,7 +1814,6 @@ static struct minix_reference *find_reference(struct minix_volume *volume, uint1
 static enum minix_status remove_file(struct minix_volume *volume, uint16_t cwd, const char *path) {
     struct minix_inode parent, file;
     struct minix_path_buffer buffer;
-    struct minix_reference *reference;
     uint32_t slot;
     uint16_t number, zone;
     enum minix_status status = minix_resolve_path(volume, cwd, path, &parent, LOOKUP_PARENT, &buffer);
@@ -1791,15 +1850,232 @@ static enum minix_status remove_file(struct minix_volume *volume, uint16_t cwd, 
         return status;
     }
 
-    reference = find_reference(volume, number);
-    if (--file.links == 0 && reference == 0) {
-        status = reclaim_inode(volume, &file);
-    } else {
-        status = save_inode(volume, &file, 0);
-        if (status == MINIX_OK && file.links == 0) {
-            reference->unlinked = 1;
-            ++volume->orphans;
+    status = drop_file_link(volume, &file);
+    return status == MINIX_OK ? finish_update(volume) : status;
+}
+
+/**
+ * @brief Directory record and inode resolved for one side of a rename.
+ */
+struct rename_entry {
+    struct minix_inode parent; ///< Directory holding the name.
+    struct minix_inode inode;  ///< Named inode, with number zero for an unused name.
+    uint32_t slot;             ///< Byte offset of the record or insertion point.
+    uint16_t zone;             ///< Physical zone for an occupied record.
+};
+
+/**
+ * @brief Find a rename operand or the slot available for a new name.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] cwd Starting directory for relative paths.
+ * @param[in] path NUL-terminated pathname.
+ * @param[out] entry Resolved parent, inode and record location.
+ * @param[out] buffer Workspace holding the final component.
+ * @return MINIX_OK or the first lookup or validation error.
+ */
+static enum minix_status lookup_rename_entry(struct minix_volume *volume, uint16_t cwd,
+                                             const char *path, struct rename_entry *entry,
+                                             struct minix_path_buffer *buffer) {
+    uint16_t number;
+    enum minix_status status =
+        minix_resolve_path(volume, cwd, path, &entry->parent, LOOKUP_PARENT, buffer);
+
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if (buffer->leaf.length == 0) {
+        return MINIX_BUSY;
+    }
+    if (minix_dot_name(buffer->leaf.text, buffer->leaf.length)) {
+        return MINIX_INVALID;
+    }
+    status = minix_find_child(volume, &entry->parent, buffer->leaf.text, buffer->leaf.length,
+                              &number, &entry->slot);
+    if (status == MINIX_MISSING) {
+        entry->inode.number = 0;
+        return MINIX_OK;
+    }
+    if (status == MINIX_OK) {
+        status = minix_load_inode(volume, number, &entry->inode);
+    }
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if (number == ROOT_INODE || number == entry->parent.number) {
+        return MINIX_CORRUPT;
+    }
+    if (buffer->leaf.text[buffer->leaf.length] != 0 &&
+        (entry->inode.mode & MODE_TYPE) != MODE_DIRECTORY) {
+        return MINIX_NOT_DIRECTORY;
+    }
+    return minix_file_zone(volume, &entry->parent, entry->slot / MINIX_BLOCK_SIZE, &entry->zone);
+}
+
+/**
+ * @brief Check that the destination directory is outside the moved subtree.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] moving Inode number of the directory being moved.
+ * @param[in] destination Parent directory of the new name.
+ * @return MINIX_OK, MINIX_INVALID if the move would form a cycle, or a disk error.
+ */
+static enum minix_status check_move_parent(struct minix_volume *volume, uint16_t moving,
+                                           const struct minix_inode *destination) {
+    struct minix_inode parent = *destination;
+    uint16_t remaining = volume->inode_count;
+    uint16_t next;
+    enum minix_status status;
+
+    while (parent.number != ROOT_INODE) {
+        if (parent.number == moving) {
+            return MINIX_INVALID;
         }
+        if (remaining-- == 0 || (parent.mode & MODE_TYPE) != MODE_DIRECTORY) {
+            return MINIX_CORRUPT;
+        }
+        status = directory_parent(volume, &parent, &next);
+        if (status == MINIX_OK) {
+            status = minix_load_inode(volume, next, &parent);
+        }
+        if (status != MINIX_OK) {
+            return status;
+        }
+    }
+    return MINIX_OK;
+}
+
+/**
+ * @brief Validate directory relationships and prepare a cross-directory move.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] source Directory to move and its current parent.
+ * @param[in] target Destination parent and optional directory to replace.
+ * @param[out] dot_zone Zone holding the moved directory's dot-dot record.
+ * @return MINIX_OK or a relationship, link-limit, or transfer error.
+ */
+static enum minix_status plan_directory_move(struct minix_volume *volume,
+                                             const struct rename_entry *source,
+                                             const struct rename_entry *target,
+                                             uint16_t *dot_zone) {
+    uint16_t current;
+    enum minix_status status = directory_parent(volume, &source->inode, &current);
+
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if (current != source->parent.number || source->parent.links <= 2) {
+        return MINIX_CORRUPT;
+    }
+    if (source->parent.number == target->parent.number) {
+        return MINIX_OK;
+    }
+    status = check_move_parent(volume, source->inode.number, &target->parent);
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if (target->inode.number == 0 && target->parent.links >= LINK_MAX) {
+        return MINIX_TOO_MANY_LINKS;
+    }
+    return minix_file_zone(volume, &source->inode, 0, dot_zone);
+}
+
+/**
+ * @brief Move a name and retire any inode it replaces.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] cwd Starting directory for relative pathnames.
+ * @param[in] old_path NUL-terminated source pathname.
+ * @param[in] new_path NUL-terminated destination pathname.
+ * @param[in] in_use Callback for directory references.
+ * @param[in] context Opaque argument for the reference callback.
+ * @return MINIX_OK or the first validation or write error.
+ */
+static enum minix_status rename_inode(struct minix_volume *volume, uint16_t cwd,
+                                      const char *old_path, const char *new_path,
+                                      int (*in_use)(const void *context, uint16_t inode),
+                                      const void *context) {
+    const struct minix_name dot_dot = {"..", 2};
+    struct minix_path_buffer buffer;
+    struct rename_entry source, target;
+    struct entry_plan entry;
+    int directory, cross, replacing;
+    uint16_t dot_zone = 0, bit = 0;
+    enum minix_status status = lookup_rename_entry(volume, cwd, old_path, &source, &buffer);
+
+    if (status != MINIX_OK || source.inode.number == 0) {
+        return status == MINIX_OK ? MINIX_MISSING : status;
+    }
+    status = lookup_rename_entry(volume, cwd, new_path, &target, &buffer);
+    if (status != MINIX_OK || source.inode.number == target.inode.number) {
+        return status;
+    }
+    directory = (source.inode.mode & MODE_TYPE) == MODE_DIRECTORY;
+    cross = source.parent.number != target.parent.number;
+    replacing = target.inode.number != 0;
+    if (!directory && buffer.leaf.text[buffer.leaf.length] != 0) {
+        return MINIX_NOT_DIRECTORY;
+    }
+    if (replacing && directory != ((target.inode.mode & MODE_TYPE) == MODE_DIRECTORY)) {
+        return directory ? MINIX_NOT_DIRECTORY : MINIX_NOT_FILE;
+    }
+    if (directory && replacing) {
+        if (target.parent.links <= 2) {
+            return MINIX_CORRUPT;
+        }
+        if (target.inode.number == cwd || in_use(context, target.inode.number)) {
+            return MINIX_BUSY;
+        }
+        status = empty_directory(volume, &target.inode, target.parent.number);
+        if (status != MINIX_OK) {
+            return status;
+        }
+    }
+
+    status = writable(volume);
+    if (status == MINIX_OK && directory) {
+        status = plan_directory_move(volume, &source, &target, &dot_zone);
+    }
+    if (status == MINIX_OK && cross && !replacing) {
+        status = plan_entry(volume, &target.parent, target.slot, &entry);
+        if (status == MINIX_OK) {
+            status = reserve_zones(volume, &entry.changes, &bit);
+        }
+    }
+    if (status != MINIX_OK) {
+        return status;
+    }
+
+    status = begin_update(volume);
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if (!cross && !replacing) {
+        status = write_entry(volume, source.zone, source.slot, source.inode.number, &buffer.leaf);
+        return status == MINIX_OK ? finish_update(volume) : status;
+    }
+
+    // Make the new name durable before clearing the old record.
+    status = replacing
+                 ? write_entry(volume, target.zone, target.slot, source.inode.number, &buffer.leaf)
+                 : publish_entry(volume, &target.parent, &buffer.leaf, &entry, source.inode.number,
+                                 directory);
+    if (status == MINIX_OK && directory && cross) {
+        status = write_entry(volume, dot_zone, DIR_ENTRY_BYTES, target.parent.number, &dot_dot);
+    }
+    if (status == MINIX_OK) {
+        status = clear_entry(volume, source.zone, source.slot);
+    }
+    if (status == MINIX_OK && directory) {
+        --source.parent.links;
+        status = save_inode(volume, &source.parent, 0);
+    }
+    if (status == MINIX_OK && !replacing) {
+        status = release_zones(volume, &entry.changes);
+    }
+    if (status == MINIX_OK && replacing) {
+        status = directory ? reclaim_inode(volume, &target.inode)
+                           : drop_file_link(volume, &target.inode);
     }
     return status == MINIX_OK ? finish_update(volume) : status;
 }
@@ -2401,6 +2677,24 @@ static enum vfs_status read_symbolic_link(void *context, uint16_t cwd, const cha
     return vfs_status_from_minix(status);
 }
 
+/**
+ * @brief Move or replace a name through the mounted MINIX volume.
+ *
+ * @param[in,out] context Mounted MINIX volume.
+ * @param[in] cwd Starting directory for relative pathnames.
+ * @param[in] source NUL-terminated source pathname.
+ * @param[in] destination NUL-terminated destination pathname.
+ * @param[in] in_use Callback for checking open or working directories.
+ * @param[in] check Opaque argument for the reference callback.
+ * @return VFS_OK or a translated filesystem error.
+ */
+static enum vfs_status move_name(void *context, uint16_t cwd, const char *source,
+                                 const char *destination,
+                                 int (*in_use)(const void *context, uint16_t inode),
+                                 const void *check) {
+    return vfs_status_from_minix(rename_inode(context, cwd, source, destination, in_use, check));
+}
+
 const struct vfs_driver minix_vfs_driver = {
     .open = open_minix_file,
     .read = read_open_file,
@@ -2417,4 +2711,5 @@ const struct vfs_driver minix_vfs_driver = {
     .link = add_link,
     .symlink = add_symbolic_link,
     .readlink = read_symbolic_link,
+    .rename = move_name,
 };

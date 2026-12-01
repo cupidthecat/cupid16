@@ -276,6 +276,22 @@ struct vfs_driver {
      */
     enum vfs_status (*readlink)(void *volume, uint16_t cwd, const char *path,
                                 const uint8_t **target, uint16_t *length);
+
+    /**
+     * @brief Move an entry within the mounted volume.
+     *
+     * @param[in,out] volume Driver-specific mount context.
+     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] source NUL-terminated old pathname.
+     * @param[in] destination NUL-terminated new pathname.
+     * @param[in] in_use Callback for directory references.
+     * @param[in] context Opaque argument forwarded to the callback.
+     * @return VFS_OK or a move error.
+     */
+    enum vfs_status (*rename)(void *volume, uint16_t cwd, const char *source,
+                              const char *destination,
+                              int (*in_use)(const void *context, uint16_t inode),
+                              const void *context);
 };
 
 /**
@@ -398,6 +414,19 @@ enum vfs_status vfs_mkdir(struct vfs_table *table, uint16_t cwd, const char *pat
  *     populated, or another filesystem error.
  */
 enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *path, vfs_inode_busy busy);
+
+/**
+ * @brief Move a name within the mounted volume, replacing a compatible entry.
+ *
+ * @param[in,out] table Mounted filesystem and its local open descriptions.
+ * @param[in] cwd Working directory inode, or zero for the root.
+ * @param[in] source NUL-terminated old pathname.
+ * @param[in] destination NUL-terminated new pathname.
+ * @param[in] busy Optional check for references to a directory outside table.
+ * @return VFS_OK, VFS_UNMOUNTED, or a filesystem error.
+ */
+enum vfs_status vfs_rename(struct vfs_table *table, uint16_t cwd, const char *source,
+                           const char *destination, vfs_inode_busy busy);
 
 /**
  * @brief Remove a file name relative to the supplied working directory.

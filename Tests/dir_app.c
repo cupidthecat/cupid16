@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -360,6 +361,42 @@ static int check_symlink(void) {
 }
 
 /**
+ * @brief Verify the native rename call, descriptor identity, and moved cwd.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
+static int check_rename(void) {
+    static const char passed[] = "Native rename passed\n";
+    struct stat original, target;
+    int first, second;
+    char byte;
+
+    if (chdir("/etc") != 0 || rename("missing", "target") != -1 || errno != ENOENT ||
+        rename((const char *)0xffffu, "target") != -1 || errno != EFAULT ||
+        rename("welcome", (const char *)0xffffu) != -1 || errno != EFAULT) {
+        return 101;
+    }
+    first = open("move-one", O_RDWR | O_CREAT | O_EXCL, 0600);
+    second = open("move-two", O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (first < 0 || second < 0 || write(first, "a", 1) != 1 || write(second, "b", 1) != 1 ||
+        fstat(first, &original) != 0 || rename("move-one", "move-two") != 0 ||
+        stat("move-one", &target) != -1 || errno != ENOENT || stat("move-two", &target) != 0 ||
+        target.st_ino != original.st_ino || fstat(second, &target) != 0 || target.st_nlink != 0 ||
+        lseek(second, 0, SEEK_SET) != 0 || read(second, &byte, 1) != 1 || byte != 'b' ||
+        close(first) != 0 || close(second) != 0) {
+        return 102;
+    }
+    if (mkdir("/etc/tree", 0755) != 0 || mkdir("/etc/tree/child", 0755) != 0 ||
+        mkdir("/holder", 0755) != 0 || chdir("/etc/tree/child") != 0 ||
+        rename("/etc/tree", "cycle") != -1 || errno != EINVAL ||
+        rename("/etc/tree", "/holder/tree") != 0 || getcwd(path, sizeof path) == 0 ||
+        !equal(path, "/holder/tree/child")) {
+        return 103;
+    }
+    return write(STDOUT_FILENO, passed, sizeof passed - 1u) == sizeof passed - 1u ? 0 : 104;
+}
+
+/**
  * @brief Exercise directory operations across fork and program replacement.
  *
  * @param[in] argc Startup argument count.
@@ -383,6 +420,9 @@ int main(int argc, char **argv)
         }
         if (equal(argv[1], "symlink")) {
             return check_symlink();
+        }
+        if (equal(argv[1], "rename")) {
+            return check_rename();
         }
         if (equal(argv[1], "unlink")) {
             return check_unlink();

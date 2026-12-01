@@ -571,6 +571,9 @@ def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, nati
         assert command(serial, "runw /dir-check symlink") == (
             b"runw /dir-check symlink\r\nNative symbolic links passed\r\nExit 0\r\n" + PROMPT
         )
+        assert command(serial, "runw /dir-check rename") == (
+            b"runw /dir-check rename\r\nNative rename passed\r\nExit 0\r\n" + PROMPT
+        )
         assert command(serial, "runw /dir-check unlink") == (
             b"runw /dir-check unlink\r\nNative unlink passed\r\nExit 0\r\n" + PROMPT
         )
@@ -600,6 +603,10 @@ def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, nati
         assert command(serial, "cat /kept/sub/note") == b"cat /kept/sub/note\r\npreserved\r\n" + PROMPT
         assert command(serial, "cat /etc/hard-link") == b"cat /etc/hard-link\r\nab" + PROMPT
         assert command(serial, "cat /etc/absent-file") == b"cat /etc/absent-file\r\nmade" + PROMPT
+        assert command(serial, "cat /etc/move-two") == b"cat /etc/move-two\r\na" + PROMPT
+        assert command(serial, "run /bin/ls /holder/tree") == (
+            b"run /bin/ls /holder/tree\r\nchild\r\nExit 0\r\n" + PROMPT
+        )
         assert command(serial, "cat /etc/hard-original") == (
             b"cat /etc/hard-original\r\nPath not found.\r\n" + PROMPT
         )
@@ -638,6 +645,10 @@ def check_system_root(qemu, boot_image, work, root):
             (b"ln -s missing state/dangling; echo through > state/dangling", b""),
             (b"ln -s /bin/cat tool; ./tool state/missing", b"through\r\n"),
             (b"ln -s state state-path; cd state-path; pwd; cd /var", b"/var/state\r\n"),
+            (b"echo old > overwritten; echo new > moving; mv -f moving overwritten", b""),
+            (b"mkdir -p tree/child; echo moved > tree/child/note; mv tree links", b""),
+            (b"echo one > m1; echo two > m2; mv m1 m2 links", b""),
+            (b"ln -s links/m1 name; mv name moved-link; cat moved-link", b"one\r\n"),
         )
         for line, output in cases:
             serial.sendall(line + b"\r")
@@ -655,6 +666,16 @@ def check_system_root(qemu, boot_image, work, root):
         assert command(serial, "cat /var/links/-dash") == b"cat /var/links/-dash\r\ndash\r\n" + PROMPT
         assert command(serial, "cat /var/state/dangling") == (
             b"cat /var/state/dangling\r\nthrough\r\n" + PROMPT
+        )
+        for name, value in (("overwritten", "new"), ("links/tree/child/note", "moved"),
+                            ("links/m1", "one"), ("links/m2", "two"), ("moved-link", "one")):
+            path = "/var/" + name
+            assert command(serial, "cat " + path) == (
+                ("cat " + path + "\r\n" + value + "\r\n").encode("ascii") + PROMPT
+            )
+        assert command(serial, "run /bin/mv /var/links/m1 /var/extra") == (
+            b"run /bin/mv /var/links/m1 /var/extra\r\n"
+            b"mv: /var/links/m1 -> /var/extra: read-only filesystem\r\nExit 1\r\n" + PROMPT
         )
         assert command(serial, "run /bin/ln -s later /var/read-only") == (
             b"run /bin/ln -s later /var/read-only\r\n"
@@ -1151,9 +1172,9 @@ def main():
             check_directory_mutations(args.qemu, image, work, args.sh.read_bytes(),
                                       args.ls.read_bytes(), args.mkdir.read_bytes(), args.rmdir.read_bytes(),
                                       args.dir_app.read_bytes())
-        print("Native directory changes, hard and symbolic links, and unlink passed in both builds")
+        print("Native directory changes, rename, links, and unlink passed in both builds")
         check_system_root(args.qemu, args.release, work, args.system_root)
-        print("Installed root hierarchy, ln, rm, and writable session persistence passed")
+        print("Installed root hierarchy, ln, rm, mv, and writable session persistence passed")
         check_root_builder(args.qemu, args.release, work)
         print("Root image reproducibility, failure handling, and indirect data passed")
         check_packed_programs(args.qemu, (args.release, args.debug), work,

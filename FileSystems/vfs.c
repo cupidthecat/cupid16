@@ -144,6 +144,18 @@ enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *pat
            table->driver->rmdir(table->volume, cwd, path, directory_in_use, &use) : VFS_UNMOUNTED;
 }
 
+enum vfs_status vfs_rename(struct vfs_table *table, uint16_t cwd, const char *source,
+                           const char *destination, vfs_inode_busy busy) {
+    const struct directory_use use = {table, busy};
+
+    if (table->driver == 0) {
+        return VFS_UNMOUNTED;
+    }
+    return table->driver->rename != 0 ? table->driver->rename(table->volume, cwd, source,
+                                                              destination, directory_in_use, &use)
+                                      : VFS_READ_ONLY;
+}
+
 int vfs_is_open(const struct vfs_table *table, uint16_t inode)
 {
     unsigned index;

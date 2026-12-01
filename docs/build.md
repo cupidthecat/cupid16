@@ -24,7 +24,7 @@ Run `memtest` from the debug console while the arena is empty. It checks handle 
 | `make`, `make image`, `make release` | Build `out/release/cupid16.img`. |
 | `make debug` | Build `out/debug/cupid16.img` with the boot drive diagnostic, `memtest`, and `schedtest`. |
 | `make sdk` | Build `out/sdk/crt0.o` and `out/sdk/libc.a`. The C headers are in `LibC/include`. |
-| `make apps` | Build the native `cat`, `ln`, `ls`, `mkdir`, `rm`, `rmdir`, and `sh` executables in `out/apps`. |
+| `make apps` | Build the native `cat`, `ln`, `ls`, `mkdir`, `mv`, `rm`, `rmdir`, and `sh` executables in `out/apps`. |
 | `make -j2 test` | Build both configurations and boot the regression images in QEMU. |
 | `make run` | Boot the diagnostic floppy in QEMU with COM1 connected to the host terminal. |
 | `make system` | Build the bootable MINIX system floppy and the two-drive images. |
@@ -72,6 +72,8 @@ On a writable volume, use `mkdir(path, mode)` from `<sys/stat.h>` and `rmdir(pat
 Use `link(source, destination)` from `<unistd.h>` to add a name for an existing file on the same volume. The two names share the same data and metadata. The call follows symbolic links in the source path and requires an unused name at the destination.
 
 Use `symlink(target, path)` to store a symbolic link, even if the target is absent. Relative targets start in the directory containing the link. `stat` follows the final link and `lstat` inspects it directly. `readlink` returns the target bytes without adding a NUL terminator.
+
+Use `rename(source, destination)` from `<stdio.h>` to move a name on the same volume. A compatible destination can be replaced. An empty destination directory can be replaced as long as no process has it open or uses it as a working directory. Existing descriptors for replaced files keep their original inode.
 
 Use `unlink(path)` from `<unistd.h>` to remove a file name. Open descriptors remain usable until they close, and the filesystem reclaims storage after the last name and open description are gone.
 
@@ -123,7 +125,7 @@ Use `;`, `&&`, and `||` to combine commands on a line. The shell supports simple
 
 Use `cd /etc` to change the working directory, `pwd` to print it, and `ls` to list entries in disk order. `ls -a` includes dot entries and hidden names, and `ls -d` prints directory operands. Relative paths work in arguments, scripts, redirects, and `PATH` entries. `cd` by itself uses `HOME` and `cd -` returns to `OLDPWD`. The shell updates `PWD` and `OLDPWD` after changing directories.
 
-In a shell launched with `runw`, use `mkdir -p work/cache` to create missing directories and `mkdir -m 0750 work/private` to set a directory's access mode. `rmdir work/cache` removes an empty directory. With `-p`, it also removes its named parents as long as they are empty. Use `rm work/note` to remove a file. `rm -f` ignores missing operands, and `rm -- -note` treats a leading dash as part of the name. Use `ln work/note work/keep` to give a file another name, or `ln work/note work/log backup/` to add both names in an existing directory. Use `ln -s target alias` to create a symbolic link.
+In a shell launched with `runw`, use `mkdir -p work/cache` to create missing directories and `mkdir -m 0750 work/private` to set a directory's access mode. `rmdir work/cache` removes an empty directory. With `-p`, it also removes its named parents as long as they are empty. Use `rm work/note` to remove a file. `rm -f` ignores missing operands, and `rm -- -note` treats a leading dash as part of the name. Use `ln work/note work/keep` to give a file another name, or `ln work/note work/log backup/` to add both names in an existing directory. Use `ln -s target alias` to create a symbolic link. Use `mv work/note work/new-name` to rename a file or `mv work/note work/log backup/` to move both into an existing directory.
 
 Use `<` to read from a file and `|` to connect up to three commands, subject to the available process slots. A pipeline returns the status of its last command. Start with `make run DATA_FLOPPY=out/native.img DATA_FLOPPY_WRITE=1` and enter `runw /bin/sh` to use `>` and `>>`. For example, `cat /etc/welcome > /etc/notes` creates or replaces the destination and `echo done >> /etc/notes` adds a line. Redirections on the same command run in the order they appear.
 
