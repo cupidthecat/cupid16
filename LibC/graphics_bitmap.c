@@ -75,8 +75,7 @@ int graphics_blit(const struct graphics_canvas *canvas, struct graphics_point at
     if (!image->width || !image->height)
         return 0;
     length = (uint32_t)(image->height - 1u) * image->stride + image->width;
-    if (!image->pixels || length > image->bytes ||
-        length - 1u > UINTPTR_MAX - (uintptr_t)image->pixels)
+    if (length > image->bytes || !graphics_buffer(image->pixels, (uint16_t)length))
         return graphics_invalid();
 
     left = (int32_t)canvas->origin.x + at.x;

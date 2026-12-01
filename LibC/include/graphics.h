@@ -30,6 +30,28 @@ struct graphics_image {
     int16_t transparent;   ///< Palette index to skip, or -1 for opaque drawing.
 };
 
+/** @brief Fixed-cell bitmap font with one byte for each scanline of a glyph. */
+struct graphics_font {
+    const uint8_t *rows;  ///< Glyph rows in codepoint order, most significant bit at the left.
+    uint16_t bytes;       ///< Number of bytes available at rows.
+    uint8_t width;        ///< Ink width from one to eight pixels.
+    uint8_t height;       ///< Ink height from one to 32 pixels.
+    uint8_t advance;      ///< Distance between characters, at least width.
+    uint8_t line_advance; ///< Distance between lines, at least height.
+    uint8_t first;        ///< First supported byte.
+    uint8_t last;         ///< Last supported byte.
+    uint8_t replacement;  ///< Glyph for an unsupported byte.
+};
+
+/** @brief Dimensions of a measured sequence of text cells. */
+struct graphics_extent {
+    uint32_t width;  ///< Advance of the widest line in pixels.
+    uint32_t height; ///< Number of lines times the line advance, in pixels.
+};
+
+/** @brief Cupid16's five-by-seven font for the printable ASCII range. */
+extern const struct graphics_font graphics_default_font;
+
 /**
  * @brief Initialize a canvas covering an entire display mode.
  *
@@ -100,5 +122,34 @@ int graphics_line(const struct graphics_canvas *canvas, struct graphics_point fi
  */
 int graphics_blit(const struct graphics_canvas *canvas, struct graphics_point at,
                   const struct graphics_image *image);
+
+/**
+ * @brief Measure the cells in a byte string, with LF starting a new line.
+ *
+ * @param[in] font Fixed-cell font and its glyph bounds.
+ * @param[in] text Source bytes, which need no trailing NUL.
+ * @param[in] length Number of bytes to measure.
+ * @param[out] size Width and height on success, both zero for empty text.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_measure_text(const struct graphics_font *font, const char *text, uint16_t length,
+                          struct graphics_extent *size);
+
+/**
+ * @brief Draw clipped glyphs without changing the background pixels.
+ *
+ * LF returns to the starting column on the next line. Unsupported bytes use
+ * the font's replacement glyph.
+ *
+ * @param[in] canvas Initialized drawing context for the active display.
+ * @param[in] font Fixed-cell font.
+ * @param[in] at Local position of the first text cell.
+ * @param[in] text Source bytes, which need no trailing NUL.
+ * @param[in] length Number of bytes to draw.
+ * @param[in] color Palette index used for the glyphs.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_text(const struct graphics_canvas *canvas, const struct graphics_font *font,
+                  struct graphics_point at, const char *text, uint16_t length, uint16_t color);
 
 #endif

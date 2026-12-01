@@ -155,10 +155,37 @@ static void check_bitmaps(void) {
     assert(writes == 4);
 }
 
+/** @brief Check metrics, visible glyph rows, fallback and short buffers. */
+static void check_text(void) {
+    const uint8_t rows[] = {0x40, 0xe0, 0xa0, 0x80, 0x40, 0x20};
+    struct graphics_font font = {rows, sizeof rows, 3, 3, 4, 5, 'A', 'B', 'A'};
+    const struct video_rect clip = {5, 2, 9, 11};
+    const struct graphics_point at = {4, 2};
+    const char text[] = {'A', 'B', '\n', (char)0xff};
+    struct graphics_canvas canvas;
+    struct graphics_extent size;
+
+    assert(graphics_init(&canvas, VIDEO_PLANAR) == 0);
+    assert(graphics_clip(&canvas, &clip) == 0);
+    assert(graphics_measure_text(&font, text, sizeof text, &size) == 0);
+    assert(size.width == 8 && size.height == 10);
+    assert(graphics_measure_text(&font, 0, 0, &size) == 0 && !size.width && !size.height);
+    memset(actual, 0, sizeof actual);
+    assert(graphics_text(&canvas, &font, at, text, sizeof text, 12) == 0);
+    assert(actual[2][5] == 12 && actual[2][8] == 12 && actual[3][4] == 0);
+    assert(actual[3][6] == 12 && actual[3][9] == 12 && actual[4][10] == 12);
+    assert(actual[7][5] == 12 && actual[7][6] == 0 && actual[8][6] == 12);
+    assert(actual[6][5] == 0 && actual[5][5] == 0 && actual[9][4] == 0);
+    --font.bytes;
+    assert(graphics_text(&canvas, &font, at, text, sizeof text, 12) == -1 && errno == EINVAL);
+    assert(graphics_measure_text(&font, text, sizeof text, &size) == -1 && errno == EINVAL);
+}
+
 /** @brief Run host checks without a VGA device. */
 int main(void) {
     check_lines();
     check_bitmaps();
+    check_text();
     puts("Canvas line phase, clip translations and bitmap spans passed.");
     return 0;
 }

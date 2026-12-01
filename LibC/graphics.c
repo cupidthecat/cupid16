@@ -16,6 +16,10 @@ int graphics_invalid(void) {
     return -1;
 }
 
+int graphics_buffer(const void *bytes, uint16_t count) {
+    return !count || (bytes && (uint32_t)count - 1u <= UINTPTR_MAX - (uintptr_t)bytes);
+}
+
 /** @brief Return the complete screen rectangle for a validated mode. */
 static struct video_rect screen_bounds(uint16_t mode) {
     return mode == VIDEO_PLANAR ? (struct video_rect){0, 0, 640, 480}

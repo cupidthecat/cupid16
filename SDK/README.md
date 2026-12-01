@@ -21,3 +21,7 @@ The headers in `include` document the available calls for files, processes, heap
 Include `<sys/video.h>` to acquire a VGA surface with `video_mode(VIDEO_PLANAR)` or `video_mode(VIDEO_INDEXED)`. Use `video_fill` with a signed pixel rectangle and a palette index. The kernel clips the rectangle to the display. Call `video_mode(VIDEO_RESTORE)` when finished. The kernel also restores the text page if the owner exits or starts a different program.
 
 Include `<graphics.h>` to draw in a canvas initialized for the active mode. Set its origin with `graphics_origin` and its screen clip with `graphics_clip`. Use `graphics_fill`, `graphics_line` and `graphics_blit` to draw local rectangles, lines and indexed bitmaps. An image can contain row padding and one transparent palette index.
+
+Use `graphics_text` and `graphics_measure_text` with `graphics_default_font` to draw or measure fixed-cell labels. The default font covers printable ASCII. Other bytes use its question mark, and LF starts a new line.
+
+To compile a custom font, use `python tools/build_font.py font.glyphs font.c --symbol menu_font`. The first line gives the width, height, character advance, line advance, first and last byte codes, and replacement byte code in decimal. Each glyph line gives the decimal byte code followed by one hexadecimal value per row. The highest bit within the declared width is the leftmost pixel. See `fonts/console.glyphs` for a complete font.
