@@ -6,7 +6,9 @@
 #include "../LibC/include/errno.h"
 #include "arena.h"
 
-/** @brief Return the current firmware video mode. */
+/** @brief Return one if the firmware reports an active VGA adapter. */
+extern uint16_t vga_available(void);
+/** @brief Return the current firmware video mode or 0x7f on failure. */
 extern uint16_t vga_get_mode(void);
 /**
  * @brief Request a firmware video mode.
@@ -74,8 +76,12 @@ int16_t screen_mode(uint16_t mode) {
         return -EINVAL;
     if (mode == graphics_active)
         return 0;
+    if (!graphics_active && !vga_available())
+        return -EIO;
     bios = mode == VIDEO_PLANAR ? 0x12u : 0x13u;
     old = vga_get_mode();
+    if (old == 0x7f)
+        return -EIO;
     if (graphics_active == 0 && old == 3) {
         text_segment = arena_alloc(&kernel_arena, 250, VIDEO_OWNER);
         if (text_segment == 0)

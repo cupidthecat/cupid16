@@ -116,6 +116,30 @@ def check_export(qemu, system, work, floppy, fat16, contents):
             assert extracted.read_bytes() == contents
 
 
+def check_safe_export(qemu, system, work, fixture):
+    session = work / "safe-session.img"
+    disk = make_disk(work, fixture, "safe-external.img")
+    shutil.copyfile(system, session)
+    with boot(qemu, session, system_writable=True, external_disk=(disk, GEOMETRY),
+              external_writable=True) as (serial, _):
+        read_console(serial, PROMPT)
+        assert command(serial, "fat put hd0:2 /etc/motd /CONSOLE.TXT") == b""
+        assert command(serial, "echo mode=safe > /etc/boot.conf") == b""
+    with disk.open("rb") as source:
+        source.seek(PARTITION_START * 512)
+        original = source.read(fixture.stat().st_size)
+    with boot(qemu, session, system_writable=True, external_disk=(disk, GEOMETRY),
+              external_writable=True) as (serial, _):
+        assert b"Safe mode." in read_console(serial, PROMPT)
+        assert command(serial, "fat cat hd0:2 /CONSOLE.TXT") == b"Welcome to Cupid16.\r\n"
+        assert command(serial, "fat put hd0:2 /etc/motd /BLOCKED.TXT") == (
+            b"fat: media or output I/O failed\r\n"
+        )
+    with disk.open("rb") as source:
+        source.seek(PARTITION_START * 512)
+        assert source.read(fixture.stat().st_size) == original
+
+
 def check_overlapping_partition(qemu, system, work, fixture):
     disk = make_disk(work, fixture, "overlapping.img")
     with disk.open("r+b") as handle:
@@ -207,6 +231,7 @@ def main():
         for system in args.systems:
             check_media(args.qemu, system, work, floppy, disk, cycle, contents.replace(b"\n", b"\r\n"))
             check_export(args.qemu, system, work, write12, write16, contents)
+            check_safe_export(args.qemu, system, work, write12)
         check_overlapping_partition(args.qemu, args.systems[0], work, write16)
         with boot(args.qemu, args.hard_disk, disk_geometry=HARD_DISK_GEOMETRY,
                   external_disk=(disk, GEOMETRY)) as (serial, _):

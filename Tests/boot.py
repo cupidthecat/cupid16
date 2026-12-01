@@ -48,7 +48,7 @@ def qmp(stream, execute, **arguments):
 @contextmanager
 def boot(qemu, image, data_image=None, data_writable=False, system_writable=False,
          disk_geometry=None, first_floppy=None, external_disk=None, external_writable=False,
-         second_serial=None):
+         second_serial=None, vga=None):
     with listen() as serial, listen() as monitor, TemporaryFile() as errors:
         system_read_only = "off" if system_writable else "on"
         args = [
@@ -56,6 +56,8 @@ def boot(qemu, image, data_image=None, data_writable=False, system_writable=Fals
             "-rtc", "base=2000-02-29T12:34:00,clock=vm",
             "-serial", qemu_address(serial), "-qmp", qemu_address(monitor),
         ]
+        if vga is not None:
+            args.extend(["-vga", vga])
         if second_serial is not None:
             args.extend(["-serial", qemu_address(second_serial)])
         boot_order = "a" if first_floppy or disk_geometry is None else "c"
@@ -763,7 +765,7 @@ def check_startup_modes(qemu, nasm, work, image, shell, disk_geometry=None):
     settings = work / "boot.conf"
     fixture = work / "startup.img"
     shell_prompt = b"sh$ "
-    invalid = b"Use mode=console or mode=recovery in /etc/boot.conf.\r\n"
+    invalid = b"Use mode=console, mode=desktop, mode=safe or mode=recovery in /etc/boot.conf.\r\n"
     builder = [sys.executable, "Tools/build_minix.py", "--nasm", nasm,
                "--kernel", str(image.with_name("kernel.bin")), "--program", str(shell), "/bin/sh"]
     if disk_geometry:
@@ -788,6 +790,8 @@ def check_startup_modes(qemu, nasm, work, image, shell, disk_geometry=None):
         (b"mode=recovery\r\n", b"Recovery selected in /etc/boot.conf.\r\n"),
         (b"mode=bad\n", invalid),
         (b"mode=console\0", invalid),
+        (b"mode=desktop\nmode=safe\n", invalid),
+        (b"mode=safe\0", invalid),
         (b"mode=console" + b" " * 20 + b"x", invalid),
     ):
         settings.write_bytes(content)

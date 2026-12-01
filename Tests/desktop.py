@@ -2,10 +2,14 @@
 
 import argparse
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 
-from boot import PROMPT as MONITOR_PROMPT, boot, check_stack, listen, read_console, type_keys
+from boot import HARD_DISK_GEOMETRY, PROMPT as MONITOR_PROMPT
+from boot import boot, check_stack, listen, read_console, type_keys
 from video import dump
 
 PROMPT = b"sh$ "
@@ -65,6 +69,67 @@ def check(qemu, system, screenshot):
         read_console(serial, PROMPT)
         serial.sendall(b"pwd\r")
         assert read_console(serial, PROMPT) == b"pwd\r\n/\r\n" + PROMPT
+
+
+def build_session(nasm, image, work, mode, desktop, disk_geometry):
+    settings = work / "boot.conf"
+    settings.write_bytes(b"mode=" + mode + b"\r\n")
+    fixture = work / "desktop-session.img"
+    builder = [
+        sys.executable, "Tools/build_minix.py", "--nasm", nasm,
+        "--kernel", image.with_name("kernel.bin"),
+        "--file", settings, "/etc/boot.conf",
+        "--program", "out/apps/sh", "/bin/sh",
+    ]
+    if disk_geometry:
+        builder.append("--hard-disk")
+    if desktop:
+        builder.extend(["--program", desktop, "/bin/desktop"])
+    subprocess.run([*builder, fixture], check=True)
+    return fixture
+
+
+def check_startup(qemu, nasm, image, work, disk_geometry):
+    screenshot = work / "desktop.ppm"
+    fixture = work / "writable-startup.img"
+    shutil.copyfile(image, fixture)
+    with boot(qemu, fixture, disk_geometry=disk_geometry, system_writable=True) as (serial, monitor):
+        expect_pixels(monitor, screenshot, {(200, 86): CYAN, (500, 55): GRAY})
+        type_keys(monitor, "esc")
+        assert read_console(serial, PROMPT).endswith(b"Exit 0\r\n" + PROMPT)
+        serial.sendall(b"echo ready > /tmp/session\r")
+        assert read_console(serial, PROMPT) == b"echo ready > /tmp/session\r\n" + PROMPT
+
+    with boot(qemu, fixture, disk_geometry=disk_geometry, vga="none") as (serial, _):
+        assert read_console(serial, PROMPT).endswith(
+            b"desktop: cannot acquire the VGA display\r\nExit 1\r\n" + PROMPT
+        )
+
+    fixture = build_session(nasm, image, work, b"desktop", None, disk_geometry)
+    with boot(qemu, fixture, disk_geometry=disk_geometry) as (serial, _):
+        assert read_console(serial, PROMPT).endswith(b"Path not found.\r\n" + PROMPT)
+
+    fixture = build_session(nasm, image, work, b"safe", Path("out/apps/desktop"), disk_geometry)
+    original = fixture.read_bytes()
+    with boot(qemu, fixture, disk_geometry=disk_geometry, system_writable=True) as (serial, monitor):
+        assert read_console(serial, PROMPT).endswith(
+            b"Safe mode. The system volume is read-only.\r\n" + PROMPT
+        )
+        serial.sendall(b"echo forbidden > /tmp/blocked\r")
+        assert read_console(serial, PROMPT) == (
+            b"echo forbidden > /tmp/blocked\r\nsh: /tmp/blocked: cannot open stdout\r\n" + PROMPT
+        )
+        serial.sendall(b"desktop\r")
+        assert read_console(serial, PROMPT) == (
+            b"desktop\r\ndesktop: cannot acquire the VGA display\r\n" + PROMPT
+        )
+        serial.sendall(b"exit 0\r")
+        assert read_console(serial, MONITOR_PROMPT).endswith(b"Exit 0\r\n" + MONITOR_PROMPT)
+        serial.sendall(b"run /bin/desktop\r")
+        expect_pixels(monitor, screenshot, {(200, 86): CYAN})
+        type_keys(monitor, "esc")
+        assert read_console(serial, MONITOR_PROMPT).endswith(b"Exit 0\r\n" + MONITOR_PROMPT)
+    assert fixture.read_bytes() == original
 
 
 class SerialPointer:
@@ -142,7 +207,10 @@ def check_pointer(qemu, system, screenshot):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--nasm", default="nasm")
     parser.add_argument("--qemu", default="qemu-system-i386")
+    parser.add_argument("--startup-floppy", type=Path, action="append", default=[])
+    parser.add_argument("--startup-hard-disk", type=Path, action="append", default=[])
     parser.add_argument("systems", type=Path, nargs="+")
     args = parser.parse_args()
     with TemporaryDirectory() as temporary:
@@ -150,6 +218,12 @@ def main():
         for image in args.systems:
             check(args.qemu, image, screenshot)
             check_pointer(args.qemu, image, screenshot)
+        for image in args.startup_floppy:
+            check_startup(args.qemu, args.nasm, image, screenshot.parent, None)
+        for image in args.startup_hard_disk:
+            check_startup(args.qemu, args.nasm, image, screenshot.parent, HARD_DISK_GEOMETRY)
+    if args.startup_floppy or args.startup_hard_disk:
+        print("Desktop startup, console fallback and safe-mode restrictions passed.")
     print("Desktop keyboard, serial pointer, window capture and MINIX preview passed.")
 
 

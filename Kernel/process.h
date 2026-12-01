@@ -23,9 +23,11 @@
  *     process.
  * @param[in] scratch Kernel transfer buffer of at least 512 bytes, borrowed
  *     until return.
+ * @param[in] safe Nonzero to disable graphics and media writes for the group.
  * @return Exit status of the original program.
  */
-uint16_t process_run(struct vfs_table *table, const struct exec_image *image, uint8_t *scratch);
+uint16_t process_run(struct vfs_table *table, const struct exec_image *image, uint8_t *scratch,
+                     uint16_t safe);
 
 /**
  * @brief Save the interrupted application's frame and select the next ready

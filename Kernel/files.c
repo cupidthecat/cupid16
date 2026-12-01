@@ -523,6 +523,13 @@ void filesystem_close(const char *text)
     report_vfs_status(vfs_close(&open_files, (uint16_t)descriptor));
 }
 
+/** @brief Access requested for a foreground program and its children. */
+enum launch_mode {
+    LAUNCH_READ_ONLY,  ///< The selected volume provides reads.
+    LAUNCH_READ_WRITE, ///< The selected volume provides reads and writes.
+    LAUNCH_SAFE,       ///< Read-only boot volume without graphics or media writes.
+};
+
 /**
  * @brief Run a command on the selected volume and report its exit status.
  *
@@ -532,9 +539,10 @@ void filesystem_close(const char *text)
  * @param[in] argv Array of argc argument strings. The first is an absolute
  *     program pathname.
  * @param[in] argc Number of argument strings, including the program name.
- * @param[in] writable Nonzero to request a writable temporary mount.
+ * @param[in] launch Mount and device settings for this process group.
  */
-static void run_program(const char *const *argv, uint16_t argc, uint16_t writable) {
+static void run_program(const char *const *argv, uint16_t argc, enum launch_mode launch) {
+    uint16_t writable = launch == LAUNCH_READ_WRITE;
     uint16_t descriptor;
     uint16_t exit_status;
     uint16_t temporary = open_files.driver == 0;
@@ -555,7 +563,8 @@ static void run_program(const char *const *argv, uint16_t argc, uint16_t writabl
     }
     open_status = vfs_open(&open_files, argv[0], &descriptor);
     if (open_status == VFS_OK) {
-        status = exec_foreground(&open_files, descriptor, argc, argv, &exit_status);
+        status = exec_foreground(&open_files, descriptor, argc, argv, launch == LAUNCH_SAFE,
+                                 &exit_status);
         vfs_close(&open_files, descriptor);
         power_apply();
         switch (status) {
@@ -616,19 +625,24 @@ void filesystem_run(char *text, uint16_t writable) {
             }
         }
     }
-    run_program(argv, argc, writable);
+    run_program(argv, argc, writable ? LAUNCH_READ_WRITE : LAUNCH_READ_ONLY);
 }
 
-/**
- * @brief Decide whether to start the shell from /etc/boot.conf.
- *
- * @return One for console mode or a missing file. Zero if recovery was
- *     selected or the configuration could not be read or parsed.
- */
-static uint16_t start_console(void) {
+/** @brief Startup sessions selected by the installed configuration. */
+enum boot_session {
+    BOOT_RECOVERY, ///< Return to the kernel monitor.
+    BOOT_CONSOLE,  ///< Start the native shell.
+    BOOT_DESKTOP,  ///< Start the desktop, then the native shell.
+    BOOT_SAFE,     ///< Start the native shell with restricted device access.
+};
+
+/** @brief Read the requested session from /etc/boot.conf. */
+static enum boot_session configured_session(void) {
     static const char startup[] = "/etc/boot.conf";
     static const char console[] = "mode=console";
+    static const char desktop[] = "mode=desktop";
     static const char recovery[] = "mode=recovery";
+    static const char safe[] = "mode=safe";
     uint16_t descriptor;
     uint16_t count;
     enum minix_status mounted = mount_data(0);
@@ -636,12 +650,12 @@ static uint16_t start_console(void) {
 
     if (mounted != MINIX_OK) {
         report_status(mounted);
-        return 0;
+        return BOOT_RECOVERY;
     }
     status = vfs_open(&open_files, startup, &descriptor);
     if (status == VFS_NOT_FOUND) {
         vfs_unmount(&open_files);
-        return 1;
+        return BOOT_CONSOLE;
     }
     if (status == VFS_OK) {
         status = vfs_read(&open_files, descriptor, file_buffer, sizeof recovery + 2u, &count);
@@ -650,40 +664,47 @@ static uint16_t start_console(void) {
     vfs_unmount(&open_files);
     if (status != VFS_OK && status != VFS_END) {
         report_vfs_status(status);
-        return 0;
+        return BOOT_RECOVERY;
     }
 
     if (status == VFS_OK) {
         if (count != 0 && file_buffer[count - 1] == '\n') {
             --count;
-            if (count != 0 && file_buffer[count - 1] == '\r') {
+            if (count != 0 && file_buffer[count - 1] == '\r')
                 --count;
-            }
         }
         // Check the length so a truncated line or embedded NUL cannot match.
         file_buffer[count] = 0;
-        if (count == sizeof console - 1u && same_word((const char *)file_buffer, console)) {
-            return 1;
-        }
+        if (count == sizeof console - 1u && same_word((const char *)file_buffer, console))
+            return BOOT_CONSOLE;
+        if (count == sizeof desktop - 1u && same_word((const char *)file_buffer, desktop))
+            return BOOT_DESKTOP;
+        if (count == sizeof safe - 1u && same_word((const char *)file_buffer, safe))
+            return BOOT_SAFE;
         if (count == sizeof recovery - 1u && same_word((const char *)file_buffer, recovery)) {
             print("Recovery selected in /etc/boot.conf.\r\n");
-            return 0;
+            return BOOT_RECOVERY;
         }
     }
-    print("Use mode=console or mode=recovery in /etc/boot.conf.\r\n");
-    return 0;
+    print("Use mode=console, mode=desktop, mode=safe or mode=recovery in /etc/boot.conf.\r\n");
+    return BOOT_RECOVERY;
 }
 
-/**
- * @brief Start the interactive shell with writable access to the boot volume.
- *
- * The caller resumes the monitor after an exit or any launch failure.
- */
+/** @brief Start the configured session after the keyboard recovery check. */
 void filesystem_start(void) {
-    const char *const argv[] = {"/bin/sh"};
+    const char *const shell[] = {"/bin/sh"};
+    const char *const desktop[] = {"/bin/desktop"};
+    enum boot_session session = configured_session();
 
-    if (start_console()) {
-        run_program(argv, 1, 1);
+    if (session == BOOT_RECOVERY)
+        return;
+    if (session == BOOT_DESKTOP)
+        run_program(desktop, 1, LAUNCH_READ_WRITE);
+    if (session == BOOT_SAFE) {
+        print("Safe mode. The system volume is read-only.\r\n");
+        run_program(shell, 1, LAUNCH_SAFE);
+    } else {
+        run_program(shell, 1, LAUNCH_READ_WRITE);
     }
 }
 

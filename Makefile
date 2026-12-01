@@ -12,12 +12,15 @@ AR16 ?= ia16-elf-ar
 HOST_CC ?= cc
 NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch fat desktop
 NATIVE_BINARIES := $(addprefix out/apps/,$(NATIVE_PROGRAMS))
+SYSTEM_PROGRAMS := $(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app))
+SYSTEM_IMAGE_INPUTS := Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py \
+                       Installed/etc/motd $(NATIVE_BINARIES) Makefile
 
 include SDK/target.mk
 KERNEL_CFLAGS := $(TARGET_CFLAGS) -I Kernel -I FileSystems
 APP_CFLAGS := $(TARGET_CFLAGS) -I LibC/include
 
-.PHONY: all image release debug sdk apps system test run run-system run-system-legacy hard-disk run-hard-disk
+.PHONY: all image release debug sdk apps system desktop-system test run run-system run-system-legacy hard-disk run-hard-disk
 
 all: release
 image: release
@@ -36,22 +39,28 @@ $(SDK_ARCHIVE): out/sdk/crt0.o out/sdk/libc.a $(SDK_HEADERS) LibC/include LibC/i
 apps: $(NATIVE_BINARIES)
 system: release out/release/system.img out/system/root.img
 hard-disk: out/release/hard-disk.img
+desktop-system: out/release/desktop-system.img out/release/desktop-hard-disk.img
 
 out/system/root.img: Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) Makefile
 	$(PYTHON) Tools/build_minix.py --file Installed/etc/motd /etc/motd \
-		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
+		$(SYSTEM_PROGRAMS) $@
 
-out/%/system.img: out/%/kernel.bin Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py \
-                  Installed/etc/motd Installed/etc/boot.conf $(NATIVE_BINARIES) Makefile
-	$(PYTHON) Tools/build_minix.py --nasm "$(NASM)" --kernel $< \
-		--file Installed/etc/motd /etc/motd --file Installed/etc/boot.conf /etc/boot.conf \
-		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
+define build_system_image
+$(PYTHON) Tools/build_minix.py --nasm "$(NASM)" $(1) --kernel $< \
+	--file Installed/etc/motd /etc/motd --file $(2) /etc/boot.conf $(SYSTEM_PROGRAMS) $@
+endef
 
-out/%/hard-disk.img: out/%/kernel.bin Boot/mbr.asm Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py \
-                  Installed/etc/motd Installed/etc/boot.conf $(NATIVE_BINARIES) Makefile
-	$(PYTHON) Tools/build_minix.py --nasm "$(NASM)" --hard-disk --kernel $< \
-		--file Installed/etc/motd /etc/motd --file Installed/etc/boot.conf /etc/boot.conf \
-		$(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app)) $@
+out/%/system.img: out/%/kernel.bin $(SYSTEM_IMAGE_INPUTS) Installed/etc/boot.conf
+	$(call build_system_image,,Installed/etc/boot.conf)
+
+out/%/hard-disk.img: out/%/kernel.bin Boot/mbr.asm $(SYSTEM_IMAGE_INPUTS) Installed/etc/boot.conf
+	$(call build_system_image,--hard-disk,Installed/etc/boot.conf)
+
+out/%/desktop-system.img: out/%/kernel.bin $(SYSTEM_IMAGE_INPUTS) Installed/etc/boot-desktop.conf
+	$(call build_system_image,,Installed/etc/boot-desktop.conf)
+
+out/%/desktop-hard-disk.img: out/%/kernel.bin Boot/mbr.asm $(SYSTEM_IMAGE_INPUTS) Installed/etc/boot-desktop.conf
+	$(call build_system_image,--hard-disk,Installed/etc/boot-desktop.conf)
 
 out/system/hard-disk-session.img: | out/release/hard-disk.img
 	$(PYTHON) -c "from pathlib import Path; from shutil import copyfile; Path('$(@D)').mkdir(parents=True, exist_ok=True); copyfile('$|', '$@')"
@@ -283,14 +292,18 @@ audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUD
 	$(PYTHON) Tools/audit_cpu.py --nasm "$(NASM)" --ar "$(AR16)" --build out/debug --build out/release \
 		--startup out/sdk/crt0.o --library out/sdk/libc.a $(NATIVE_BINARIES) $(AUDIT_PROBES)
 
-test: audit out/host/rtc-test out/host/minix-test out/host/fat-write-test out/host/graphics-test out/host/mouse-test
+test: audit desktop-system out/debug/desktop-system.img out/debug/desktop-hard-disk.img \
+      out/host/rtc-test out/host/minix-test out/host/fat-write-test out/host/graphics-test out/host/mouse-test
 	out/host/rtc-test
 	out/host/graphics-test
 	out/host/mouse-test
 	$(PYTHON) Tests/font_resource.py
 	$(PYTHON) Tests/video.py --qemu "$(QEMU)" --program out/host/video-app.aout \
 		out/release/cupid16.img out/debug/cupid16.img
-	$(PYTHON) Tests/desktop.py --qemu "$(QEMU)" out/release/system.img out/debug/system.img
+	$(PYTHON) Tests/desktop.py --nasm "$(NASM)" --qemu "$(QEMU)" \
+		--startup-floppy out/release/desktop-system.img --startup-floppy out/debug/desktop-system.img \
+		--startup-hard-disk out/release/desktop-hard-disk.img --startup-hard-disk out/debug/desktop-hard-disk.img \
+		out/release/system.img out/debug/system.img
 	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \
 		out/release/system.img out/debug/system.img
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
