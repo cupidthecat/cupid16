@@ -13,6 +13,7 @@
 #define EBADF 9
 #define ENOMEM 12
 #define EFAULT 14
+#define EBUSY 16
 #define EEXIST 17
 #define ENOTDIR 20
 #define EISDIR 21
@@ -23,9 +24,11 @@
 #define ENOSPC 28
 #define ESPIPE 29
 #define EROFS 30
+#define EMLINK 31
 #define ERANGE 34
 #define ENAMETOOLONG 36
 #define ENOSYS 38
+#define ENOTEMPTY 39
 
 #define OPEN_NOCTTY 0400u
 #define OPEN_NONBLOCK 04000u
@@ -260,6 +263,14 @@ static int16_t vfs_error(enum vfs_status status)
         return -EEXIST;
     case VFS_SHORT_BUFFER:
         return -ERANGE;
+    case VFS_INVALID:
+        return -EINVAL;
+    case VFS_BUSY:
+        return -EBUSY;
+    case VFS_NOT_EMPTY:
+        return -ENOTEMPTY;
+    case VFS_TOO_MANY_LINKS:
+        return -EMLINK;
     default:
         return -EIO;
     }
@@ -387,6 +398,41 @@ static int16_t change_dir(uint16_t offset, uint16_t segment)
         return result;
     }
     status = vfs_chdir(&files[0], &syscall_active->cwd, path);
+    return status == VFS_OK ? 0 : vfs_error(status);
+}
+
+/**
+ * @brief Checks foreground references outside the table used for removal.
+ * @param[in] inode Directory inode on the foreground volume.
+ * @return Nonzero if a live process uses or has opened the directory.
+ */
+static int directory_busy(uint16_t inode)
+{
+    unsigned table;
+
+    if (process_uses_directory(inode)) {
+        return 1;
+    }
+    for (table = 1; table < PROCESS_LIMIT; ++table) {
+        if (vfs_is_open(&files[table], inode)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int16_t mutate_directory(uint16_t offset, uint16_t mode, uint16_t segment, int remove)
+{
+    const char *path;
+    int16_t result = copy_path(segment, offset, &path);
+    uint16_t cwd = syscall_active->cwd;
+    enum vfs_status status;
+
+    if (result < 0) {
+        return result;
+    }
+    status = remove ? vfs_rmdir(&files[0], cwd, path, directory_busy) :
+                      vfs_mkdir(&files[0], cwd, path, mode);
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -639,6 +685,10 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 36:
         /* Floppy writes complete synchronously. */
         return 0;
+    case 39:
+        return mutate_directory(bx, cx, ds, 0);
+    case 40:
+        return mutate_directory(bx, 0, ds, 1);
     case 41:
         return duplicate(bx, 0, 0);
     case 42:

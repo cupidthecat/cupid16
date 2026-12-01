@@ -24,7 +24,7 @@ exit 7"""
 
 def image(application=None, file_application=None, native_cat=None, libc_application=None,
           pipe_application=None, native_sh=None, write_application=None, native_ls=None,
-          dir_application=None):
+          dir_application=None, native_mkdir=None, native_rmdir=None):
     disk = bytearray(ZONES * BLOCK)
     struct.pack_into("<6HI2H", disk, BLOCK, INODES, ZONES, 1, 1, FIRST_DATA, 0,
                      (7 + 512 + 512 * 512) * BLOCK, 0x138F, 1)
@@ -103,6 +103,12 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
     if native_ls is not None:
         regular_file(32, 163, 0o100755, native_ls)
         binaries.append((32, "ls"))
+    if native_mkdir is not None:
+        regular_file(40, 183, 0o100755, native_mkdir)
+        binaries.append((40, "mkdir"))
+    if native_rmdir is not None:
+        regular_file(41, 190, 0o100755, native_rmdir)
+        binaries.append((41, "rmdir"))
     has_bin = len(binaries) > 2
     if has_bin:
         directory(21, 67, 2, binaries)
@@ -186,8 +192,10 @@ if __name__ == "__main__":
     parser.add_argument("--write-app", type=Path)
     parser.add_argument("--ls", type=Path)
     parser.add_argument("--dir-app", type=Path)
+    parser.add_argument("--mkdir", type=Path)
+    parser.add_argument("--rmdir", type=Path)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     sources = (args.app, args.file_app, args.cat, args.libc_app, args.pipe_app, args.sh,
-               args.write_app, args.ls, args.dir_app)
+               args.write_app, args.ls, args.dir_app, args.mkdir, args.rmdir)
     args.output.write_bytes(image(*(path.read_bytes() if path is not None else None for path in sources)))

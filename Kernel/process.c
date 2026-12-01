@@ -49,6 +49,18 @@ static int is_live(const struct process *process)
     return process->state != PROCESS_FREE && process->state != PROCESS_ZOMBIE;
 }
 
+int process_uses_directory(uint16_t inode)
+{
+    unsigned slot;
+
+    for (slot = 0; slot < PROCESS_LIMIT; ++slot) {
+        if (is_live(&processes[slot]) && processes[slot].calls.cwd == inode) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static struct process *find_process(int16_t pid)
 {
     unsigned slot;

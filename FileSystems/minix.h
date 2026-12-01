@@ -21,6 +21,11 @@ enum minix_status {
     MINIX_UNCLEAN,
     MINIX_NO_SPACE,
     MINIX_LIMIT,
+    MINIX_EXISTS,
+    MINIX_INVALID,
+    MINIX_BUSY,
+    MINIX_NOT_EMPTY,
+    MINIX_TOO_MANY_LINKS,
 };
 
 typedef uint16_t (*minix_sector_reader)(uint16_t sector, void *destination);
@@ -31,6 +36,7 @@ struct minix_inode {
     uint16_t mode;
     uint32_t size;
     uint16_t zones[9];
+    uint8_t links; /**< Number of on-disk directory references. */
 };
 
 struct minix_volume {

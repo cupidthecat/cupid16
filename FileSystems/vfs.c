@@ -92,6 +92,44 @@ enum vfs_status vfs_getcwd(struct vfs_table *table, uint16_t cwd, char *path, ui
     return table->driver != 0 ? table->driver->getcwd(table->volume, cwd, path, size) : VFS_UNMOUNTED;
 }
 
+enum vfs_status vfs_mkdir(struct vfs_table *table, uint16_t cwd, const char *path, uint16_t mode)
+{
+    return table->driver != 0 ? table->driver->mkdir(table->volume, cwd, path, mode) : VFS_UNMOUNTED;
+}
+
+/** @brief Holds the local table and the check for outside references during removal. */
+struct directory_use {
+    const struct vfs_table *table; /**< Table that requested the removal. */
+    vfs_inode_busy busy;          /**< Optional check for references outside the table. */
+};
+
+static int directory_in_use(const void *context, uint16_t inode)
+{
+    const struct directory_use *use = context;
+
+    return vfs_is_open(use->table, inode) || (use->busy != 0 && use->busy(inode));
+}
+
+enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *path, vfs_inode_busy busy)
+{
+    const struct directory_use use = {table, busy};
+
+    return table->driver != 0 ?
+           table->driver->rmdir(table->volume, cwd, path, directory_in_use, &use) : VFS_UNMOUNTED;
+}
+
+int vfs_is_open(const struct vfs_table *table, uint16_t inode)
+{
+    unsigned index;
+
+    for (index = 0; index < VFS_DESCRIPTOR_COUNT; ++index) {
+        if (table->files[index].used && table->files[index].number == inode) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 enum vfs_status vfs_next(struct vfs_table *table, uint16_t descriptor, struct vfs_dirent *entry)
 {
     struct vfs_descriptor *file = file_at(table, descriptor);

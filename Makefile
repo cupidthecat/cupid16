@@ -22,7 +22,7 @@ image: release
 release: out/release/cupid16.img
 debug: out/debug/cupid16.img
 sdk: out/sdk/crt0.o out/sdk/libc.a
-apps: out/apps/cat out/apps/sh out/apps/ls
+apps: out/apps/cat out/apps/sh out/apps/ls out/apps/mkdir out/apps/rmdir
 
 out/release/entry.o: DEBUG_BUILD := 0
 out/debug/entry.o: DEBUG_BUILD := 1
@@ -114,6 +114,11 @@ out/apps/cat.o out/apps/ls.o: out/apps/%.o: Apps/%.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
+out/apps/rmdir.o: DIRECTORY_FLAGS := -DREMOVE_DIRECTORY
+out/apps/mkdir.o out/apps/rmdir.o: Apps/directory.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) $(DIRECTORY_FLAGS) -MMD -MP -c -o $@ $<
+
 out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o: out/apps/sh-%.o: Apps/Shell/%.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
@@ -134,13 +139,13 @@ out/host/dir-app.o: Tests/dir_app.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/apps/cat.elf out/apps/ls.elf out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+out/apps/cat.elf out/apps/ls.elf out/apps/mkdir.elf out/apps/rmdir.elf out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
 out/apps/sh.elf: out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
-out/apps/cat out/apps/sh out/apps/ls: %: %.elf Tools/build_aout.py
+out/apps/cat out/apps/sh out/apps/ls out/apps/mkdir out/apps/rmdir: %: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
 out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout: %.aout: %.elf Tools/build_aout.py
@@ -162,7 +167,7 @@ test: release debug apps out/host/minix-test out/host/app.aout out/host/file-app
 	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
 		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat --sh out/apps/sh --ls out/apps/ls \
 		--libc-app out/host/libc-app.aout --pipe-app out/host/pipe-app.aout --write-app out/host/write-app.aout \
-		--dir-app out/host/dir-app.aout \
+		--dir-app out/host/dir-app.aout --mkdir out/apps/mkdir --rmdir out/apps/rmdir \
 		out/release/cupid16.img out/debug/cupid16.img
 
 run: release

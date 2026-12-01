@@ -40,7 +40,7 @@ The console can create and append to regular files through direct, single-indire
 
 The VFS keeps a volume driver separate from the descriptor table. Each open description owns a 32-bit position. Directory iteration advances that position by entries, and `ls` reads entries through libc. The process record holds its working directory, which survives `execve` and is copied by `fork`. To recover the path, the MINIX driver walks up through parent entries and finds each child's name in its parent. Console mounts are read-only and can be released after all descriptors are closed.
 
-Each foreground application starts with its own descriptor table. Its read-only file handles share the mounted volume and keep their own positions. Exit closes them without changing the console's descriptors. Application file writes and filesystem repair are pending.
+Each foreground application starts with its own descriptor table. Its file handles share the mounted volume and keep their own positions. A launch with `runw` can open writable handles when the volume is clean. Exit closes the application's handles. Filesystem repair requires a separate checker.
 
 `dup` and `dup2` create another reference to the same terminal, open-file position, or pipe endpoint. Each pipe has an 80-byte circular buffer. A blocked read or write parks the caller's frame and saves its transfer progress. Reads, writes, and closes service waiting operations before returning. Closing the last writer lets readers drain the buffer and then see EOF.
 
@@ -59,6 +59,8 @@ The program break starts at an even offset after data and BSS. The kernel keeps 
 The native shell parses console and script input in user space. It runs external commands through `fork`, `execve`, and `waitpid`, and connects pipeline stages through ordinary file descriptors. A builtin that changes shell state runs in the shell process when used as a standalone command. Pipeline stages run in separate processes and close unused descriptors before executing.
 
 The file table holds access flags and positions on open descriptions. Duplicated descriptors share a position, and independent opens share the current on-disk file length. MINIX writes publish replacement zones through the inode before freeing the old zones. Truncation publishes the empty inode before freeing its direct and indirect zones. An interrupted mutation leaves the volume marked for checking.
+
+Directory creation initializes the new inode and its `.` and `..` entries before adding its name to the parent. It adds a link to the parent for the child's `..` entry. Removal checks that the directory is empty and that no process holds it open or uses it as its working directory. The driver clears the parent's entry before freeing the child's inode and zones.
 
 The installed hierarchy uses `/boot`, `/bin`, `/sbin`, `/dev`, `/etc`, `/home`, `/lib`, `/mnt`, `/root`, `/tmp`, `/usr`, `/var`, and `/opt`. Add `/proc` when process reporting has a filesystem interface.
 

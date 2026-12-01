@@ -18,6 +18,13 @@ int16_t process_fork(uint16_t frame);
 /** Return the active PID and optionally report its parent PID. */
 int16_t process_id(uint16_t *parent);
 
+/**
+ * @brief Checks the working directories of live foreground processes.
+ * @param[in] inode Directory inode on the foreground volume.
+ * @return Nonzero if a live process uses the directory.
+ */
+int process_uses_directory(uint16_t inode);
+
 /** Wait for a matching child or report its exit status immediately. */
 int16_t process_wait(int16_t pid, uint16_t status, uint16_t options, uint16_t frame);
 

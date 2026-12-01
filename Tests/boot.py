@@ -520,6 +520,50 @@ def check_native_writes(qemu, boot_image, work, native_cat, native_sh, write_app
         )
 
 
+def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, native_mkdir,
+                              native_rmdir, dir_application):
+    disk = work / "directories.img"
+    disk.write_bytes(minix_image.image(native_sh=native_sh, native_ls=native_ls,
+                                       dir_application=dir_application, native_mkdir=native_mkdir,
+                                       native_rmdir=native_rmdir))
+    shell_prompt = b"sh$ "
+    with boot(qemu, boot_image, disk, data_writable=True) as (serial, _):
+        read_prompt(serial)
+        arena = command(serial, "arena")
+        assert command(serial, "run /bin/mkdir /locked") == (
+            b"run /bin/mkdir /locked\r\nmkdir: /locked: read-only filesystem\r\nExit 1\r\n" + PROMPT
+        )
+        assert command(serial, "run /bin/mkdir -p /etc") == b"run /bin/mkdir -p /etc\r\nExit 0\r\n" + PROMPT
+        assert command(serial, "runw /dir-check mutate") == (
+            b"runw /dir-check mutate\r\nDirectory mutations passed\r\nExit 0\r\n" + PROMPT
+        )
+        serial.sendall(b"runw /bin/sh\r")
+        assert read_console(serial, shell_prompt) == b"runw /bin/sh\r\n" + shell_prompt
+        cases = (
+            (b"mkdir -p -m 0750 /project/cache/staging/", b""),
+            (b"rmdir /project || echo $?", b"rmdir: /project: directory not empty\r\n1\r\n"),
+            (b"cd /project/cache; rmdir ../cache || pwd",
+             b"rmdir: ../cache: directory in use\r\n/project/cache\r\n"),
+            (b"cd /; rmdir -p /project/cache/staging", b""),
+            (b"ls -d project || echo $?", b"ls: project: path not found\r\n1\r\n"),
+            (b"mkdir -p kept/sub; cd kept/sub; echo preserved > note", b""),
+            (b"mkdir -m 078 bad || echo $?", b"usage: mkdir [-p] [-m octal-mode] directory ...\r\n2\r\n"),
+            (b"cd /; mkdir -- -dir; rmdir -- -dir", b""),
+        )
+        for line, result in cases:
+            serial.sendall(line + b"\r")
+            actual = read_console(serial, shell_prompt)
+            assert actual == line + b"\r\n" + result + shell_prompt, actual
+        serial.sendall(b"exit\r")
+        assert read_prompt(serial) == b"exit\r\nExit 0\r\n" + PROMPT
+        assert command(serial, "arena") == arena
+    with boot(qemu, boot_image, disk) as (serial, _):
+        read_prompt(serial)
+        assert command(serial, "run /bin/ls /kept") == b"run /bin/ls /kept\r\nsub\r\nExit 0\r\n" + PROMPT
+        assert command(serial, "cat /kept/sub/note") == b"cat /kept/sub/note\r\npreserved\r\n" + PROMPT
+        assert command(serial, "run /bin/ls -d /project").endswith(b"Exit 1\r\n" + PROMPT)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nasm", required=True)
@@ -534,6 +578,8 @@ def main():
     parser.add_argument("--ls", type=Path, required=True)
     parser.add_argument("--write-app", type=Path, required=True)
     parser.add_argument("--dir-app", type=Path, required=True)
+    parser.add_argument("--mkdir", type=Path, required=True)
+    parser.add_argument("--rmdir", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -561,6 +607,11 @@ def main():
         check_native_writes(args.qemu, args.release, work, args.cat.read_bytes(),
                             args.sh.read_bytes(), args.write_app.read_bytes())
         print("Native file writes, shell output redirection, and reboot persistence passed")
+        for image in (args.release, args.debug):
+            check_directory_mutations(args.qemu, image, work, args.sh.read_bytes(),
+                                      args.ls.read_bytes(), args.mkdir.read_bytes(), args.rmdir.read_bytes(),
+                                      args.dir_app.read_bytes())
+        print("Native mkdir, rmdir, in-use directory checks, and reboot persistence passed in both builds")
 
 
 if __name__ == "__main__":

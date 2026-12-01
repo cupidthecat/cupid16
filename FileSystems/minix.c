@@ -3,6 +3,11 @@
 #define SECTOR_BYTES 512u
 #define INODE_BYTES 32u
 #define DIR_ENTRY_BYTES 32u
+/**
+ * @def LINK_MAX
+ * @brief Maximum link count for a MINIX V1 inode.
+ */
+#define LINK_MAX 250u
 #define INODES_PER_BLOCK (MINIX_BLOCK_SIZE / INODE_BYTES)
 #define BITS_PER_SECTOR (SECTOR_BYTES * 8u)
 #define BITS_PER_BLOCK (MINIX_BLOCK_SIZE * 8u)
@@ -136,10 +141,11 @@ static enum minix_status load_inode(struct minix_volume *volume, uint16_t number
     bytes = volume->buffer + (number % INODES_PER_BLOCK) * INODE_BYTES;
     inode->mode = word_at(bytes);
     inode->size = long_at(bytes + 4);
+    inode->links = bytes[13];
     for (index = 0; index < 9; ++index) {
         inode->zones[index] = word_at(bytes + 14 + index * 2u);
     }
-    return bytes[13] != 0 && inode->size <= volume->max_size ? MINIX_OK : MINIX_CORRUPT;
+    return inode->links != 0 && inode->size <= volume->max_size ? MINIX_OK : MINIX_CORRUPT;
 }
 
 static enum minix_status load_zone(struct minix_volume *volume, uint16_t zone)
@@ -311,13 +317,19 @@ enum minix_status minix_next(struct minix_volume *volume,
 }
 
 /**
- * Find a child and, if requested, the first slot available for insertion.
- * @param vacant Receives the first unused slot or the directory size.
+ * @brief Finds a child or a place to insert it.
+ * @param[in,out] volume Mounted filesystem and its scratch buffer.
+ * @param[in] directory Parent inode to search.
+ * @param[in] name Name bytes to match.
+ * @param[in] length Number of bytes in the name.
+ * @param[out] number Inode number on a match.
+ * @param[out] slot Optional offset of the match or first available slot.
+ * @return MINIX_OK on a match, MINIX_MISSING if absent, or a read error.
  */
 static enum minix_status find_child(struct minix_volume *volume,
                                     const struct minix_inode *directory,
                                     const char *name, uint16_t length,
-                                    uint16_t *number, uint32_t *vacant)
+                                    uint16_t *number, uint32_t *slot)
 {
     struct vfs_dirent entry;
     uint32_t position = 0;
@@ -325,15 +337,15 @@ static enum minix_status find_child(struct minix_volume *volume,
     uint16_t index;
     enum minix_status status;
 
-    if (vacant != 0) {
-        *vacant = directory->size;
+    if (slot != 0) {
+        *slot = directory->size;
     }
     for (;;) {
         before = position;
         status = minix_next(volume, directory, &position, &entry);
-        if (vacant != 0 && *vacant == directory->size && before < directory->size &&
+        if (slot != 0 && *slot == directory->size && before < directory->size &&
             (status == MINIX_END || position - before > DIR_ENTRY_BYTES)) {
-            *vacant = before;
+            *slot = before;
         }
         if (status != MINIX_OK) {
             return status == MINIX_END ? MINIX_MISSING : status;
@@ -341,17 +353,31 @@ static enum minix_status find_child(struct minix_volume *volume,
         for (index = 0; index < length && name[index] == entry.name[index]; ++index) {
         }
         if (index == length && entry.name[index] == 0) {
+            if (slot != 0) {
+                *slot = entry.offset;
+            }
             *number = entry.inode;
             return MINIX_OK;
         }
     }
 }
 
+/** @brief Path component borrowed from the caller's string. */
+struct minix_name {
+    const char *text; /**< Start of the component. */
+    uint16_t length;  /**< Bytes before the next slash or terminator. */
+};
+
+static int dot_name(const char *name, uint16_t length)
+{
+    return name[0] == '.' && (length == 1 || (length == 2 && name[1] == '.'));
+}
+
 /** Resolve a path or stop at its parent and return the final component. */
 static enum minix_status lookup_path(struct minix_volume *volume, uint16_t cwd, const char *path,
-                                     struct minix_inode *inode, const char **leaf)
+                                     struct minix_inode *inode, struct minix_name *leaf)
 {
-    const char *name;
+    const char *name, *rest;
     uint16_t length;
     uint16_t number;
     enum minix_status status;
@@ -374,7 +400,10 @@ static enum minix_status lookup_path(struct minix_volume *volume, uint16_t cwd, 
             if ((inode->mode & MODE_TYPE) != MODE_DIRECTORY) {
                 return MINIX_NOT_DIRECTORY;
             }
-            return leaf == 0 ? MINIX_OK : MINIX_PATH;
+            if (leaf != 0) {
+                *leaf = (struct minix_name){path, 0};
+            }
+            return MINIX_OK;
         }
         name = path;
         length = 0;
@@ -384,9 +413,13 @@ static enum minix_status lookup_path(struct minix_volume *volume, uint16_t cwd, 
             }
             ++path;
         }
-        if (leaf != 0 && *path == 0) {
-            *leaf = name;
-            return (inode->mode & MODE_TYPE) == MODE_DIRECTORY ? MINIX_OK : MINIX_NOT_DIRECTORY;
+        if (leaf != 0) {
+            for (rest = path; *rest == '/'; ++rest) {
+            }
+            if (*rest == 0) {
+                *leaf = (struct minix_name){name, length};
+                return (inode->mode & MODE_TYPE) == MODE_DIRECTORY ? MINIX_OK : MINIX_NOT_DIRECTORY;
+            }
         }
         status = find_child(volume, inode, name, length, &number, 0);
         if (status == MINIX_OK) {
@@ -527,9 +560,9 @@ static enum minix_status save_inode(struct minix_volume *volume, const struct mi
         for (index = 0; index < INODE_BYTES; ++index) {
             bytes[index] = 0;
         }
-        bytes[13] = 1;
     }
     store_word(bytes, inode->mode);
+    bytes[13] = inode->links;
     store_long(bytes + 4, inode->size);
     for (index = 0; index < 9; ++index) {
         store_word(bytes + 14 + index * 2u, inode->zones[index]);
@@ -816,71 +849,73 @@ static enum minix_status save_write(struct minix_volume *volume, struct minix_in
     return publish_zones(volume, file, &plan->changes);
 }
 
+struct entry_plan {
+    uint32_t slot;
+    uint16_t zone;
+    uint16_t leaf;
+    struct zone_changes changes;
+};
+
+/** Plan a directory entry in an existing block or a newly allocated block. */
+static enum minix_status plan_entry(struct minix_volume *volume, const struct minix_inode *directory,
+                                     uint32_t slot, struct entry_plan *plan)
+{
+    uint32_t dir_index = slot / MINIX_BLOCK_SIZE;
+    enum minix_status status;
+
+    plan->slot = slot;
+    plan->changes.count = 0;
+    if (slot == directory->size && slot + DIR_ENTRY_BYTES > volume->max_size) {
+        return MINIX_LIMIT;
+    }
+    if (slot == directory->size && slot % MINIX_BLOCK_SIZE == 0) {
+        status = plan_zone(volume, directory, dir_index, &plan->changes, &plan->leaf);
+        if (status == MINIX_OK && plan->changes.entries[plan->leaf].source != 0) {
+            return MINIX_CORRUPT;
+        }
+        return status;
+    }
+    status = file_zone(volume, directory, dir_index, &plan->zone);
+    return status == MINIX_OK ? load_zone(volume, plan->zone) : status;
+}
+
+static enum minix_status plan_inode(struct minix_volume *volume, struct minix_inode *inode,
+                                     uint16_t mode, uint8_t links)
+{
+    *inode = (struct minix_inode){0};
+    inode->mode = mode;
+    inode->links = links;
+    return free_bit(volume, INODE_MAP_BLOCK, 1, volume->inode_count, &inode->number);
+}
+
 struct append_plan {
     struct minix_inode file;
-    uint32_t slot;
-    uint16_t length;
-    uint16_t created;
-    uint16_t directory_zone;
-    uint16_t directory_entry;
-    struct zone_changes directory_changes;
+    struct entry_plan entry;
     struct write_plan write;
+    uint16_t created;
 };
 
 /** Validate the directory and reserve every required free bit before writing. */
 static enum minix_status plan_append(struct minix_volume *volume,
                                      const struct minix_inode *directory,
-                                     const char *name, uint16_t mode, uint16_t count,
+                                     const struct minix_name *name, uint16_t mode, uint16_t count,
                                      struct append_plan *plan)
 {
     uint16_t number;
-    uint16_t index;
     uint16_t bit = 0;
-    uint32_t dir_index;
+    uint32_t slot;
     enum minix_status status;
 
-    plan->length = 0;
-    while (name[plan->length] != 0) {
-        if (name[plan->length] == '/' || ++plan->length > MINIX_NAME_MAX) {
-            return MINIX_PATH;
-        }
-    }
-    if (plan->length == 0 || (name[0] == '.' &&
-        (plan->length == 1 || (plan->length == 2 && name[1] == '.')))) {
+    if (name->length == 0 || dot_name(name->text, name->length)) {
         return MINIX_PATH;
     }
-    status = find_child(volume, directory, name, plan->length, &number, &plan->slot);
+    status = find_child(volume, directory, name->text, name->length, &number, &slot);
     plan->created = status == MINIX_MISSING;
-    plan->directory_zone = 0;
-    plan->directory_changes.count = 0;
+    plan->entry.changes.count = 0;
     if (plan->created) {
-        if (plan->slot == directory->size && directory->size + DIR_ENTRY_BYTES > volume->max_size) {
-            return MINIX_LIMIT;
-        }
-        dir_index = plan->slot / MINIX_BLOCK_SIZE;
-        if (plan->slot == directory->size && plan->slot % MINIX_BLOCK_SIZE == 0) {
-            status = plan_zone(volume, directory, dir_index, &plan->directory_changes,
-                               &plan->directory_entry);
-            if (status != MINIX_OK) {
-                return status;
-            }
-            if (plan->directory_changes.entries[plan->directory_entry].source != 0) {
-                return MINIX_CORRUPT;
-            }
-        } else {
-            status = file_zone(volume, directory, dir_index, &plan->directory_zone);
-            if (status == MINIX_OK) {
-                status = load_zone(volume, plan->directory_zone);
-            }
-            if (status != MINIX_OK) {
-                return status;
-            }
-        }
-        status = free_bit(volume, INODE_MAP_BLOCK, 1, volume->inode_count, &plan->file.number);
-        plan->file.mode = MODE_REGULAR | (mode & 0777u);
-        plan->file.size = 0;
-        for (index = 0; index < 9; ++index) {
-            plan->file.zones[index] = 0;
+        status = plan_entry(volume, directory, slot, &plan->entry);
+        if (status == MINIX_OK) {
+            status = plan_inode(volume, &plan->file, MODE_REGULAR | (mode & 0777u), 1);
         }
     } else if (status == MINIX_OK) {
         status = load_inode(volume, number, &plan->file);
@@ -896,24 +931,33 @@ static enum minix_status plan_append(struct minix_volume *volume,
         return status;
     }
     status = reserve_zones(volume, &plan->write.changes, &bit);
-    return status == MINIX_OK ? reserve_zones(volume, &plan->directory_changes, &bit) : status;
+    return status == MINIX_OK ? reserve_zones(volume, &plan->entry.changes, &bit) : status;
+}
+
+static void store_entry(uint8_t *entry, uint16_t number, const char *name, uint16_t length)
+{
+    uint16_t index;
+
+    store_word(entry, number);
+    for (index = 0; index < MINIX_NAME_MAX; ++index) {
+        entry[2 + index] = index < length ? (uint8_t)name[index] : 0;
+    }
 }
 
 /** Publish a new inode in the directory after its data and allocation bits. */
 static enum minix_status publish_entry(struct minix_volume *volume,
                                        const struct minix_inode *directory,
-                                       const char *name, const struct append_plan *plan)
+                                       const struct minix_name *name, const struct entry_plan *plan,
+                                       uint16_t number, uint16_t directory_link)
 {
     struct minix_inode updated;
     uint16_t offset = (uint16_t)(plan->slot % MINIX_BLOCK_SIZE);
-    uint16_t zone = plan->directory_zone;
-    uint16_t new_block = plan->directory_changes.count != 0;
-    uint8_t *entry = volume->buffer + offset;
+    uint16_t new_block = plan->changes.count != 0;
+    uint16_t zone = new_block ? plan->changes.entries[plan->leaf].target : plan->zone;
     uint16_t index;
     enum minix_status status;
 
     if (new_block) {
-        zone = plan->directory_changes.entries[plan->directory_entry].target;
         for (index = 0; index < MINIX_BLOCK_SIZE; ++index) {
             volume->buffer[index] = 0;
         }
@@ -923,20 +967,20 @@ static enum minix_status publish_entry(struct minix_volume *volume,
             return status;
         }
     }
-    store_word(entry, plan->file.number);
-    for (index = 0; index < MINIX_NAME_MAX; ++index) {
-        entry[2 + index] = index < plan->length ? (uint8_t)name[index] : 0;
-    }
+    store_entry(volume->buffer + offset, number, name->text, name->length);
     status = new_block ? save_zone(volume, zone) : flush_sector(volume, zone, offset);
-    if (status != MINIX_OK || plan->slot < directory->size) {
+    if (status != MINIX_OK || (plan->slot < directory->size && !directory_link)) {
         return status;
     }
     updated = *directory;
-    status = publish_zones(volume, &updated, &plan->directory_changes);
-    if (status != MINIX_OK) {
-        return status;
+    if (plan->slot == directory->size) {
+        status = publish_zones(volume, &updated, &plan->changes);
+        if (status != MINIX_OK) {
+            return status;
+        }
+        updated.size += DIR_ENTRY_BYTES;
     }
-    updated.size += DIR_ENTRY_BYTES;
+    updated.links += directory_link;
     return save_inode(volume, &updated, 0);
 }
 
@@ -949,7 +993,7 @@ static enum minix_status writable(struct minix_volume *volume)
 }
 
 static enum minix_status append_entry(struct minix_volume *volume, const struct minix_inode *directory,
-                                      const char *name, uint16_t mode, const uint8_t *data,
+                                      const struct minix_name *name, uint16_t mode, const uint8_t *data,
                                       uint16_t count, uint16_t *number)
 {
     struct append_plan plan;
@@ -984,13 +1028,13 @@ static enum minix_status append_entry(struct minix_volume *volume, const struct 
     }
     status = save_inode(volume, &plan.file, plan.created);
     if (status == MINIX_OK && plan.created) {
-        status = publish_entry(volume, directory, name, &plan);
+        status = publish_entry(volume, directory, name, &plan.entry, plan.file.number, 0);
     }
     if (status == MINIX_OK) {
         status = release_zones(volume, &plan.write.changes);
     }
     if (status == MINIX_OK) {
-        status = release_zones(volume, &plan.directory_changes);
+        status = release_zones(volume, &plan.entry.changes);
     }
     return status == MINIX_OK ? set_state(volume, clean) : status;
 }
@@ -998,9 +1042,15 @@ static enum minix_status append_entry(struct minix_volume *volume, const struct 
 enum minix_status minix_append(struct minix_volume *volume, const struct minix_inode *directory,
                                 const char *name, const uint8_t *data, uint16_t count)
 {
+    struct minix_name component = {name, 0};
     uint16_t number;
 
-    return append_entry(volume, directory, name, 0644u, data, count, &number);
+    while (name[component.length] != 0) {
+        if (name[component.length] == '/' || ++component.length > MINIX_NAME_MAX) {
+            return MINIX_PATH;
+        }
+    }
+    return append_entry(volume, directory, &component, 0644u, data, count, &number);
 }
 
 /** Free a detached zone tree, checking each allocation bit before clearing it. */
@@ -1035,6 +1085,18 @@ static enum minix_status release_tree(struct minix_volume *volume, uint16_t zone
     return status == MINIX_OK ? mark_zone(volume, zone, 0) : status;
 }
 
+static enum minix_status release_inode_zones(struct minix_volume *volume,
+                                             const struct minix_inode *inode)
+{
+    uint16_t index;
+    enum minix_status status = MINIX_OK;
+
+    for (index = 0; status == MINIX_OK && index < 9; ++index) {
+        status = release_tree(volume, inode->zones[index], index < DIRECT_ZONES ? 0 : index - 6u);
+    }
+    return status;
+}
+
 /** Publish the empty inode before releasing any of its former blocks. */
 static enum minix_status truncate_file(struct minix_volume *volume, struct minix_inode *file)
 {
@@ -1052,8 +1114,203 @@ static enum minix_status truncate_file(struct minix_volume *volume, struct minix
     if (status == MINIX_OK) {
         status = save_inode(volume, &empty, 0);
     }
-    for (index = 0; status == MINIX_OK && index < 9; ++index) {
-        status = release_tree(volume, file->zones[index], index < DIRECT_ZONES ? 0 : index - 6u);
+    if (status == MINIX_OK) {
+        status = release_inode_zones(volume, file);
+    }
+    return status == MINIX_OK ? set_state(volume, clean) : status;
+}
+
+/**
+ * @brief Writes a directory's dot entries before linking it into its parent.
+ * @param[in,out] volume Mounted filesystem and its scratch buffer.
+ * @param[in] cwd Working inode for relative paths.
+ * @param[in] path Directory to create.
+ * @param[in] mode Access bits for the new directory.
+ * @return MINIX_OK on success, or the first validation or write error.
+ */
+static enum minix_status create_directory(struct minix_volume *volume, uint16_t cwd,
+                                           const char *path, uint16_t mode)
+{
+    struct minix_inode parent, child;
+    struct minix_name name;
+    struct entry_plan entry;
+    uint32_t slot;
+    uint16_t index, bit;
+    uint16_t clean = volume->state;
+    enum minix_status status = writable(volume);
+
+    if (status != MINIX_OK) {
+        return status;
+    }
+    status = lookup_path(volume, cwd, path, &parent, &name);
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if (name.length == 0 || dot_name(name.text, name.length)) {
+        return MINIX_EXISTS;
+    }
+    status = find_child(volume, &parent, name.text, name.length, &index, &slot);
+    if (status != MINIX_MISSING) {
+        return status == MINIX_OK ? MINIX_EXISTS : status;
+    }
+    if (parent.links >= LINK_MAX) {
+        return MINIX_TOO_MANY_LINKS;
+    }
+    if (volume->max_size < 2u * DIR_ENTRY_BYTES) {
+        return MINIX_LIMIT;
+    }
+    status = plan_entry(volume, &parent, slot, &entry);
+    if (status == MINIX_OK) {
+        status = plan_inode(volume, &child, MODE_DIRECTORY | (mode & 0777u), 2);
+    }
+    if (status == MINIX_OK) {
+        status = free_bit(volume, volume->zone_map, 1, volume->zone_count - volume->first_data, &bit);
+    }
+    if (status != MINIX_OK) {
+        return status;
+    }
+    child.size = 2u * DIR_ENTRY_BYTES;
+    child.zones[0] = volume->first_data + bit - 1u;
+    status = reserve_zones(volume, &entry.changes, &bit);
+    if (status != MINIX_OK) {
+        return status;
+    }
+    volume->open_inode.number = 0;
+    status = set_state(volume, clean & ~STATE_CLEAN);
+    if (status != MINIX_OK) {
+        return status;
+    }
+    for (index = 0; index < MINIX_BLOCK_SIZE; ++index) {
+        volume->buffer[index] = 0;
+    }
+    store_entry(volume->buffer, child.number, ".", 1);
+    store_entry(volume->buffer + DIR_ENTRY_BYTES, parent.number, "..", 2);
+    status = save_zone(volume, child.zones[0]);
+    if (status == MINIX_OK) {
+        status = change_bit(volume, INODE_MAP_BLOCK, child.number, 1);
+    }
+    if (status == MINIX_OK) {
+        status = save_inode(volume, &child, 1);
+    }
+    if (status == MINIX_OK) {
+        status = publish_entry(volume, &parent, &name, &entry, child.number, 1);
+    }
+    if (status == MINIX_OK) {
+        status = release_zones(volume, &entry.changes);
+    }
+    return status == MINIX_OK ? set_state(volume, clean) : status;
+}
+
+/** @brief Verifies the dot entries and checks for any remaining children. */
+static enum minix_status empty_directory(struct minix_volume *volume, const struct minix_inode *child,
+                                          uint16_t parent)
+{
+    struct vfs_dirent entry;
+    uint32_t position = 0;
+    enum minix_status status = minix_next(volume, child, &position, &entry);
+
+    if (status != MINIX_OK) {
+        return status == MINIX_END ? MINIX_CORRUPT : status;
+    }
+    if (entry.offset != 0 || entry.inode != child->number || entry.name[0] != '.' || entry.name[1] != 0) {
+        return MINIX_CORRUPT;
+    }
+    status = minix_next(volume, child, &position, &entry);
+    if (status != MINIX_OK) {
+        return status == MINIX_END ? MINIX_CORRUPT : status;
+    }
+    if (entry.offset != DIR_ENTRY_BYTES || entry.inode != parent ||
+        entry.name[0] != '.' || entry.name[1] != '.' || entry.name[2] != 0) {
+        return MINIX_CORRUPT;
+    }
+    status = minix_next(volume, child, &position, &entry);
+    if (status == MINIX_END) {
+        return child->links == 2 ? MINIX_OK : MINIX_CORRUPT;
+    }
+    return status == MINIX_OK ? MINIX_NOT_EMPTY : status;
+}
+
+/**
+ * @brief Removes a directory's parent entry before reclaiming its inode and blocks.
+ * @param[in,out] volume Mounted filesystem and its scratch buffer.
+ * @param[in] cwd Working inode for relative paths.
+ * @param[in] path Directory to remove.
+ * @param[in] in_use Checks for live references to the directory.
+ * @param[in] context Storage passed to the reference check.
+ * @return MINIX_OK on success, or the first validation or write error.
+ */
+static enum minix_status remove_directory(struct minix_volume *volume, uint16_t cwd,
+                                           const char *path,
+                                           int (*in_use)(const void *context, uint16_t inode),
+                                           const void *context)
+{
+    struct minix_inode parent, child, detached = {0};
+    struct minix_name name;
+    uint32_t slot;
+    uint16_t number, zone, offset;
+    uint16_t clean = volume->state;
+    enum minix_status status = writable(volume);
+
+    if (status != MINIX_OK) {
+        return status;
+    }
+    status = lookup_path(volume, cwd, path, &parent, &name);
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if (name.length == 0) {
+        return MINIX_BUSY;
+    }
+    if (dot_name(name.text, name.length)) {
+        return MINIX_INVALID;
+    }
+    status = find_child(volume, &parent, name.text, name.length, &number, &slot);
+    if (status == MINIX_OK) {
+        status = load_inode(volume, number, &child);
+    }
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if ((child.mode & MODE_TYPE) != MODE_DIRECTORY) {
+        return MINIX_NOT_DIRECTORY;
+    }
+    if (number == ROOT_INODE || number == parent.number || parent.links <= 2) {
+        return MINIX_CORRUPT;
+    }
+    if (number == cwd || in_use(context, number)) {
+        return MINIX_BUSY;
+    }
+    status = empty_directory(volume, &child, parent.number);
+    if (status == MINIX_OK) {
+        status = file_zone(volume, &parent, slot / MINIX_BLOCK_SIZE, &zone);
+    }
+    if (status != MINIX_OK) {
+        return status;
+    }
+    volume->open_inode.number = 0;
+    status = set_state(volume, clean & ~STATE_CLEAN);
+    if (status == MINIX_OK) {
+        status = load_zone(volume, zone);
+    }
+    if (status != MINIX_OK) {
+        return status;
+    }
+    offset = (uint16_t)(slot % MINIX_BLOCK_SIZE);
+    store_entry(volume->buffer + offset, 0, 0, 0);
+    status = flush_sector(volume, zone, offset);
+    if (status == MINIX_OK) {
+        --parent.links;
+        status = save_inode(volume, &parent, 0);
+    }
+    if (status == MINIX_OK) {
+        detached.number = number;
+        status = save_inode(volume, &detached, 1);
+    }
+    if (status == MINIX_OK) {
+        status = release_inode_zones(volume, &child);
+    }
+    if (status == MINIX_OK) {
+        status = change_bit(volume, INODE_MAP_BLOCK, number, 0);
     }
     return status == MINIX_OK ? set_state(volume, clean) : status;
 }
@@ -1082,6 +1339,16 @@ static enum vfs_status vfs_status_from_minix(enum minix_status status)
         return VFS_NO_SPACE;
     case MINIX_LIMIT:
         return VFS_FILE_LIMIT;
+    case MINIX_EXISTS:
+        return VFS_EXISTS;
+    case MINIX_INVALID:
+        return VFS_INVALID;
+    case MINIX_BUSY:
+        return VFS_BUSY;
+    case MINIX_NOT_EMPTY:
+        return VFS_NOT_EMPTY;
+    case MINIX_TOO_MANY_LINKS:
+        return VFS_TOO_MANY_LINKS;
     default:
         return VFS_CORRUPT;
     }
@@ -1093,7 +1360,7 @@ static enum vfs_status open_minix_file(void *context, uint16_t cwd, const char *
 {
     struct minix_volume *volume = context;
     struct minix_inode inode;
-    const char *leaf;
+    struct minix_name leaf;
     enum minix_status status;
 
     if (flags & (VFS_ACCESS | VFS_CREATE | VFS_TRUNCATE)) {
@@ -1106,7 +1373,8 @@ static enum vfs_status open_minix_file(void *context, uint16_t cwd, const char *
     if (status == MINIX_MISSING && (flags & VFS_CREATE)) {
         status = lookup_path(volume, cwd, path, &inode, &leaf);
         if (status == MINIX_OK) {
-            status = append_entry(volume, &inode, leaf, mode, 0, 0, number);
+            status = leaf.text[leaf.length] == 0 ?
+                     append_entry(volume, &inode, &leaf, mode, 0, 0, number) : MINIX_NOT_DIRECTORY;
         }
         return vfs_status_from_minix(status);
     }
@@ -1293,7 +1561,19 @@ static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t 
     return vfs_status_from_minix(status);
 }
 
+static enum vfs_status make_directory(void *context, uint16_t cwd, const char *path, uint16_t mode)
+{
+    return vfs_status_from_minix(create_directory(context, cwd, path, mode));
+}
+
+static enum vfs_status delete_directory(void *volume, uint16_t cwd, const char *path,
+                                        int (*in_use)(const void *context, uint16_t inode),
+                                        const void *context)
+{
+    return vfs_status_from_minix(remove_directory(volume, cwd, path, in_use, context));
+}
+
 const struct vfs_driver minix_vfs_driver = {
     open_minix_file, read_open_file, size_open_file, write_open_file,
-    next_open_file, current_path
+    next_open_file, current_path, make_directory, delete_directory
 };
