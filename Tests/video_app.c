@@ -6,6 +6,7 @@
 #include <graphics.h>
 #include <sys/video.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 /** @brief Draw one test rectangle through its normal native call. */
@@ -90,6 +91,50 @@ static int indexed_frame(void) {
            write(STDOUT_FILENO, "indexed ready\n", 14) == 14 && read(STDIN_FILENO, &gate, 1) == 1;
 }
 
+/** @brief Confirm a background process can run while the owner waits for input. */
+static int keyboard_worker(int read_end) {
+    struct video_key key;
+    time_t started, now;
+    char ready;
+    if (read(read_end, &ready, 1) != 1 || read(STDIN_FILENO, &ready, 1) != -1 || errno != EBUSY ||
+        video_read_key(&key) != -1 || errno != EPERM)
+        return 1;
+    do {
+        started = time(0);
+    } while (started == (time_t)-1);
+    do {
+        now = time(0);
+    } while (now == (time_t)-1 || now - started < 2);
+    return write(STDOUT_FILENO, "worker ran\n", 11) != 11;
+}
+
+/** @brief Read an extended key and a printable key from the emulated keyboard. */
+static int keyboard_frame(void) {
+    struct video_key key;
+    int gate[2], status;
+    pid_t child;
+
+    if (video_read_key(&key) != -1 || errno != EPERM || video_mode(VIDEO_PLANAR) ||
+        video_read_key(0) != -1 || errno != EFAULT || pipe(gate))
+        return 1;
+    child = fork();
+    if (child < 0)
+        return 1;
+    if (child == 0) {
+        close(gate[1]);
+        _exit(keyboard_worker(gate[0]));
+    }
+    close(gate[0]);
+    if (write(STDOUT_FILENO, "keyboard waiting\n", 17) != 17 || write(gate[1], "x", 1) != 1)
+        return 1;
+    close(gate[1]);
+    if (video_read_key(&key) || key.character != 0 || key.scan != 0x48 ||
+        write(STDOUT_FILENO, "arrow received\n", 15) != 15 || video_read_key(&key) ||
+        key.character != 'k' || key.scan != 0x25)
+        return 1;
+    return waitpid(child, &status, 0) != child || status != 0;
+}
+
 /** @brief Test explicit restore, exit or successful image replacement. */
 int main(int argc, char **argv) {
     char *const text[] = {"/gfx", "text", 0};
@@ -97,6 +142,8 @@ int main(int argc, char **argv) {
         return 1;
     if (argc == 1)
         return planar_frame() && indexed_frame() ? 0 : 2;
+    if (argv[1][0] == 'k')
+        return keyboard_frame();
     if (argv[1][0] == 't')
         return 0;
     if (video_mode(VIDEO_PLANAR))

@@ -6,7 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from boot import PROMPT, boot, command, qmp, read_console, read_prompt
+from boot import PROMPT, boot, command, qmp, read_console, read_prompt, type_keys
 
 
 def dump(monitor, path):
@@ -80,6 +80,15 @@ def check(qemu, image, fixture, screenshot):
             current_width, current_height, restored = dump(monitor, screenshot)
             assert (current_width, current_height) == (width, height)
             assert restored[:top] == original[:top]
+        serial.sendall(b"run /gfx keys\r")
+        read_console(serial, b"keyboard waiting\r\n")
+        read_console(serial, b"worker ran\r\n")
+        type_keys(monitor, "up")
+        read_console(serial, b"arrow received\r\n")
+        type_keys(monitor, "k")
+        assert b"Exit 0\r\n" in read_prompt(serial)
+        type_keys(monitor, "m", "e", "m", "o", "r", "y", "ret")
+        assert b"Conventional memory" in read_prompt(serial)
 
 
 def main():
@@ -95,7 +104,7 @@ def main():
                         fixture], check=True)
         for image in args.images:
             check(args.qemu, image, fixture, directory / "vga.ppm")
-    print("Planar and indexed VGA frames and console restoration passed.")
+    print("VGA frames, keyboard ownership, scheduling and console restoration passed.")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,8 @@ The headers in `include` document the available calls for files, processes, heap
 
 Include `<sys/video.h>` to acquire a VGA surface with `video_mode(VIDEO_PLANAR)` or `video_mode(VIDEO_INDEXED)`. Use `video_fill` with a signed pixel rectangle and a palette index. The kernel clips the rectangle to the display. Call `video_mode(VIDEO_RESTORE)` when finished. The kernel also restores the text page if the owner exits or starts a different program.
 
+The display owner can call `video_read_key` to wait for a physical key. Other ready processes continue to run. Navigation keys carry a BIOS scan code, and ordinary terminal input from a serial connection remains available to the owner.
+
 Include `<graphics.h>` to draw in a canvas initialized for the active mode. Set its origin with `graphics_origin` and its screen clip with `graphics_clip`. Use `graphics_fill`, `graphics_line` and `graphics_blit` to draw local rectangles, lines and indexed bitmaps. An image can contain row padding and one transparent palette index.
 
 Use `graphics_text` and `graphics_measure_text` with `graphics_default_font` to draw or measure fixed-cell labels. The default font covers printable ASCII. Other bytes use its question mark, and LF starts a new line.

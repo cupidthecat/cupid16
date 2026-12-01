@@ -1,6 +1,6 @@
 ; Console I/O uses the BIOS keyboard and display and, when present, COM1.
 
-global console_getc
+global console_getc, bios_keyboard_poll
 extern graphics_active
 
 ; Reset the display to 80-column color text mode and clear the screen.
@@ -119,9 +119,12 @@ console_newline:
 console_getc:
     push dx
 .poll:
+    cmp word [graphics_active], 0
+    jne .serial
     mov ah, 0x01
     int 0x16
     jnz .keyboard
+.serial:
     mov dx, [serial_port]
     test dx, dx
     jz .sleep
@@ -159,6 +162,45 @@ console_getc:
 .done:
     pop dx
     xor ah, ah
+    ret
+
+; Remove one BIOS keyboard word if available. The cdecl near pointer
+; receives AL as the character and AH as the scan code. Return one in
+; AX for a key or zero when the queue is empty. Preserve DS, ES and IF.
+bios_keyboard_poll:
+    push bp
+    mov bp, sp
+    push word [bp + 4]
+    pushf
+    cli
+    pusha
+    push ds
+    push es
+    mov ah, 1
+    int 0x16
+    jz .empty
+    xor ax, ax
+    int 0x16
+    mov cx, ax
+    mov ax, 1
+    jmp .result
+.empty:
+    xor ax, ax
+.result:
+    pop es
+    pop ds
+    mov bp, sp
+    test ax, ax
+    jz .save
+    mov bx, [bp + 18]
+    mov [bx], cx
+.save:
+    mov [bp + 14], ax
+    popa
+    popf
+    add sp, 2
+    pop bp
+    cld
     ret
 
 ; Print AX as four hexadecimal digits. DS addresses kernel data. AL and

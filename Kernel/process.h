@@ -36,6 +36,14 @@ uint16_t process_run(struct vfs_table *table, const struct exec_image *image, ui
 void process_tick(uint16_t frame);
 
 /**
+ * @brief Read a BIOS keyboard word or block until one can be delivered.
+ * @param[in] offset Validated near destination in the current process.
+ * @param[in] frame Current saved register frame.
+ * @return Zero when an event is delivered.
+ */
+int16_t process_read_key(uint16_t offset, uint16_t frame);
+
+/**
  * @brief Clone the active process and retain its descriptors and text.
  *
  * @param[in] frame Offset of the calling process's saved register frame.

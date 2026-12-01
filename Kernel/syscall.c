@@ -1104,6 +1104,8 @@ static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offse
     if (file->kind == FD_INPUT) {
         const uint8_t *bytes;
 
+        if (display_owner && display_owner != syscall_active)
+            return -EBUSY;
         received = tty_read(&bytes, count);
         if (received != 0) {
             exec_copy_to(segment, offset, bytes, received);
@@ -1554,6 +1556,12 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return fill_display(ds, bx, cx);
     case 263:
         return write_display_row(ds, bx, cx);
+    case 264:
+        if (display_owner != syscall_active)
+            return -EPERM;
+        if (!bx || !user_range(ds, bx, sizeof(struct video_key)))
+            return -EFAULT;
+        return process_read_key(bx, frame);
     default:
         break;
     }
