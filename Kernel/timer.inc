@@ -76,7 +76,12 @@ timer_irq:
     jne .restore
     mov dx, [ss:bx + irq_frame.cs]
     cmp dx, [cs:process_code]
+    je .user_code
+    test dx, dx
+    jz .restore
+    cmp dx, [cs:process_far_code]
     jne .restore
+.user_code:
     mov ds, ax
     mov es, ax
     mov ss, ax

@@ -1,3 +1,7 @@
+/**
+ * @file exec.h
+ * @brief Describes the real-mode executable loader and program entry state.
+ */
 #ifndef CUPID16_EXEC_H
 #define CUPID16_EXEC_H
 
@@ -15,14 +19,18 @@ enum exec_status {
     EXEC_ARGUMENT_LIMIT,
 };
 
+/**
+ * @brief Entry state and segment ownership of a loaded application.
+ */
 struct exec_image {
-    uint16_t code_segment;
-    uint16_t data_segment;
-    uint16_t extent;
-    uint16_t data_end;
-    uint16_t entry;
-    uint16_t stack;
-    uint16_t stack_hint;
+    uint16_t code_segment; ///< Shared near text and initial CS.
+    uint16_t far_segment;  ///< Shared far text, or zero for a near executable.
+    uint16_t data_segment; ///< Private data, heap and stack segment.
+    uint16_t extent;       ///< Total bytes in the data allocation.
+    uint16_t data_end;     ///< First byte after BSS.
+    uint16_t entry;        ///< Entry offset in near text.
+    uint16_t stack;        ///< Initial stack pointer.
+    uint16_t stack_hint;   ///< Stack reservation passed in DX.
 };
 
 /**

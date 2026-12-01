@@ -1,3 +1,7 @@
+/**
+ * @file process.c
+ * @brief Schedules foreground processes and manages their images and descriptors.
+ */
 #include "process.h"
 #include "arena.h"
 #include "syscall.h"
@@ -37,6 +41,10 @@ extern _Noreturn void exec_leave(uint16_t status);
 
 /* Assembly reads these only with interrupts disabled when restoring a frame. */
 uint16_t process_segment, process_code, process_frame;
+/**
+ * @brief Far CS accepted by IRQ0 and INT 80h, or zero for a near image.
+ */
+uint16_t process_far_code;
 
 static struct process processes[PROCESS_LIMIT];
 static unsigned current;
@@ -83,14 +91,18 @@ static int16_t next_pid(void)
     return (int16_t)last_pid;
 }
 
-/** Publish a saved application frame for the assembly return path. */
-static void select_process(unsigned slot)
-{
+/**
+ * @brief Publish the segments and saved frame for the assembly return path.
+ *
+ * @param[in] slot Index of the process about to resume.
+ */
+static void select_process(unsigned slot) {
     struct process *next = &processes[slot];
 
     current = slot;
     process_segment = next->image.data_segment;
     process_code = next->image.code_segment;
+    process_far_code = next->image.far_segment;
     process_frame = next->frame;
     syscall_active = &next->calls;
 }
@@ -149,9 +161,12 @@ static void install_image(struct process *process, const struct exec_image *imag
                        image->stack - image->stack_hint);
 }
 
-/** Free private data and return text when its last live owner is gone. */
-static void release_image(struct process *process)
-{
+/**
+ * @brief Release private data and free shared text when its last owner exits or execs.
+ *
+ * @param[in] process Process giving up its current image.
+ */
+static void release_image(struct process *process) {
     unsigned slot;
     struct process *other;
     uint16_t text = process->image.code_segment;
@@ -162,6 +177,9 @@ static void release_image(struct process *process)
         if (other != process && other->image.code_segment == text && is_live(other)) {
             return;
         }
+    }
+    if (process->image.far_segment != 0) {
+        arena_release(&kernel_arena, process->image.far_segment, EXEC_OWNER);
     }
     arena_release(&kernel_arena, text, EXEC_OWNER);
 }
