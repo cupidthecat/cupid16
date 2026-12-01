@@ -1,10 +1,26 @@
+/**
+ * @file cat.c
+ * @brief Copies files or standard input to standard output through native
+ * descriptors.
+ */
+
 #include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
 
+/**
+ * @brief Transfer buffer reused for each input operand.
+ */
 static unsigned char buffer[512];
 
-/** Write the entire buffer, retrying any partial writes. */
+/**
+ * @brief Write the entire buffer, retrying any partial writes.
+ *
+ * @param[in] fd Destination descriptor.
+ * @param[in] data First byte to copy.
+ * @param[in] count Length of data in bytes.
+ * @return Zero on success or -1 on a failed write.
+ */
 static int write_all(int fd, const void *data, size_t count)
 {
     const unsigned char *bytes = data;
@@ -21,7 +37,11 @@ static int write_all(int fd, const void *data, size_t count)
     return 0;
 }
 
-/** Send a null-terminated diagnostic to standard error. */
+/**
+ * @brief Send a null-terminated diagnostic to standard error.
+ *
+ * @param[in] message Null-terminated diagnostic.
+ */
 static void error_text(const char *message)
 {
     const char *end = message;
@@ -32,7 +52,12 @@ static void error_text(const char *message)
     write_all(STDERR_FILENO, message, (size_t)(end - message));
 }
 
-/** Copy an open input descriptor to standard output. */
+/**
+ * @brief Copy an open input descriptor to standard output.
+ *
+ * @param[in] fd Open input descriptor.
+ * @return Null on success, or a static diagnostic string.
+ */
 static const char *copy_input(int fd)
 {
     ssize_t count;
@@ -45,7 +70,12 @@ static const char *copy_input(int fd)
     return count < 0 ? "read failed\n" : 0;
 }
 
-/** A dash uses standard input without closing it for later operands. */
+/**
+ * @brief Open and copy an operand, reusing standard input for a dash.
+ *
+ * @param[in] path Operand pathname, or a dash for standard input.
+ * @return Null on success, or a static diagnostic string.
+ */
 static const char *copy_operand(const char *path)
 {
     const char *error;
@@ -65,7 +95,12 @@ static const char *copy_operand(const char *path)
     return error;
 }
 
-/** Copy an operand and report any error with its name. */
+/**
+ * @brief Copy an operand and report any error with its name.
+ *
+ * @param[in] path Operand pathname, or a dash for standard input.
+ * @return EXIT_SUCCESS or EXIT_FAILURE.
+ */
 static int show_operand(const char *path)
 {
     const char *error = copy_operand(path);
@@ -80,7 +115,13 @@ static int show_operand(const char *path)
     return EXIT_FAILURE;
 }
 
-/** Copy inputs in argument order, defaulting to standard input. */
+/**
+ * @brief Copy inputs in argument order, defaulting to standard input.
+ *
+ * @param[in] argc Argument count including the program name.
+ * @param[in] argv Null-terminated argument vector.
+ * @return EXIT_FAILURE if any operand failed, otherwise EXIT_SUCCESS.
+ */
 int main(int argc, char **argv)
 {
     int result = EXIT_SUCCESS;

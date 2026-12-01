@@ -6,8 +6,8 @@ extern filesystem_mount, filesystem_unmount, filesystem_open
 extern filesystem_read, filesystem_seek, filesystem_close
 extern filesystem_run
 
-; Write the low byte of the stack argument to the console. DS is the kernel
-; data segment. Clobbers AX and flags.
+; Write the low byte of the stack argument with DS addressing kernel data.
+; The console routine may change AX and the flags.
 console_file_byte:
     push bp
     mov bp, sp
@@ -38,8 +38,8 @@ run_file_command:
     add sp, 4
     ret
 
-; Define the monitor entry named by the first macro argument. DS:DI points
-; to the argument string passed to the near C routine named by the second.
+; The first macro argument names the monitor entry. It calls the near C
+; routine named by the second argument with the command text at DS:DI.
 %macro file_monitor_command 2
 %1:
     push di

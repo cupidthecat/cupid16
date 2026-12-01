@@ -1,17 +1,39 @@
+/**
+ * @file vars.c
+ * @brief Tracks shell variables and builds the environment passed to child
+ * processes.
+ */
+
 #include "shell.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
+/**
+ * @brief Shell assignment with export and storage ownership flags.
+ */
 struct variable {
-    char *assignment;
-    uint8_t exported;
-    uint8_t owned;
+    char *assignment; ///< Retained name=value string.
+    uint8_t exported; ///< Nonzero to include in child environments.
+    uint8_t owned;    ///< Nonzero when the shell must free the string.
 };
 
+/**
+ * @brief Dynamically allocated table of shell assignments.
+ */
 static struct variable *variables;
+/**
+ * @brief Number of occupied variable entries.
+ */
 static size_t count;
 
+/**
+ * @brief Look up an assignment by the bytes before its equals sign.
+ *
+ * @param[in] name First byte of the name.
+ * @param[in] length Length of the name in bytes.
+ * @return Borrowed table entry, or null if the name is absent.
+ */
 static struct variable *find_variable(const char *name, size_t length)
 {
     size_t slot;
@@ -36,7 +58,16 @@ const char *shell_value(const char *name, size_t length)
     return found != 0 ? found->assignment + length + 1u : 0;
 }
 
-/** Publish an inherited or allocated assignment, keeping a prior export flag. */
+/**
+ * @brief Publish an inherited or allocated assignment, keeping a prior export
+ * flag.
+ *
+ * @param[in] text Assignment retained on success.
+ * @param[in] name Length of the name before the equals sign.
+ * @param[in] exported Nonzero to export the variable.
+ * @param[in] owned Nonzero to transfer ownership of the assignment on success.
+ * @return One on success, zero if the table cannot grow.
+ */
 static int install(char *text, size_t name, int exported, int owned)
 {
     struct variable *entry = find_variable(text, name);

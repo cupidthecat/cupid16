@@ -1,12 +1,33 @@
+/**
+ * @file Tests/arena.c
+ * @brief Checks allocation ownership, locks and compaction in conventional memory.
+ */
+
 #include "arena.h"
 
+/**
+ * @brief Read a 16-bit word from the selected arena block.
+ *
+ * @param[in] segment Block segment.
+ * @param[in] offset Byte offset in the segment.
+ * @return Word stored at the given offset.
+ */
 extern uint16_t arena_probe_read(uint16_t segment, uint16_t offset);
+/**
+ * @brief Store a 16-bit word in an arena block.
+ *
+ * @param[in] segment Block segment.
+ * @param[in] offset Byte offset in the segment.
+ * @param[in] value Test word to store.
+ */
 extern void arena_probe_write(uint16_t segment, uint16_t offset, uint16_t value);
 
-/*
- * SYNOPSIS:    Move real blocks through gaps between pinned allocations.
- * PASS:        test - private arena covering free conventional memory
- * RETURN:      Zero for success, or the failing check number.
+/**
+ * @brief Exercise real moves between fixed and pinned blocks.
+ *
+ * @param[in,out] test Private arena metadata backed by unused conventional
+ *     memory.
+ * @return Zero on success or the number of the failed check.
  */
 static uint16_t test_movable(struct arena *test)
 {
@@ -82,9 +103,12 @@ static uint16_t test_movable(struct arena *test)
     return 0;
 }
 
-/*
- * SYNOPSIS:    Move a full segment into an overlapping range.
- * RETURN:      Zero for success, or the failing check number.
+/**
+ * @brief Verify a downward overlapping move of a full 64 KiB block.
+ *
+ * @param[in,out] test Private arena metadata backed by unused conventional
+ *     memory.
+ * @return Zero on success or the number of the failed check.
  */
 static uint16_t test_full_segment(struct arena *test)
 {
@@ -115,11 +139,11 @@ static uint16_t test_full_segment(struct arena *test)
     return 0;
 }
 
-/*
- * SYNOPSIS:    Exercise the arena using the same 16-bit C code as the kernel.
- * RETURN:      Zero for success, or the failing check number.
- * STRATEGY:    Use private metadata to test the allocator. Run the real moves
- *              only while the kernel arena has no live allocations.
+/**
+ * @brief Exercise allocation and locking with private arena metadata.
+ *
+ * @return Zero on success or the number of the failed check. Real moves
+ *     require an empty kernel arena.
  */
 uint16_t arena_test(void)
 {

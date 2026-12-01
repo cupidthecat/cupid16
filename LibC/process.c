@@ -1,6 +1,18 @@
+/**
+ * @file LibC/process.c
+ * @brief Adapts the PID and wait system calls for native C programs.
+ */
+
 #include <sys/wait.h>
 #include <unistd.h>
 
+/**
+ * @brief Read the caller's process identifier and optionally its parent's
+ * identifier.
+ *
+ * @param[out] parent Optional destination for the parent PID.
+ * @return Caller PID or -1 with errno set.
+ */
 extern pid_t _getpid(pid_t *parent);
 
 pid_t getpid(void)

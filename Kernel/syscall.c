@@ -1,60 +1,193 @@
+/**
+ * @file syscall.c
+ * @brief Dispatches native system calls and checks accesses to the caller's
+ * data segment.
+ */
+
 #include "syscall.h"
 #include "exec.h"
 #include "process.h"
 #include "tty.h"
 
+/**
+ * @brief Capacity of the shared syscall transfer buffer in bytes.
+ */
 #define SCRATCH_BYTES 512u
+/**
+ * @brief Maximum syscall pathname size including its terminator.
+ */
 #define PATH_BYTES SCRATCH_BYTES
 
+/**
+ * @brief No entry matches the pathname.
+ */
 #define ENOENT 2
+/**
+ * @brief A device transfer failed.
+ */
 #define EIO 5
+/**
+ * @brief The argument and environment block exceeds the available space.
+ */
 #define E2BIG 7
+/**
+ * @brief The executable format or layout is invalid.
+ */
 #define ENOEXEC 8
+/**
+ * @brief The descriptor is closed or lacks the required access.
+ */
 #define EBADF 9
+/**
+ * @brief The requested memory cannot be allocated.
+ */
 #define ENOMEM 12
+/**
+ * @brief A user address lies outside the accessible data segment.
+ */
 #define EFAULT 14
+/**
+ * @brief A live reference prevents the operation.
+ */
 #define EBUSY 16
+/**
+ * @brief The requested new name already exists.
+ */
 #define EEXIST 17
+/**
+ * @brief A pathname component or descriptor must name a directory.
+ */
 #define ENOTDIR 20
+/**
+ * @brief A regular-file operation encountered a directory.
+ */
 #define EISDIR 21
+/**
+ * @brief An argument is invalid for this operation.
+ */
 #define EINVAL 22
+/**
+ * @brief The system has no free open-file or pipe slots.
+ */
 #define ENFILE 23
+/**
+ * @brief The process has no free descriptor slots.
+ */
 #define EMFILE 24
+/**
+ * @brief The operation exceeds the file size limit.
+ */
 #define EFBIG 27
+/**
+ * @brief The volume has no space for the allocation.
+ */
 #define ENOSPC 28
+/**
+ * @brief The descriptor does not support seeking.
+ */
 #define ESPIPE 29
+/**
+ * @brief The mounted volume cannot be modified.
+ */
 #define EROFS 30
+/**
+ * @brief Adding another link would exceed the inode's limit.
+ */
 #define EMLINK 31
+/**
+ * @brief The result does not fit in the supplied buffer.
+ */
 #define ERANGE 34
+/**
+ * @brief A path or component exceeds its byte limit.
+ */
 #define ENAMETOOLONG 36
+/**
+ * @brief The requested operation is unimplemented.
+ */
 #define ENOSYS 38
+/**
+ * @brief A directory proposed for removal still contains children.
+ */
 #define ENOTEMPTY 39
 
+/**
+ * @brief Controlling-terminal flag accepted by the native open ABI.
+ */
 #define OPEN_NOCTTY 0400u
+/**
+ * @brief Nonblocking flag accepted by the native open ABI.
+ */
 #define OPEN_NONBLOCK 04000u
+/**
+ * @brief Mask selecting file type bits in an inode mode.
+ */
 #define MODE_TYPE 0170000u
+/**
+ * @brief File type bits for a symbolic link.
+ */
 #define MODE_SYMLINK 0120000u
+/**
+ * @brief Character-device mode reported for a console descriptor.
+ */
 #define MODE_TERMINAL 0020600u
+/**
+ * @brief FIFO mode reported for a pipe descriptor.
+ */
 #define MODE_PIPE 0010600u
+/**
+ * @brief Device identifier reported for inodes on the data volume.
+ */
 #define DATA_VOLUME_ID 1u
+/**
+ * @brief Size of the packed native stat record in bytes.
+ */
 #define STAT_BYTES 32u
 
+/**
+ * @brief Resource bound to an application descriptor slot.
+ */
 enum descriptor_kind {
-    FD_FREE,
-    FD_INPUT,
-    FD_OUTPUT,
-    FD_FILE,
-    FD_PIPE_READ,
-    FD_PIPE_WRITE,
+    FD_FREE,       ///< Slot available for reuse.
+    FD_INPUT,      ///< Terminal input.
+    FD_OUTPUT,     ///< Terminal output.
+    FD_FILE,       ///< Open VFS file description.
+    FD_PIPE_READ,  ///< Read end of a pipe.
+    FD_PIPE_WRITE, ///< Write end of a pipe.
 };
 
+/**
+ * @brief Copy a syscall result to the validated application range.
+ *
+ * @param[in] segment Destination segment address.
+ * @param[in] offset Destination byte offset.
+ * @param[in] data Kernel source buffer.
+ * @param[in] count Number of bytes to copy.
+ */
 extern void exec_copy_to(uint16_t segment, uint16_t offset, const void *data, uint16_t count);
+/**
+ * @brief Fetch syscall arguments or bytes from application memory.
+ *
+ * @param[out] data Kernel destination buffer.
+ * @param[in] segment Source segment.
+ * @param[in] offset Source byte offset.
+ * @param[in] count Number of bytes to copy.
+ */
 extern void exec_copy_from(void *data, uint16_t segment, uint16_t offset, uint16_t count);
 
 struct syscall_state *syscall_active;
 
+/**
+ * @brief VFS tables holding the group's shared open descriptions.
+ */
 static struct vfs_table files[PROCESS_LIMIT];
+/**
+ * @brief Number of process descriptors referencing each open description.
+ */
 static uint8_t file_refs[PROCESS_LIMIT * VFS_DESCRIPTOR_COUNT];
+/**
+ * @brief Borrowed scratch buffer supplied when the foreground group starts.
+ */
 static uint8_t *transfer;
 
 void syscall_begin(const struct vfs_table *mount, uint8_t *scratch)
@@ -80,17 +213,34 @@ void syscall_set_memory(uint16_t segment, uint16_t extent, uint16_t data_end, ui
     syscall_active->program_break = (data_end + 1u) & 0xfffeu;
 }
 
+/**
+ * @brief Check whether a descriptor names either end of a pipe.
+ *
+ * @param[in] file Descriptor binding in the active process.
+ * @return Nonzero for a pipe binding.
+ */
 static int is_pipe(const struct app_descriptor *file)
 {
     return file->kind == FD_PIPE_READ || file->kind == FD_PIPE_WRITE;
 }
 
+/**
+ * @brief Select the direction of a pipe binding.
+ *
+ * @param[in] file Descriptor binding in the active process.
+ * @return PIPE_READ or PIPE_WRITE.
+ */
 static enum pipe_direction endpoint(const struct app_descriptor *file)
 {
     return file->kind == FD_PIPE_WRITE ? PIPE_WRITE : PIPE_READ;
 }
 
-/** Hold the shared file position or pipe end represented by a copied descriptor. */
+/**
+ * @brief Hold the shared file position or pipe end represented by a copied
+ * descriptor.
+ *
+ * @param[in] file Descriptor binding in the active process.
+ */
 static void hold_file(const struct app_descriptor *file)
 {
     if (file->kind == FD_FILE) {
@@ -100,6 +250,11 @@ static void hold_file(const struct app_descriptor *file)
     }
 }
 
+/**
+ * @brief Release the underlying file or pipe reference and free the binding.
+ *
+ * @param[in,out] file Descriptor being closed.
+ */
 static void close_file(struct app_descriptor *file)
 {
     if (is_pipe(file)) {
@@ -144,6 +299,12 @@ void syscall_end(void)
     transfer = 0;
 }
 
+/**
+ * @brief Look up an occupied application descriptor.
+ *
+ * @param[in] descriptor Application descriptor number.
+ * @return Borrowed binding, or null for a closed or out-of-range descriptor.
+ */
 static struct app_descriptor *find_file(uint16_t descriptor)
 {
     if (descriptor >= APP_FD_COUNT || syscall_active->descriptors[descriptor].kind == FD_FREE) {
@@ -152,6 +313,12 @@ static struct app_descriptor *find_file(uint16_t descriptor)
     return &syscall_active->descriptors[descriptor];
 }
 
+/**
+ * @brief Find the lowest unused slot at or above the start index.
+ *
+ * @param[in] first First descriptor index to consider.
+ * @return Free slot index, or APP_FD_COUNT when the table is exhausted.
+ */
 static uint16_t free_descriptor(uint16_t first)
 {
     while (first < APP_FD_COUNT && syscall_active->descriptors[first].kind != FD_FREE) {
@@ -160,13 +327,27 @@ static uint16_t free_descriptor(uint16_t first)
     return first;
 }
 
+/**
+ * @brief Check that a byte range lies within the active data allocation.
+ *
+ * @param[in] segment Caller's data segment.
+ * @param[in] offset Near offset in caller data.
+ * @param[in] count Transfer length in bytes.
+ * @return Nonzero for a valid range.
+ */
 static uint16_t user_range(uint16_t segment, uint16_t offset, uint16_t count)
 {
     return segment == syscall_active->data_segment && offset < syscall_active->data_extent &&
            count <= syscall_active->data_extent - offset;
 }
 
-/** Reserve both descriptors before publishing a new pipe. */
+/**
+ * @brief Reserve both descriptors before publishing a new pipe.
+ *
+ * @param[in] segment Caller's data segment.
+ * @param[in] offset Near offset for two output descriptor words.
+ * @return Zero on success or a negative errno value.
+ */
 static int16_t open_pipe(uint16_t segment, uint16_t offset)
 {
     struct app_descriptor *entries = syscall_active->descriptors;
@@ -191,7 +372,16 @@ static int16_t open_pipe(uint16_t segment, uint16_t offset)
     return 0;
 }
 
-/** Copy to the requested or lowest free slot, closing a replaced destination. */
+/**
+ * @brief Copy to the requested or lowest free slot, closing a replaced
+ * destination.
+ *
+ * @param[in] old Open source descriptor.
+ * @param[in] target Requested destination when exact is nonzero.
+ * @param[in] exact Nonzero to replace target, zero to choose the lowest free
+ *     slot.
+ * @return New descriptor or a negative errno value.
+ */
 static int16_t duplicate(uint16_t old, uint16_t target, int exact)
 {
     const struct app_descriptor *source = find_file(old);
@@ -215,7 +405,14 @@ static int16_t duplicate(uint16_t old, uint16_t target, int exact)
     return (int16_t)target;
 }
 
-/** Move the heap end without entering static data, the stack, or its live frame. */
+/**
+ * @brief Move the heap end without entering static data, the stack, or its
+ * live frame.
+ *
+ * @param[in] offset Requested first byte beyond the heap.
+ * @param[in] frame Near offset of the saved application register frame.
+ * @return Zero on success or a negative errno value.
+ */
 static int16_t set_break(int32_t offset, uint16_t frame)
 {
     if (offset < syscall_active->heap_floor || offset > syscall_active->heap_ceiling || offset > frame) {
@@ -225,7 +422,16 @@ static int16_t set_break(int32_t offset, uint16_t frame)
     return 0;
 }
 
-/** Apply a signed increment and write the old break back only on success. */
+/**
+ * @brief Apply a signed increment and write the old break back only on
+ * success.
+ *
+ * @param[in] increment Signed change in bytes.
+ * @param[in] pointer Near offset for the previous break.
+ * @param[in] segment Caller's data segment.
+ * @param[in] frame Near offset of the saved application register frame.
+ * @return Zero on success or a negative errno value.
+ */
 static int16_t change_break(int16_t increment, uint16_t pointer, uint16_t segment,
                             uint16_t frame)
 {
@@ -242,6 +448,12 @@ static int16_t change_break(int16_t increment, uint16_t pointer, uint16_t segmen
     return result;
 }
 
+/**
+ * @brief Translate a VFS failure to the syscall error convention.
+ *
+ * @param[in] status Failing VFS operation's status.
+ * @return Negative errno value, defaulting to -EIO.
+ */
 static int16_t vfs_error(enum vfs_status status)
 {
     switch (status) {
@@ -282,7 +494,14 @@ static int16_t vfs_error(enum vfs_status status)
     }
 }
 
-/** Copy a near pathname to scratch before passing it to the filesystem. */
+/**
+ * @brief Copy a near pathname to scratch before passing it to the filesystem.
+ *
+ * @param[in] segment Caller's data segment.
+ * @param[in] offset Near offset in caller data.
+ * @param[out] result Borrowed pathname in the shared transfer buffer.
+ * @return Zero on success or a negative errno value.
+ */
 static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
 {
     uint16_t limit;
@@ -309,7 +528,16 @@ static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
     return 0;
 }
 
-/** Open a pathname from the application segment and reserve a file description. */
+/**
+ * @brief Open a pathname from the application segment and reserve a file
+ * description.
+ *
+ * @param[in] offset Near offset in caller data.
+ * @param[in] flags Access and creation flags.
+ * @param[in] mode Permission bits used for creation.
+ * @param[in] segment Caller's data segment.
+ * @return New descriptor or a negative errno value.
+ */
 static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t mode, uint16_t segment)
 {
     uint16_t slot;
@@ -352,7 +580,16 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t mode, uint16_
     return -ENFILE;
 }
 
-/** Load a new image through a temporary handle, leaving application slots alone. */
+/**
+ * @brief Load a new image through a temporary handle, leaving application
+ * slots alone.
+ *
+ * @param[in] pathname Near offset of executable pathname.
+ * @param[in] startup Near offset of packed startup data.
+ * @param[in] length Size of the startup block in bytes.
+ * @param[in] segment Caller's data segment.
+ * @return Negative errno on failure. Success enters the replacement image.
+ */
 static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t length,
                                uint16_t segment)
 {
@@ -393,7 +630,13 @@ static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t len
     }
 }
 
-/** Change only the calling process's working directory. */
+/**
+ * @brief Change only the calling process's working directory.
+ *
+ * @param[in] offset Near offset in caller data.
+ * @param[in] segment Caller's data segment.
+ * @return Zero on success or a negative errno value.
+ */
 static int16_t change_dir(uint16_t offset, uint16_t segment)
 {
     const char *path;
@@ -409,6 +652,7 @@ static int16_t change_dir(uint16_t offset, uint16_t segment)
 
 /**
  * @brief Checks foreground references outside the table used for removal.
+ *
  * @param[in] inode Directory inode on the foreground volume.
  * @return Nonzero if a live process uses or has opened the directory.
  */
@@ -427,6 +671,16 @@ static int directory_busy(uint16_t inode)
     return 0;
 }
 
+/**
+ * @brief Create or remove a directory relative to the current working
+ * directory.
+ *
+ * @param[in] offset Near offset in caller data.
+ * @param[in] mode Permission bits used for creation.
+ * @param[in] segment Caller's data segment.
+ * @param[in] remove Nonzero for removal, zero for creation.
+ * @return Zero on success or a negative errno value.
+ */
 static int16_t mutate_directory(uint16_t offset, uint16_t mode, uint16_t segment, int remove)
 {
     const char *path;
@@ -470,6 +724,15 @@ static int16_t return_metadata(uint16_t segment, uint16_t pointer, uint16_t volu
     return 0;
 }
 
+/**
+ * @brief Copy metadata for a named object to the caller.
+ *
+ * @param[in] offset Near offset in caller data.
+ * @param[in] pointer Near offset of the caller's result buffer.
+ * @param[in] segment Caller's data segment.
+ * @param[in] follow Nonzero if symbolic links should be followed.
+ * @return Zero on success or a negative errno value.
+ */
 static int16_t stat_path(uint16_t offset, uint16_t pointer, uint16_t segment, int follow)
 {
     struct vfs_metadata metadata;
@@ -493,6 +756,14 @@ static int16_t stat_path(uint16_t offset, uint16_t pointer, uint16_t segment, in
     return return_metadata(segment, pointer, DATA_VOLUME_ID, &metadata);
 }
 
+/**
+ * @brief Copy metadata for a file, pipe or terminal descriptor.
+ *
+ * @param[in] descriptor Application descriptor number.
+ * @param[in] pointer Near offset of the caller's result buffer.
+ * @param[in] segment Caller's data segment.
+ * @return Zero on success or a negative errno value.
+ */
 static int16_t stat_descriptor(uint16_t descriptor, uint16_t pointer, uint16_t segment)
 {
     const struct app_descriptor *file = find_file(descriptor);
@@ -521,7 +792,15 @@ static int16_t stat_descriptor(uint16_t descriptor, uint16_t pointer, uint16_t s
     return return_metadata(segment, pointer, 0, &metadata);
 }
 
-/** Copy the whole path on success, leaving the caller's buffer alone on error. */
+/**
+ * @brief Copy the whole path on success, leaving the caller's buffer alone on
+ * error.
+ *
+ * @param[in] pointer Near offset of the caller's result buffer.
+ * @param[in] size Capacity of the result buffer in bytes.
+ * @param[in] segment Caller's data segment.
+ * @return Path length including the terminator, or a negative errno value.
+ */
 static int16_t get_working_dir(uint16_t pointer, uint16_t size, uint16_t segment)
 {
     const char *text = (char *)transfer;
@@ -546,7 +825,16 @@ static int16_t get_working_dir(uint16_t pointer, uint16_t size, uint16_t segment
     return (int16_t)length;
 }
 
-/** Return one record in the native or legacy directory ABI. */
+/**
+ * @brief Return one record in the native or legacy directory ABI.
+ *
+ * @param[in] file Descriptor binding in the active process.
+ * @param[in] pointer Near offset of the caller's result buffer.
+ * @param[in] segment Caller's data segment.
+ * @param[in] name_limit Maximum name bytes for the selected directory ABI.
+ * @return One for an entry, zero at end of directory, or a negative errno
+ *     value.
+ */
 static int16_t read_directory(const struct app_descriptor *file, uint16_t pointer,
                               uint16_t segment, uint16_t name_limit)
 {
@@ -582,7 +870,17 @@ static int16_t read_directory(const struct app_descriptor *file, uint16_t pointe
     return 1;
 }
 
-/** Transfer through a pipe, retaining a caller's frame if it has to wait. */
+/**
+ * @brief Transfer through a pipe, retaining a caller's frame if it has to
+ * wait.
+ *
+ * @param[in] file Descriptor binding in the active process.
+ * @param[in] offset Near offset in caller data.
+ * @param[in] count Transfer length in bytes.
+ * @param[in] segment Caller's data segment.
+ * @param[in] frame Near offset of the saved application register frame.
+ * @return Completed byte count or the pipe operation's signed result.
+ */
 static int16_t transfer_pipe(const struct app_descriptor *file, uint16_t offset,
                              uint16_t count, uint16_t segment, uint16_t frame)
 {
@@ -591,7 +889,17 @@ static int16_t transfer_pipe(const struct app_descriptor *file, uint16_t offset,
     return process_pipe(&io, frame);
 }
 
-/** Copy terminal, pipe, or file data into a validated application buffer. */
+/**
+ * @brief Copy terminal, pipe, or file data into a validated application
+ * buffer.
+ *
+ * @param[in] file Descriptor binding in the active process.
+ * @param[in] offset Near offset in caller data.
+ * @param[in] count Transfer length in bytes.
+ * @param[in] segment Caller's data segment.
+ * @param[in] frame Near offset of the saved application register frame.
+ * @return Transferred byte count, or a negative errno value on failure.
+ */
 static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offset,
                                uint16_t count, uint16_t segment, uint16_t frame)
 {
@@ -645,7 +953,16 @@ static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offse
     return (int16_t)total;
 }
 
-/** Write a near application buffer to a file, pipe, or the console. */
+/**
+ * @brief Write a near application buffer to a file, pipe, or the console.
+ *
+ * @param[in] file Descriptor binding in the active process.
+ * @param[in] offset Near offset in caller data.
+ * @param[in] count Transfer length in bytes.
+ * @param[in] segment Caller's data segment.
+ * @param[in] frame Near offset of the saved application register frame.
+ * @return Transferred byte count, or a negative errno value on failure.
+ */
 static int16_t write_file(const struct app_descriptor *file, uint16_t offset,
                           uint16_t count, uint16_t segment, uint16_t frame)
 {
@@ -690,8 +1007,15 @@ static int16_t write_file(const struct app_descriptor *file, uint16_t offset,
 }
 
 /**
- * Read the signed offset from application memory. Write back the resulting
- * position only on success.
+ * @brief Read the signed offset from application memory. Write back the
+ * resulting position only on success.
+ *
+ * @param[in] file Descriptor binding in the active process.
+ * @param[in] pointer Near offset of the signed displacement, overwritten with
+ *     the new position.
+ * @param[in] origin Seek origin selector.
+ * @param[in] segment Caller's data segment.
+ * @return Zero on success or a negative errno value.
  */
 static int16_t seek_file(const struct app_descriptor *file, uint16_t pointer,
                          uint16_t origin, uint16_t segment)
@@ -730,7 +1054,18 @@ static int16_t seek_file(const struct app_descriptor *file, uint16_t pointer,
     return 0;
 }
 
-/** Dispatch INT 80h with the caller's registers and saved stack frame offset. */
+/**
+ * @brief Dispatch INT 80h with the caller's registers and saved stack frame
+ * offset.
+ *
+ * @param[in] number System call number from AX.
+ * @param[in] bx First argument word.
+ * @param[in] cx Second argument word.
+ * @param[in] dx Third argument word.
+ * @param[in] ds Saved application data segment.
+ * @param[in] frame Near offset of the saved application register frame.
+ * @return Signed result for AX when the handler returns.
+ */
 int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uint16_t ds,
                      uint16_t frame)
 {
@@ -770,7 +1105,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 28:
         return stat_descriptor(bx, cx, ds);
     case 36:
-        /* Floppy writes complete synchronously. */
+        // Floppy writes complete synchronously.
         return 0;
     case 39:
         return mutate_directory(bx, cx, ds, 0);

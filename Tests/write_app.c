@@ -1,13 +1,28 @@
+/**
+ * @file write_app.c
+ * @brief Exercises writable descriptors and file updates from a guest program.
+ */
+
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+/**
+ * @brief Byte offset of the first singly indirect block in a MINIX file.
+ */
 #define BOUNDARY (7L * 1024)
 
+/**
+ * @brief Scratch data for writes that cross a filesystem block boundary.
+ */
 static char block[740];
 
-/** Exercise independent opens, duplicate offsets, and writes beyond EOF. */
+/**
+ * @brief Exercise independent opens, duplicate offsets, and writes beyond EOF.
+ *
+ * @return Zero on success, or a code identifying the failed operation.
+ */
 int main(void)
 {
     static const char path[] = "/etc/write-check";

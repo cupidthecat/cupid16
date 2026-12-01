@@ -1,3 +1,9 @@
+/**
+ * @file dir_app.c
+ * @brief Exercises directory traversal, metadata and working directories in the
+ * guest.
+ */
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -5,10 +11,23 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/**
+ * @brief Full-length directory component used to test pathname limits.
+ */
 #define NAME "abcdefghijklmnopqrstuvwxyz1234"
 
+/**
+ * @brief Scratch space for a pathname at the native length limit.
+ */
 static char path[CUPID16_PATH_MAX + 1u];
 
+/**
+ * @brief Compare two null-terminated path strings.
+ *
+ * @param[in] first First string.
+ * @param[in] second Second string.
+ * @return Nonzero when their bytes match.
+ */
 static int equal(const char *first, const char *second)
 {
     while (*first != 0 && *first == *second) {
@@ -18,7 +37,12 @@ static int equal(const char *first, const char *second)
     return *first == *second;
 }
 
-/** Verify directory streams keep independent positions and preserve long names. */
+/**
+ * @brief Verify directory streams keep independent positions and preserve long
+ * names.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_entries(void)
 {
     DIR *first = opendir("../");
@@ -68,6 +92,11 @@ static int check_entries(void)
     return 0;
 }
 
+/**
+ * @brief Check getcwd across nested directories with long names.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_deep_path(void)
 {
     static const char expected[] = "/deep/" NAME "/" NAME "/" NAME "/" NAME "/" NAME;
@@ -89,7 +118,11 @@ static int check_deep_path(void)
     return 0;
 }
 
-/** @brief Checks file metadata, near result bounds, and virtual descriptors. */
+/**
+ * @brief Checks file metadata, near result bounds, and virtual descriptors.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_metadata(void)
 {
     struct stat file, descriptor;
@@ -132,7 +165,12 @@ static int check_metadata(void)
     return 0;
 }
 
-/** Try removal while an open descriptor or another process holds the directory. */
+/**
+ * @brief Try removal while an open descriptor or another process holds the
+ * directory.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_directory_use(void)
 {
     static const char name[] = "/etc/transient";
@@ -176,6 +214,13 @@ static int check_directory_use(void)
     return write(STDOUT_FILENO, passed, sizeof passed - 1u) == sizeof passed - 1u ? 0 : 56;
 }
 
+/**
+ * @brief Exercise directory operations across fork and program replacement.
+ *
+ * @param[in] argc Startup argument count.
+ * @param[in] argv Startup vector selecting the probe.
+ * @return Exit status for the selected probe.
+ */
 int main(int argc, char **argv)
 {
     static const char passed[] = "Working directories and directory streams passed\n";

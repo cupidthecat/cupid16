@@ -1,5 +1,5 @@
 /**
- * @file process.c
+ * @file Kernel/process.c
  * @brief Schedules foreground processes and manages their images and descriptors.
  */
 #include "process.h"
@@ -7,51 +7,153 @@
 #include "syscall.h"
 #include <stddef.h>
 
+/**
+ * @brief No child matches the wait request.
+ */
 #define ECHILD 10
+/**
+ * @brief No process slot is available for a new child.
+ */
 #define EAGAIN 11
+/**
+ * @brief The requested memory cannot be allocated.
+ */
 #define ENOMEM 12
+/**
+ * @brief Return immediately when no child has an exit status ready.
+ */
 #define WNOHANG 1u
 
-enum process_state { PROCESS_FREE, PROCESS_READY, PROCESS_WAITING, PROCESS_PIPE_WAIT, PROCESS_ZOMBIE };
+/**
+ * @brief Lifecycle of a foreground process slot.
+ */
+enum process_state {
+    PROCESS_FREE,      ///< Slot available for reuse.
+    PROCESS_READY,     ///< Eligible to resume.
+    PROCESS_WAITING,   ///< Blocked waiting for a child.
+    PROCESS_PIPE_WAIT, ///< Blocked on pipe I/O.
+    PROCESS_ZOMBIE     ///< Exited with a wait status to collect.
+};
 
-/* Keep this layout in step with app_frame in exec.inc and irq_frame in timer.inc. */
+/**
+ * @brief Real-mode register frame shared with the IRQ0 and INT 80h entry code.
+ */
 struct app_frame {
-    uint16_t di, si, bp, pusha_sp, bx, dx, cx, ax, es, ds, ip, cs, flags;
+    uint16_t di,  ///< Saved DI.
+    si,       ///< Saved SI.
+    bp,       ///< Saved BP.
+    pusha_sp, ///< Stack pointer saved by PUSHA, skipped by POPA.
+    bx,       ///< Saved BX.
+    dx,       ///< Saved DX.
+    cx,       ///< Saved CX.
+    ax,       ///< Saved AX, also the syscall result.
+    es,       ///< Saved extra segment.
+    ds,       ///< Saved data segment.
+    ip,       ///< Offset restored by IRET.
+    cs,       ///< Code segment restored by IRET.
+    flags;    ///< FLAGS restored by IRET.
 };
 
 _Static_assert(sizeof(struct app_frame) == 26, "Real-mode interrupt frame size");
 
+/**
+ * @brief Foreground process image, saved frame and pending operations.
+ */
 struct process {
-    struct exec_image image;
-    struct syscall_state calls;
-    struct pipe_io pipe_io;
-    enum process_state state;
-    uint16_t frame;
-    int16_t pid, parent, wait_pid;
-    uint16_t wait_status, exit_status;
+    struct exec_image image;    ///< Loaded segments and startup bounds.
+    struct syscall_state calls; ///< Private descriptor and memory state.
+    struct pipe_io pipe_io;     ///< Transfer to retry when a pipe becomes ready.
+    enum process_state state;   ///< Scheduling or wait state.
+    uint16_t frame;             ///< Saved stack offset within the data segment.
+    int16_t pid,                ///< Positive process identifier.
+    parent,                 ///< Parent process identifier.
+    wait_pid;               ///< Child selector for a blocked wait.
+    uint16_t wait_status,       ///< Near pointer to the parent's wait result, or zero.
+    exit_status;            ///< Encoded status retained after exit.
 };
 
+/**
+ * @brief Write status or saved register words into an application segment.
+ *
+ * @param[in] segment Destination segment address.
+ * @param[in] offset Destination byte offset.
+ * @param[in] data Kernel source buffer.
+ * @param[in] count Number of bytes to copy.
+ */
 extern void exec_copy_to(uint16_t segment, uint16_t offset, const void *data, uint16_t count);
+/**
+ * @brief Read saved register words from an application frame.
+ *
+ * @param[out] data Kernel destination buffer.
+ * @param[in] segment Source segment.
+ * @param[in] offset Source byte offset.
+ * @param[in] count Number of bytes to copy.
+ */
 extern void exec_copy_from(void *data, uint16_t segment, uint16_t offset, uint16_t count);
+/**
+ * @brief Copy segment bytes when constructing a forked process.
+ *
+ * @param[in] destination Destination segment.
+ * @param[in] destination_offset Destination byte offset.
+ * @param[in] source Source segment.
+ * @param[in] source_offset Source byte offset.
+ * @param[in] count Number of bytes to copy.
+ */
 extern void exec_copy_between(uint16_t destination, uint16_t destination_offset,
                               uint16_t source, uint16_t source_offset, uint16_t count);
+/**
+ * @brief Save the console context and enter the initial application.
+ *
+ * @return Foreground group's exit status when control returns to the console.
+ */
 extern uint16_t exec_enter(void);
+/**
+ * @brief Restore the selected application's saved interrupt frame.
+ */
 extern _Noreturn void exec_resume(void);
+/**
+ * @brief Resume the console call that entered the foreground group.
+ *
+ * @param[in] status Exit status returned to the console.
+ */
 extern _Noreturn void exec_leave(uint16_t status);
 
-/* Assembly reads these only with interrupts disabled when restoring a frame. */
-uint16_t process_segment, process_code, process_frame;
+// Assembly reads these only with interrupts disabled when restoring a frame.
+uint16_t process_segment, ///< Stack and data segment of the selected application.
+         process_code,         ///< Near code segment accepted on IRQ or syscall entry.
+         process_frame;        ///< Stack offset of the frame to restore.
 /**
  * @brief Far CS accepted by IRQ0 and INT 80h, or zero for a near image.
  */
 uint16_t process_far_code;
 
+/**
+ * @brief Foreground process slots, including uncollected exits.
+ */
 static struct process processes[PROCESS_LIMIT];
+/**
+ * @brief Slot whose saved frame is active.
+ */
 static unsigned current;
+/**
+ * @brief Most recently issued process ID.
+ */
 static uint16_t last_pid;
+/**
+ * @brief Foreground group leader's reserved process ID.
+ */
 static int16_t root_pid;
+/**
+ * @brief Exit status returned to the console after the group finishes.
+ */
 static uint16_t root_status;
 
+/**
+ * @brief Test whether a slot still owns a running or blocked application.
+ *
+ * @param[in] process Process slot to inspect.
+ * @return Nonzero for a live process.
+ */
 static int is_live(const struct process *process)
 {
     return process->state != PROCESS_FREE && process->state != PROCESS_ZOMBIE;
@@ -69,6 +171,12 @@ int process_uses_directory(uint16_t inode)
     return 0;
 }
 
+/**
+ * @brief Find a process in the foreground table by its identifier.
+ *
+ * @param[in] pid Process identifier.
+ * @return Borrowed slot, or null if no process has that PID.
+ */
 static struct process *find_process(int16_t pid)
 {
     unsigned slot;
@@ -81,6 +189,12 @@ static struct process *find_process(int16_t pid)
     return 0;
 }
 
+/**
+ * @brief Allocate a positive PID outside the occupied slots and reserved group
+ * ID.
+ *
+ * @return Available PID.
+ */
 static int16_t next_pid(void)
 {
     do {
@@ -107,7 +221,12 @@ static void select_process(unsigned slot) {
     syscall_active = &next->calls;
 }
 
-/** Select the next ready slot, including the current slot after a full round. */
+/**
+ * @brief Select the next ready slot, including the current slot after a full
+ * round.
+ *
+ * @return One when a ready process is selected, zero when none can run.
+ */
 static int select_next(void)
 {
     unsigned count;
@@ -123,7 +242,9 @@ static int select_next(void)
     return 0;
 }
 
-/** Leave for the console only when no live application remains. */
+/**
+ * @brief Leave for the console only when no live application remains.
+ */
 static _Noreturn void resume_processes(void)
 {
     unsigned slot;
@@ -138,12 +259,17 @@ static _Noreturn void resume_processes(void)
             syscall_active = 0;
             exec_leave(root_status);
         }
-        /* A blocked group stays parked until one of its operations can finish. */
+        // A blocked group stays parked until one of its operations can finish.
         __asm__ volatile ("hlt" : : : "memory");
     }
 }
 
-/** Build a fresh entry frame at the bottom of the initial stack. */
+/**
+ * @brief Build a fresh entry frame at the bottom of the initial stack.
+ *
+ * @param[in,out] process Process receiving the image and initial frame.
+ * @param[in] image Prepared executable with its initial stack.
+ */
 static void install_image(struct process *process, const struct exec_image *image)
 {
     struct app_frame frame = {0};
@@ -162,7 +288,8 @@ static void install_image(struct process *process, const struct exec_image *imag
 }
 
 /**
- * @brief Release private data and free shared text when its last owner exits or execs.
+ * @brief Release private data and free shared text when its last owner exits or
+ * execs.
  *
  * @param[in] process Process giving up its current image.
  */
@@ -257,13 +384,29 @@ int16_t process_id(uint16_t *parent)
     return processes[current].pid;
 }
 
+/**
+ * @brief Apply waitpid's child and foreground-group selectors.
+ *
+ * @param[in] wanted Requested PID, -1, zero, or the negative foreground group
+ *     ID.
+ * @param[in] pid Candidate child PID.
+ * @return Nonzero when the candidate child matches.
+ */
 static int matches(int16_t wanted, int16_t pid)
 {
-    /* All processes started by one console command share its group. */
+    // All processes started by one console command share its group.
     return wanted == -1 || wanted == pid || wanted == 0 || wanted == -root_pid;
 }
 
-/** Return exit status and release the child's process slot. */
+/**
+ * @brief Return exit status and release the child's process slot.
+ *
+ * @param[in,out] parent Process collecting the exit status.
+ * @param[in,out] child Child whose exit is being collected.
+ * @param[in] status Near offset for the status word in parent data, or zero to
+ *     discard.
+ * @return PID of the child whose slot was released.
+ */
 static int16_t reap(struct process *parent, struct process *child, uint16_t status)
 {
     if (status != 0) {
@@ -302,7 +445,13 @@ int16_t process_wait(int16_t pid, uint16_t status, uint16_t options, uint16_t fr
     resume_processes();
 }
 
-/** Write the saved syscall result before returning a process to the run queue. */
+/**
+ * @brief Write the saved syscall result before returning a process to the run
+ * queue.
+ *
+ * @param[in,out] process Blocked process returning to the ready queue.
+ * @param[in] result Signed value for the saved AX.
+ */
 static void finish_syscall(struct process *process, int16_t result)
 {
     exec_copy_to(process->image.data_segment, process->frame + offsetof(struct app_frame, ax),
@@ -318,7 +467,8 @@ void process_service_pipes(void)
     int progress;
     int16_t result;
 
-    /* A writer can supply a blocked reader, which can make room for that writer. */
+    // A writer can supply a blocked reader, which can make room for that
+    // writer.
     do {
         progress = 0;
         for (slot = 0; slot < PROCESS_LIMIT; ++slot) {
@@ -353,7 +503,12 @@ int16_t process_pipe(struct pipe_io *io, uint16_t frame)
     resume_processes();
 }
 
-/** Complete a blocked wait by setting the parent's saved syscall result. */
+/**
+ * @brief Complete a blocked wait by setting the parent's saved syscall result.
+ *
+ * @param[in,out] parent Process collecting the exit status.
+ * @param[in,out] child Child whose exit is being collected.
+ */
 static void wake_parent(struct process *parent, struct process *child)
 {
     int16_t pid;
@@ -364,7 +519,11 @@ static void wake_parent(struct process *parent, struct process *child)
     }
 }
 
-/** Give surviving descendants to the foreground root, or to the console. */
+/**
+ * @brief Give surviving descendants to the foreground root, or to the console.
+ *
+ * @param[in] leaving Process exiting the foreground group.
+ */
 static void adopt_children(const struct process *leaving)
 {
     struct process *root = find_process(root_pid);

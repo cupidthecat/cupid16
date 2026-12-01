@@ -1,13 +1,33 @@
+/**
+ * @file pipe_app.c
+ * @brief Checks pipe I/O and descriptor inheritance across guest processes.
+ */
+
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+/**
+ * @brief Write the contents of a string literal to standard output.
+ *
+ * @param[in] text Literal array including its trailing null byte.
+ * @return Result of write for the bytes before the terminator.
+ */
 #define PRINT_MARKER(text) write(STDOUT_FILENO, text, sizeof(text) - 1u)
 
+/**
+ * @brief Known byte pattern spanning several pipe buffer laps.
+ */
 static uint8_t sequence[257];
 
-/** Check the child's status and reap it before the next probe. */
+/**
+ * @brief Check the child's status and reap it before the next probe.
+ *
+ * @param[in] child PID to collect.
+ * @param[in] expected Expected exit status.
+ * @return Nonzero when the child exited with the expected status.
+ */
 static int exited(pid_t child, int expected)
 {
     int status;
@@ -15,7 +35,11 @@ static int exited(pid_t child, int expected)
     return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == expected;
 }
 
-/** Wait for IRQ0 without entering a syscall. */
+/**
+ * @brief Wait for IRQ0 without entering a syscall.
+ *
+ * @param[in] count Number of interrupt wakeups to wait for.
+ */
 static void ticks(unsigned count)
 {
     while (count-- != 0) {
@@ -23,7 +47,11 @@ static void ticks(unsigned count)
     }
 }
 
-/** Check shared offsets, endpoint errors, and lowest-number reuse. */
+/**
+ * @brief Check shared offsets, endpoint errors, and lowest-number reuse.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_descriptors(void)
 {
     int ends[2];
@@ -51,7 +79,12 @@ static int check_descriptors(void)
     return 0;
 }
 
-/** A failed reservation must leave the last descriptor and result words alone. */
+/**
+ * @brief A failed reservation must leave the last descriptor and result words
+ * alone.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_capacity(void)
 {
     int ends[4][2];
@@ -84,7 +117,12 @@ static int check_capacity(void)
     return 0;
 }
 
-/** Stop on an empty pipe and receive EOF when the child exits with its writer. */
+/**
+ * @brief Stop on an empty pipe and receive EOF when the child exits with its
+ * writer.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_blocked_read(void)
 {
     int ends[2];
@@ -114,7 +152,12 @@ static int check_blocked_read(void)
     return 0;
 }
 
-/** Verify byte order on several trips around a pipe's circular buffer. */
+/**
+ * @brief Verify byte order on several trips around a pipe's circular buffer.
+ *
+ * @param[in] fd Read end of the pipe.
+ * @return 22 for the complete stream in order, or a failure code.
+ */
 static int verify_stream(int fd)
 {
     uint8_t bytes[31];
@@ -133,7 +176,13 @@ static int verify_stream(int fd)
     return count == 0 && offset == sizeof sequence ? 22 : 23;
 }
 
-/** Fill the pipe while the reader is stopped, then resume the writer as it drains. */
+/**
+ * @brief Fill the pipe while the reader is stopped, then resume the writer as
+ * it drains.
+ *
+ * @param[in] break_pipe Nonzero to close the reader early.
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_large_write(int break_pipe)
 {
     int ends[2];
@@ -158,7 +207,11 @@ static int check_large_write(int break_pipe)
     return 0;
 }
 
-/** A small write waits until its whole record fits. */
+/**
+ * @brief A small write waits until its whole record fits.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_atomic_write(void)
 {
     int ends[2];
@@ -181,7 +234,12 @@ static int check_atomic_write(void)
     return 0;
 }
 
-/** Replace the reader with native cat after wiring the pipe to standard input. */
+/**
+ * @brief Replace the reader with native cat after wiring the pipe to standard
+ * input.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_pipeline(void)
 {
     static const char line[] = "Hello from a pipe\n";
@@ -205,7 +263,12 @@ static int check_pipeline(void)
     return 0;
 }
 
-/** Exercise both endpoints and then pipe data through a second executable. */
+/**
+ * @brief Exercise both endpoints and then pipe data through a second
+ * executable.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 int main(void)
 {
     size_t index;

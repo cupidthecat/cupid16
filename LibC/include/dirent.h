@@ -1,35 +1,82 @@
+/**
+ * @file dirent.h
+ * @brief Defines directory streams and the native 30-byte filename record.
+ */
+
 #ifndef CUPID16_DIRENT_H
 #define CUPID16_DIRENT_H
 
 #include <sys/types.h>
 
+/**
+ * @brief Maximum directory component length in bytes, excluding its
+ * terminator.
+ */
 #define CUPID16_NAME_MAX 30u
 
+/**
+ * @brief Directory record copied through the native syscall interface.
+ */
 struct dirent {
-    uint32_t d_ino;
-    off_t d_offset;
-    uint16_t d_namlen;
-    char d_name[CUPID16_NAME_MAX + 1u];
+    uint32_t d_ino;                     ///< Inode number.
+    off_t d_offset;                     ///< Byte offset of the entry in the directory.
+    uint16_t d_namlen;                  ///< Name length excluding the terminator.
+    char d_name[CUPID16_NAME_MAX + 1u]; ///< Null-terminated component name.
 };
 
+/**
+ * @brief Opaque directory stream owned by the caller until closedir.
+ */
 typedef struct directory_stream DIR;
 
-/** Open a directory and allocate its stream. */
+/**
+ * @brief Open a directory for iteration.
+ *
+ * @param[in] path Absolute or working-directory-relative directory path.
+ * @return Owned stream to release with closedir, or null on failure.
+ */
 DIR *opendir(const char *path);
 
-/** Return the next entry, valid until the next read or close of this stream. */
+/**
+ * @brief Advance the stream to the next occupied entry.
+ *
+ * @param[in,out] directory Open directory stream.
+ * @return Borrowed entry until the next read or close, or null at end or on
+ *     error.
+ */
 struct dirent *readdir(DIR *directory);
 
-/** Return the position at which the next read will start. */
+/**
+ * @brief Read the position of the next directory entry.
+ *
+ * @param[in] directory Open directory stream.
+ * @return Stream position, or -1 on error.
+ */
 off_t telldir(DIR *directory);
 
-/** Set the next read position to an offset previously returned by telldir. */
+/**
+ * @brief Resume iteration at a saved directory position.
+ *
+ * @param[in,out] directory Open directory stream.
+ * @param[in] position Position previously returned by telldir for this
+ *     directory.
+ */
 void seekdir(DIR *directory, off_t position);
 
-/** Start reading again at the beginning of the directory. */
+/**
+ * @brief Reset the stream to its first entry.
+ *
+ * @param[in,out] directory Open directory stream.
+ */
 void rewinddir(DIR *directory);
 
-/** Release the descriptor and directory stream. */
+/**
+ * @brief Close the descriptor and free the stream, including on close failure.
+ *
+ * @param[in] directory Stream returned by opendir. It is invalid after this
+ *     call.
+ * @return Zero on success or -1 with errno set.
+ */
 int closedir(DIR *directory);
 
 #endif

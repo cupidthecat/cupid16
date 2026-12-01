@@ -1,19 +1,60 @@
+/**
+ * @file libc_app.c
+ * @brief Exercises native C startup, heap, terminal, process and file services.
+ */
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+/**
+ * @brief Write the contents of a string literal to standard output.
+ *
+ * @param[in] text Literal array including its trailing null byte.
+ * @return Result of write for the bytes before the terminator.
+ */
 #define PRINT_MARKER(text) write(STDOUT_FILENO, text, sizeof(text) - 1u)
 
+/**
+ * @brief Uninitialized storage checked by the native runtime probe.
+ */
 static char bss[6];
+/**
+ * @brief Zero-initialized byte checked after process startup.
+ */
 static volatile char startup_bss;
+/**
+ * @brief Initialized byte checked after process startup.
+ */
 static volatile char startup_data = 'i';
 
+/**
+ * @brief Probe the native break result directly from an application.
+ *
+ * @param[in] increment Signed change in bytes.
+ * @param[out] previous Previous break on success.
+ * @return Zero on success or -1 with errno set.
+ */
 extern int _sbrk(int increment, void **previous);
+/**
+ * @brief Submit a test startup block directly to the exec syscall.
+ *
+ * @param[in] path Executable pathname.
+ * @param[in] startup Packed block with relative string offsets.
+ * @param[in] length Packed length in bytes.
+ * @return -1 with errno set on failure. Success enters the new program.
+ */
 extern int _execve(const char *path, const void *startup, size_t length);
 
-/** Check the syscall ABI before the allocator takes ownership of the break. */
+/**
+ * @brief Check the syscall ABI before the allocator takes ownership of the
+ * break.
+ *
+ * @param[in] argv Argument vector supplied by the startup code.
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_break(char **argv)
 {
     uintptr_t start = (uintptr_t)sbrk(0);
@@ -37,7 +78,13 @@ static int check_break(char **argv)
     return 0;
 }
 
-/** Check in-place growth, splitting, moving, and failure on a full heap. */
+/**
+ * @brief Check in-place growth, splitting, moving, and failure on a full heap.
+ *
+ * @param[in] argv Argument vector supplied by the startup code.
+ * @param[in] wide Nonzero to exercise the large-heap case.
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_heap(char **argv, int wide)
 {
     static const char wide_message[] = "Wide heap passed\n";
@@ -126,7 +173,14 @@ static int check_heap(char **argv, int wide)
     return 0;
 }
 
-/** Match a probe name without depending on the application string library. */
+/**
+ * @brief Match a probe name without depending on the application string
+ * library.
+ *
+ * @param[in] argument Probe argument.
+ * @param[in] name Expected name.
+ * @return One for an exact match, zero otherwise.
+ */
 static int argument_is(const char *argument, const char *name)
 {
     while (*argument == *name) {
@@ -139,7 +193,12 @@ static int argument_is(const char *argument, const char *name)
     return 0;
 }
 
-/** Replace the image after checking that failed loads leave live state alone. */
+/**
+ * @brief Replace the image after checking that failed loads leave live state
+ * alone.
+ *
+ * @return A failure code if image replacement returns.
+ */
 static int check_exec(void)
 {
     static char long_value[220];
@@ -187,7 +246,14 @@ static int check_exec(void)
     return 65;
 }
 
-/** Verify the new startup state and chain two more replacements through execv. */
+/**
+ * @brief Verify the new startup state and chain two more replacements through
+ * execv.
+ *
+ * @param[in] argv Argument vector supplied by the startup code.
+ * @param[in] envp Environment vector supplied by the startup code.
+ * @return 41 at the end of the replacement chain, or a failure code.
+ */
 static int check_replacement(char **argv, char **envp)
 {
     static const char expected[] = "lcome ";
@@ -221,7 +287,12 @@ static int check_replacement(char **argv, char **envp)
     return 41;
 }
 
-/** Wait for clock interrupts without giving the kernel a syscall to schedule on. */
+/**
+ * @brief Wait for clock interrupts without giving the kernel a syscall to
+ * schedule on.
+ *
+ * @param[in] count Number of interrupt wakeups to wait for.
+ */
 static void ticks(unsigned count)
 {
     while (count-- != 0) {
@@ -229,7 +300,13 @@ static void ticks(unsigned count)
     }
 }
 
-/** Check the timer, private memory and shared file positions across a fork. */
+/**
+ * @brief Check the timer, private memory and shared file positions across a
+ * fork.
+ *
+ * @return Zero in the successful parent, 23 in the expected child, or a
+ *     failure code.
+ */
 static int check_fork(void)
 {
     pid_t parent = getpid();
@@ -287,7 +364,12 @@ static int check_fork(void)
     return 0;
 }
 
-/** Keep exited child slots until wait, then reuse them in later runs. */
+/**
+ * @brief Keep exited child slots until wait, then reuse them in later runs.
+ *
+ * @return Zero for a successful parent, a per-slot child status, or a failure
+ *     code.
+ */
 static int check_process_slots(void)
 {
     pid_t children[3];
@@ -312,7 +394,11 @@ static int check_process_slots(void)
     return 0;
 }
 
-/** Let the original program exit while its child is still runnable. */
+/**
+ * @brief Let the original program exit while its child is still runnable.
+ *
+ * @return Process-specific exit status checked by the foreground test.
+ */
 static int check_orphan(void)
 {
     pid_t child = fork();
@@ -330,7 +416,12 @@ static int check_orphan(void)
     return 29;
 }
 
-/** Check terminal read boundaries and report progress before blocking again. */
+/**
+ * @brief Check terminal read boundaries and report progress before blocking
+ * again.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
 static int check_terminal(void)
 {
     char line[128];
@@ -368,7 +459,14 @@ static int check_terminal(void)
     return 0;
 }
 
-/** Exercise startup, errno, and file calls from compiler-generated code. */
+/**
+ * @brief Exercise startup, errno, and file calls from compiler-generated code.
+ *
+ * @param[in] argc Startup argument count.
+ * @param[in] argv Argument vector supplied by the startup code.
+ * @param[in] envp Environment vector supplied by the startup code.
+ * @return Exit status for the selected runtime probe.
+ */
 int main(int argc, char **argv, char **envp)
 {
     static const char success[] = "Native C runtime passed\n";

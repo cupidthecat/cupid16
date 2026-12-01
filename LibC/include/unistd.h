@@ -1,83 +1,215 @@
+/**
+ * @file unistd.h
+ * @brief Declares native process, descriptor and working directory operations.
+ */
+
 #ifndef CUPID16_UNISTD_H
 #define CUPID16_UNISTD_H
 
 #include <sys/types.h>
 
+/**
+ * @brief Standard input descriptor.
+ */
 #define STDIN_FILENO 0
+/**
+ * @brief Standard output descriptor.
+ */
 #define STDOUT_FILENO 1
+/**
+ * @brief Standard error descriptor.
+ */
 #define STDERR_FILENO 2
 
+/**
+ * @brief Measure the displacement from the start of the file.
+ */
 #define SEEK_SET 0
+/**
+ * @brief Measure the displacement from the shared file position.
+ */
 #define SEEK_CUR 1
+/**
+ * @brief Measure the displacement from the current end of file.
+ */
 #define SEEK_END 2
 
-/** Maximum bytes in a returned working path, excluding its terminator. */
+/**
+ * @brief Maximum bytes in a returned working path, excluding its terminator.
+ */
 #define CUPID16_PATH_MAX 511u
 
-/** The loader's null-terminated environment vector. */
+/**
+ * @brief The loader's null-terminated environment vector.
+ */
 extern char **environ;
 
-/** Read up to count bytes. Return zero at EOF or -1 on error. */
+/**
+ * @brief Read from an open descriptor.
+ *
+ * @param[in] fd Readable descriptor.
+ * @param[out] buffer Destination with space for count bytes.
+ * @param[in] count Maximum bytes to read.
+ * @return Bytes copied, zero at EOF or for a zero-byte request, or -1 with
+ *     errno set.
+ */
 ssize_t read(int fd, void *buffer, size_t count);
 
-/** Write up to count bytes. Return the number written or -1 on error. */
+/**
+ * @brief Write to an open descriptor.
+ *
+ * @param[in] fd Writable descriptor.
+ * @param[in] buffer Source containing at least count bytes.
+ * @param[in] count Bytes to write.
+ * @return Bytes written or -1 with errno set.
+ */
 ssize_t write(int fd, const void *buffer, size_t count);
 
-/** Change the file position and return its new value, or -1 on error. */
+/**
+ * @brief Move an open description's shared file position.
+ *
+ * @param[in] fd Seekable descriptor.
+ * @param[in] offset Signed displacement in bytes for files or directory slots
+ *     for directories.
+ * @param[in] origin SEEK_SET, SEEK_CUR or SEEK_END.
+ * @return New offset, or -1 with errno set.
+ */
 off_t lseek(int fd, off_t offset, int origin);
 
-/** Release a descriptor. Return zero on success or -1 on error. */
+/**
+ * @brief Release one descriptor reference.
+ *
+ * @param[in] fd Open descriptor.
+ * @return Zero on success or -1 with errno set.
+ */
 int close(int fd);
 
-/** Change the working directory of the calling process. */
+/**
+ * @brief Change the calling process's working directory.
+ *
+ * @param[in] path Absolute or relative directory path.
+ * @return Zero on success or -1 with errno set.
+ */
 int chdir(const char *path);
 
 /**
- * @brief Removes an empty directory.
- * @param[in] path Absolute path or a path relative to the working directory.
- * @return Zero on success, or -1 with errno set.
- * @retval 0 The directory was removed.
- * @retval -1 The directory is in use, contains entries, or cannot be removed.
+ * @brief Remove an empty directory.
+ *
+ * @param[in] path Absolute or working-directory-relative path.
+ * @return Zero on removal or -1 with errno set, including when the directory
+ *     is in use or nonempty.
  */
 int rmdir(const char *path);
 
-/** Return the absolute working path in buffer, or null on error. */
+/**
+ * @brief Copy the absolute working directory into caller storage.
+ *
+ * @param[out] buffer Writable destination for the NUL-terminated path.
+ * @param[in] size Capacity in bytes including the terminator.
+ * @return The supplied buffer on success, or null with errno set.
+ */
 char *getcwd(char *buffer, size_t size);
 
-/** Duplicate fd at the lowest unused descriptor number. */
+/**
+ * @brief Duplicate a descriptor into the lowest free slot.
+ *
+ * @param[in] fd Open descriptor whose file position or endpoint is shared.
+ * @return New descriptor or -1 with errno set.
+ */
 int dup(int fd);
 
-/** Duplicate fd at target, closing its previous description if needed. */
+/**
+ * @brief Bind a particular descriptor number to an existing description.
+ *
+ * @param[in] fd Open source descriptor.
+ * @param[in] target Destination number. A previous reference there is closed
+ *     unless both numbers coincide.
+ * @return The target on success or -1 with errno set.
+ */
 int dup2(int fd, int target);
 
-/** Create a byte stream and return its read and write descriptors in that order. */
+/**
+ * @brief Create a pipe with one read and one write endpoint.
+ *
+ * @param[out] descriptors Space for two descriptors. Index zero reads and
+ *     index one writes.
+ * @return Zero on success or -1 with errno set.
+ */
 int pipe(int descriptors[2]);
 
-/** Replace the current program with path, using the supplied arguments and environment. */
+/**
+ * @brief Replace the current image with the named executable.
+ *
+ * @param[in] path Executable path.
+ * @param[in] argv Argument vector terminated by a null pointer, or null for no
+ *     arguments.
+ * @param[in] envp Environment vector terminated by a null pointer, or null for
+ *     an empty environment.
+ * @return Only returns on failure, with -1 and errno set.
+ */
 int execve(const char *path, char *const argv[], char *const envp[]);
 
-/** Replace the current program and carry its current environment forward. */
+/**
+ * @brief Replace the current image and inherit its environment.
+ *
+ * @param[in] path Executable path.
+ * @param[in] argv Argument vector terminated by a null pointer, or null for no
+ *     arguments.
+ * @return Only returns on failure, with -1 and errno set.
+ */
 int execv(const char *path, char *const argv[]);
 
-/** Clone the current process. The child receives zero and the parent receives its PID. */
+/**
+ * @brief Create a child with copied data and shared executable text.
+ *
+ * @return Zero in the child, the child's PID in the parent, or -1 with errno
+ *     set.
+ */
 pid_t fork(void);
 
-/** Return the current process ID. */
+/**
+ * @brief Read the calling process's identifier.
+ *
+ * @return PID of the calling process.
+ */
 pid_t getpid(void);
 
-/** Return the parent process ID, or zero if the console owns this process. */
+/**
+ * @brief Read the calling process's parent identifier.
+ *
+ * @return Parent PID, zero for a console-owned process, or -1 on error.
+ */
 pid_t getppid(void);
 
-/** Set the first byte beyond the heap. Return zero on success or -1 on error. */
+/**
+ * @brief Set the first byte beyond the process heap.
+ *
+ * @param[in] address Requested near address between the heap floor and the
+ *     permitted stack boundary.
+ * @return Zero on success or -1 with errno set.
+ */
 int brk(const void *address);
 
-/** Adjust the heap by increment bytes and return its old end, or (void *)-1. */
+/**
+ * @brief Adjust the end of the process heap.
+ *
+ * @param[in] increment Signed byte displacement. Zero queries the current
+ *     break.
+ * @return Previous break, or (void *)-1 with errno set.
+ */
 void *sbrk(int increment);
 
-/** Request completion of pending filesystem writes. */
+/**
+ * @brief Request completion of pending filesystem writes. Floppy writes
+ * complete synchronously.
+ */
 void sync(void);
 
-/** Return an exit status to the caller. */
+/**
+ * @brief Terminate the current process without returning.
+ *
+ * @param[in] status Status whose low eight bits are reported to the parent.
+ */
 _Noreturn void _exit(int status);
 
 #endif

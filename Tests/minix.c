@@ -1,17 +1,50 @@
+/**
+ * @file Tests/minix.c
+ * @brief Tests MINIX and descriptor behavior with a file-backed sector device.
+ */
+
 #include "minix.h"
 
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
+/**
+ * @brief File backing the simulated sector device.
+ */
 static FILE *disk;
+/**
+ * @brief Original read-only fixture copied before mutation tests.
+ */
 static FILE *fixture;
+/**
+ * @brief Mount state for the current test image.
+ */
 static struct minix_volume volume;
+/**
+ * @brief Sector selected for a simulated read failure, or UINT16_MAX.
+ */
 static uint16_t failed_sector = UINT16_MAX;
+/**
+ * @brief Count of sector read attempts.
+ */
 static unsigned reads;
+/**
+ * @brief Count of sector write attempts since copying the fixture.
+ */
 static unsigned writes;
+/**
+ * @brief One-based write attempt to fail, or zero for normal writes.
+ */
 static unsigned fail_write;
 
+/**
+ * @brief Read one sector unless the fixture injects a read failure.
+ *
+ * @param[in] sector Zero-based sector number in the disk image.
+ * @param[out] destination Buffer for 512 bytes.
+ * @return Nonzero if all 512 bytes were read.
+ */
 static uint16_t read_sector(uint16_t sector, void *destination)
 {
     ++reads;
@@ -19,6 +52,13 @@ static uint16_t read_sector(uint16_t sector, void *destination)
            fread(destination, 1, 512, disk) == 512;
 }
 
+/**
+ * @brief Write one sector unless the fixture injects a write failure.
+ *
+ * @param[in] sector Zero-based sector number in the disk image.
+ * @param[in] source Source of 512 bytes.
+ * @return Nonzero if all 512 bytes were written.
+ */
 static uint16_t write_sector(uint16_t sector, const void *source)
 {
     ++writes;
@@ -26,6 +66,9 @@ static uint16_t write_sector(uint16_t sector, const void *source)
            fwrite(source, 1, 512, disk) == 512;
 }
 
+/**
+ * @brief Create a writable temporary copy and reset write-failure injection.
+ */
 static void copy_fixture(void)
 {
     uint8_t bytes[1024];
@@ -41,11 +84,23 @@ static void copy_fixture(void)
     writes = fail_write = 0;
 }
 
+/**
+ * @brief Mount the current fixture with both sector callbacks enabled.
+ */
 static void open_writable(void)
 {
     assert(minix_mount(&volume, 2880, read_sector, write_sector) == MINIX_OK);
 }
 
+/**
+ * @brief Check the length and prefix of a contiguous file span.
+ *
+ * @param[in] inode File inode to read.
+ * @param[in] position Byte offset at which to begin.
+ * @param[in] expected Expected prefix.
+ * @param[in] length Prefix length in bytes.
+ * @param[in] expected_count Expected total span in bytes.
+ */
 static void expect_bytes(const struct minix_inode *inode, uint32_t position,
                          const char *expected, size_t length, uint16_t expected_count)
 {
@@ -58,6 +113,11 @@ static void expect_bytes(const struct minix_inode *inode, uint32_t position,
     assert(memcmp(data, expected, length) == 0);
 }
 
+/**
+ * @brief Verify that the allocation bit for a released zone is clear.
+ *
+ * @param[in] zone Physical zone number.
+ */
 static void expect_free_zone(uint16_t zone)
 {
     uint16_t bit = zone - volume.first_data + 1u;
@@ -67,6 +127,10 @@ static void expect_free_zone(uint16_t zone)
     assert((map[(bit / 8u) % sizeof map] & (1u << (bit % 8u))) == 0);
 }
 
+/**
+ * @brief Check the inode, directory entry and data after creating and
+ * extending a file.
+ */
 static void check_creation(void)
 {
     struct minix_inode inode;
@@ -113,6 +177,9 @@ static void check_creation(void)
     assert(fclose(disk) == 0);
 }
 
+/**
+ * @brief Inject write failures during append and inspect the resulting volume.
+ */
 static void check_interrupted_append(void)
 {
     const uint8_t suffix[] = "again\n";
@@ -150,6 +217,9 @@ static void check_interrupted_append(void)
     }
 }
 
+/**
+ * @brief Check the volume states and space limits that prevent writes.
+ */
 static void check_write_refusals(void)
 {
     const uint8_t byte = 'x';
@@ -173,7 +243,7 @@ static void check_write_refusals(void)
     assert(minix_append(&volume, &directory, "empty", &byte, 1) == MINIX_NO_SPACE);
     assert(writes == 0 && volume.state == 1);
 
-    /* Leave room for the data blocks but not the new indirect table. */
+    // Leave room for the data blocks but not the new indirect table.
     full[0] &= (uint8_t)~((1u << 2) | (1u << 3));
     assert(fseek(disk, (long)volume.zone_map * 1024L, SEEK_SET) == 0);
     assert(fwrite(full, 1, sizeof full, disk) == sizeof full);
@@ -185,6 +255,15 @@ static void check_write_refusals(void)
     assert(fclose(disk) == 0);
 }
 
+/**
+ * @brief Append across a zone boundary and check the replacement mapping.
+ *
+ * @param[in] path Fixture file to extend.
+ * @param[in] tail Expected bytes at the old end of the file and start of the
+ *     append.
+ * @param[in] zone_slot Inode slot for the new indirect tree.
+ * @param[in] old_table Old table expected to be free, or zero if absent.
+ */
 static void check_boundary(const char *path, const char *tail, unsigned zone_slot,
                            uint16_t old_table)
 {
@@ -211,6 +290,9 @@ static void check_boundary(const char *path, const char *tail, unsigned zone_slo
     assert(fclose(disk) == 0);
 }
 
+/**
+ * @brief Grow a directory into indirect blocks and verify the inserted entry.
+ */
 static void check_indirect_directory(void)
 {
     struct minix_inode directory;
@@ -231,6 +313,9 @@ static void check_indirect_directory(void)
     assert(fclose(disk) == 0);
 }
 
+/**
+ * @brief Inject sector failures while extending an indirect zone tree.
+ */
 static void check_interrupted_indirect(void)
 {
     const uint8_t suffix[] = " again";
@@ -264,6 +349,9 @@ static void check_interrupted_indirect(void)
     }
 }
 
+/**
+ * @brief Check the on-disk state after failed writes during creation.
+ */
 static void check_interrupted_creation(void)
 {
     const uint8_t byte = 'x';
@@ -300,6 +388,9 @@ static void check_interrupted_creation(void)
     }
 }
 
+/**
+ * @brief Verify directory iteration and invalid directory access.
+ */
 static void check_directory_reads(void)
 {
     struct minix_inode directory;
@@ -316,10 +407,13 @@ static void check_directory_reads(void)
         assert(minix_next(&volume, &directory, &position, &entry) == MINIX_OK);
     }
     assert(minix_next(&volume, &directory, &position, &entry) == MINIX_END);
-    /* Two sectors for the directory and at most one from each map. */
+    // Two sectors for the directory and at most one from each map.
     assert(reads - before <= 4);
 }
 
+/**
+ * @brief Check independent opens, seek bounds and reads spanning blocks.
+ */
 static void check_descriptors(void)
 {
     struct vfs_table table = {0};
@@ -382,6 +476,10 @@ static void check_descriptors(void)
     assert(vfs_unmount(&table) == VFS_UNMOUNTED);
 }
 
+/**
+ * @brief Check that truncation releases detached zones and preserves the
+ * directory entry.
+ */
 static void check_truncate(void)
 {
     static const uint16_t zones[] = {30, 31, 32, 33, 34, 35};
@@ -424,6 +522,9 @@ static void check_truncate(void)
     assert(vfs_unmount(&table) == VFS_OK);
 }
 
+/**
+ * @brief Verify dot entries, parent links and removal errors.
+ */
 static void check_directory_changes(void)
 {
     const char *name = "/etc/work/";
@@ -471,7 +572,13 @@ static void check_directory_changes(void)
     assert(fclose(disk) == 0);
 }
 
-/** Simulate each sector-write failure while changing a directory past the direct blocks. */
+/**
+ * @brief Simulate each sector-write failure while changing a directory past
+ * the direct blocks.
+ *
+ * @param[in] remove Nonzero to inject failures during removal, zero during
+ *     creation.
+ */
 static void check_interrupted_directory(int remove)
 {
     const char *name = "/large/work";
@@ -518,6 +625,13 @@ static void check_interrupted_directory(int remove)
     assert(total > 1);
 }
 
+/**
+ * @brief Run the host filesystem checks against a MINIX fixture image.
+ *
+ * @param[in] argc Two arguments including the program name.
+ * @param[in] argv Argument vector with the fixture path at index one.
+ * @return Zero after all assertions succeed.
+ */
 int main(int argc, char **argv)
 {
     struct minix_inode inode;

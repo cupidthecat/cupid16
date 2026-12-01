@@ -1,28 +1,93 @@
+/**
+ * @file files.c
+ * @brief Connects monitor commands to the floppy filesystem and foreground loader.
+ */
+
 #include "minix.h"
 #include "exec.h"
 
+/**
+ * @brief Number of 512-byte sectors on the 1.44 MB data floppy.
+ */
 #define FLOPPY_SECTORS 2880u
 
+/**
+ * @brief BIOS number of the drive that loaded the kernel.
+ */
 extern uint8_t boot_drive;
+/**
+ * @brief Read one floppy sector into kernel memory.
+ *
+ * @param[in] drive BIOS floppy drive number.
+ * @param[in] sector Zero-based logical sector number.
+ * @param[out] destination Destination with room for 512 bytes.
+ * @return One on success, zero on sector I/O failure.
+ */
 extern uint16_t floppy_read(uint16_t drive, uint16_t sector, void *destination);
+/**
+ * @brief Write one sector from kernel memory to a floppy.
+ *
+ * @param[in] drive BIOS floppy drive number.
+ * @param[in] sector Zero-based logical sector number.
+ * @param[in] source Source containing 512 bytes.
+ * @return One on success, zero on sector I/O failure.
+ */
 extern uint16_t floppy_write(uint16_t drive, uint16_t sector, const void *source);
+/**
+ * @brief Emit one character through the monitor console.
+ *
+ * @param[in] byte Character in the low byte.
+ */
 extern void console_file_byte(uint16_t byte);
+/**
+ * @brief Print an unsigned word in decimal.
+ *
+ * @param[in] value Number to print.
+ */
 extern void console_file_number(uint16_t value);
 
+/**
+ * @brief MINIX caches and mount geometry for the data floppy.
+ */
 static struct minix_volume volume;
+/**
+ * @brief Monitor's open file descriptions on the mounted volume.
+ */
 static struct vfs_table open_files;
+/**
+ * @brief Scratch storage for console file I/O and foreground syscalls.
+ */
 static uint8_t file_buffer[512];
 
+/**
+ * @brief Read a sector from the floppy paired with the boot drive.
+ *
+ * @param[in] sector Zero-based logical sector number.
+ * @param[out] destination Destination with room for 512 bytes.
+ * @return One on success, zero on sector I/O failure.
+ */
 static uint16_t read_volume_sector(uint16_t sector, void *destination)
 {
     return floppy_read(boot_drive ^ 1u, sector, destination);
 }
 
+/**
+ * @brief Write a sector to the floppy paired with the boot drive.
+ *
+ * @param[in] sector Zero-based logical sector number.
+ * @param[in] source Source containing 512 bytes.
+ * @return One on success, zero on sector I/O failure.
+ */
 static uint16_t write_volume_sector(uint16_t sector, const void *source)
 {
     return floppy_write(boot_drive ^ 1u, sector, source);
 }
 
+/**
+ * @brief Send a terminated string to the monitor console.
+ *
+ * @param[in] text Null-terminated text.
+ */
 static void print(const char *text)
 {
     while (*text != 0) {
@@ -30,6 +95,13 @@ static void print(const char *text)
     }
 }
 
+/**
+ * @brief Print directory names with nonprintable bytes replaced by question
+ * marks.
+ *
+ * @param[in] inode Directory whose entries are listed.
+ * @return MINIX_END on completion, or a filesystem error.
+ */
 static enum minix_status list_directory(const struct minix_inode *inode)
 {
     struct vfs_dirent entry;
@@ -47,6 +119,12 @@ static enum minix_status list_directory(const struct minix_inode *inode)
     return status;
 }
 
+/**
+ * @brief Stream a file to the console, adding CR before bare LF.
+ *
+ * @param[in] path Null-terminated absolute pathname.
+ * @return VFS_END on completion, or an open or read error.
+ */
 static enum vfs_status print_file(const char *path)
 {
     uint16_t descriptor;
@@ -72,6 +150,11 @@ static enum vfs_status print_file(const char *path)
     return status;
 }
 
+/**
+ * @brief Print a monitor diagnostic for a MINIX failure.
+ *
+ * @param[in] status Filesystem result to report.
+ */
 static void report_status(enum minix_status status)
 {
     switch (status) {
@@ -113,6 +196,11 @@ static void report_status(enum minix_status status)
     }
 }
 
+/**
+ * @brief Print a monitor diagnostic for a VFS failure.
+ *
+ * @param[in] status Filesystem result to report.
+ */
 static void report_vfs_status(enum vfs_status status)
 {
     switch (status) {
@@ -154,6 +242,12 @@ static void report_vfs_status(enum vfs_status status)
     }
 }
 
+/**
+ * @brief Mount the other floppy and attach it to the monitor file table.
+ *
+ * @param[in] writable Nonzero to provide a sector writer.
+ * @return MINIX_OK or the mount error.
+ */
 static enum minix_status mount_data(uint16_t writable)
 {
     enum minix_status status = minix_mount(&volume, FLOPPY_SECTORS, read_volume_sector,
@@ -166,10 +260,11 @@ static enum minix_status mount_data(uint16_t writable)
 }
 
 /**
- * Run a directory or file command on the other floppy drive. Without a
+ * @brief Run a directory or file command on the other floppy drive. Without a
  * console mount, keep the volume open only for this command.
- * @param path Absolute path, or an empty string for a root listing.
- * @param list Nonzero to list a directory, zero to read a file.
+ *
+ * @param[in] path Absolute pathname, or an empty string for the root listing.
+ * @param[in] list Nonzero to list a directory, zero to print a file.
  */
 void filesystem_command(const char *path, uint16_t list)
 {
@@ -206,8 +301,10 @@ void filesystem_command(const char *path, uint16_t list)
 }
 
 /**
- * Parse a path and optional text from the editable console line.
- * @param arguments Writable string starting with an absolute filename.
+ * @brief Parse a path and optional text from the editable console line.
+ *
+ * @param[in,out] arguments Writable command buffer containing a path and
+ *     optional text.
  */
 void filesystem_append(char *arguments)
 {
@@ -258,7 +355,11 @@ void filesystem_append(char *arguments)
     report_status(status);
 }
 
-/** Open the data floppy for a console session. */
+/**
+ * @brief Open the data floppy for a console session.
+ *
+ * @param[in] unused Unused argument from the monitor dispatcher.
+ */
 void filesystem_mount(const char *unused)
 {
     (void)unused;
@@ -269,14 +370,22 @@ void filesystem_mount(const char *unused)
     }
 }
 
-/** End a console mount after all descriptors have been closed. */
+/**
+ * @brief End a console mount after all descriptors have been closed.
+ *
+ * @param[in] unused Unused argument from the monitor dispatcher.
+ */
 void filesystem_unmount(const char *unused)
 {
     (void)unused;
     report_vfs_status(vfs_unmount(&open_files));
 }
 
-/** Open a regular file and print the descriptor on success. */
+/**
+ * @brief Open a regular file and print the descriptor on success.
+ *
+ * @param[in] path Null-terminated absolute pathname.
+ */
 void filesystem_open(const char *path)
 {
     uint16_t descriptor;
@@ -291,8 +400,11 @@ void filesystem_open(const char *path)
 }
 
 /**
- * Read one decimal token up to the magnitude of INT32_MIN.
- * @param text Advances to the next token on success.
+ * @brief Read one decimal token up to the magnitude of INT32_MIN.
+ *
+ * @param[in,out] text Token cursor, advanced past trailing spaces on success.
+ * @param[out] result Parsed unsigned magnitude.
+ * @return One on success or zero for invalid input or overflow.
  */
 static uint16_t parse_decimal(const char **text, uint32_t *result)
 {
@@ -321,7 +433,11 @@ static uint16_t parse_decimal(const char **text, uint32_t *result)
     return 1;
 }
 
-/** Read raw file bytes from a console descriptor. */
+/**
+ * @brief Read raw file bytes from a console descriptor.
+ *
+ * @param[in] text Null-terminated monitor command arguments.
+ */
 void filesystem_read(const char *text)
 {
     uint32_t descriptor;
@@ -342,6 +458,13 @@ void filesystem_read(const char *text)
     report_vfs_status(status);
 }
 
+/**
+ * @brief Compare a command argument while allowing trailing spaces.
+ *
+ * @param[in] left Null-terminated argument.
+ * @param[in] right Expected keyword.
+ * @return Nonzero if the whole argument matches.
+ */
 static uint16_t same_word(const char *left, const char *right)
 {
     while (*left != 0 && *left == *right) {
@@ -357,7 +480,12 @@ static uint16_t same_word(const char *left, const char *right)
     return *left == 0;
 }
 
-/** Change a descriptor position using a signed decimal offset and optional origin. */
+/**
+ * @brief Change a descriptor position using a signed decimal offset and
+ * optional origin.
+ *
+ * @param[in] text Null-terminated monitor command arguments.
+ */
 void filesystem_seek(const char *text)
 {
     uint32_t descriptor;
@@ -395,7 +523,11 @@ void filesystem_seek(const char *text)
     report_vfs_status(vfs_seek(&open_files, (uint16_t)descriptor, offset, origin, &position));
 }
 
-/** Close a console descriptor. */
+/**
+ * @brief Close a console descriptor.
+ *
+ * @param[in] text Null-terminated monitor command arguments.
+ */
 void filesystem_close(const char *text)
 {
     uint32_t descriptor;
@@ -408,8 +540,10 @@ void filesystem_close(const char *text)
 }
 
 /**
- * Run a disk program in the foreground, splitting arguments at spaces.
- * @param writable Nonzero to grant writes on a temporary data floppy mount.
+ * @brief Run a disk program in the foreground, splitting arguments at spaces.
+ *
+ * @param[in,out] text Writable path and arguments separated by spaces.
+ * @param[in] writable Nonzero to provide a sector writer.
  */
 void filesystem_run(char *text, uint16_t writable)
 {

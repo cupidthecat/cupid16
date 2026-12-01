@@ -1,23 +1,48 @@
+/**
+ * @file heap.c
+ * @brief Allocates aligned blocks from the process's near heap.
+ */
+
 #include <errno.h>
 #include <stdlib.h>
 #include <unistd.h>
 
+/**
+ * @brief Native alignment required for a heap payload.
+ */
 #define ALIGNMENT _Alignof(max_align_t)
 
+/**
+ * @brief Aligned header immediately before an allocator payload.
+ */
 struct block {
-    _Alignas(max_align_t) size_t size;
-    struct block *next_free;
+    _Alignas(max_align_t) size_t size; ///< Payload size in bytes.
+    struct block *next_free;           ///< Next free block in address order.
 };
 
+/**
+ * @brief Free block headers linked in increasing address order.
+ */
 static struct block *free_list;
 
-/** Return the header address immediately after this block's payload. */
+/**
+ * @brief Return the header address immediately after this block's payload.
+ *
+ * @param[in] block Header that supplies the payload size.
+ * @return Address immediately following the payload. It can be the program
+ *     break.
+ */
 static struct block *next_block(struct block *block)
 {
     return (struct block *)((uint8_t *)(block + 1) + block->size);
 }
 
-/** Round up a nonzero request without overflowing size_t. */
+/**
+ * @brief Round up a nonzero request without overflowing size_t.
+ *
+ * @param[in] size Requested payload size in bytes.
+ * @return Rounded byte count, or zero on overflow.
+ */
 static size_t aligned_size(size_t size)
 {
     if (size > SIZE_MAX - (ALIGNMENT - 1u)) {
@@ -27,7 +52,13 @@ static size_t aligned_size(size_t size)
     return (size + ALIGNMENT - 1u) & ~(ALIGNMENT - 1u);
 }
 
-/** Split off a remainder large enough for another header and payload. */
+/**
+ * @brief Split off a remainder large enough for another header and payload.
+ *
+ * @param[in,out] block Header of the block being resized.
+ * @param[in] size Requested payload size in bytes.
+ * @return Header of the new free tail, or null if the tail would be too small.
+ */
 static struct block *split_block(struct block *block, size_t size)
 {
     size_t remaining = block->size - size;
@@ -42,7 +73,13 @@ static struct block *split_block(struct block *block, size_t size)
     return tail;
 }
 
-/** Extend the logical heap without wrapping a near address. */
+/**
+ * @brief Extend the logical heap without wrapping a near address.
+ *
+ * @param[in] end Current break as a near address.
+ * @param[in] extra Additional bytes required.
+ * @return Zero on success or -1 with errno set.
+ */
 static int extend_heap(uintptr_t end, size_t extra)
 {
     if (extra > UINTPTR_MAX - end) {
@@ -52,7 +89,12 @@ static int extend_heap(uintptr_t end, size_t extra)
     return brk((void *)(end + extra));
 }
 
-/** Reserve one aligned block at the current break. */
+/**
+ * @brief Reserve one aligned block at the current break.
+ *
+ * @param[in] size Requested payload size in bytes.
+ * @return Owned payload to release with free, or null on failure.
+ */
 static void *new_block(size_t size)
 {
     uintptr_t end = (uintptr_t)sbrk(0);
@@ -75,7 +117,6 @@ static void *new_block(size_t size)
     return block + 1;
 }
 
-/** Reuse the first free block large enough, or extend the near heap. */
 void *malloc(size_t size)
 {
     size_t capacity = aligned_size(size == 0 ? 1 : size);
@@ -103,7 +144,6 @@ void *malloc(size_t size)
     return block + 1;
 }
 
-/** Return a block to the address-ordered list and merge adjacent free blocks. */
 void free(void *pointer)
 {
     struct block *previous = 0;
@@ -133,7 +173,6 @@ void free(void *pointer)
     }
 }
 
-/** Allocate a zeroed array after checking the size multiplication. */
 void *calloc(size_t count, size_t size)
 {
     size_t length;
@@ -154,7 +193,12 @@ void *calloc(size_t count, size_t size)
     return bytes;
 }
 
-/** Return any unused tail without changing the payload address. */
+/**
+ * @brief Return any unused tail without changing the payload address.
+ *
+ * @param[in,out] block Header of the block being resized.
+ * @param[in] size Requested payload size in bytes.
+ */
 static void trim_block(struct block *block, size_t size)
 {
     struct block *tail = split_block(block, size);
@@ -164,7 +208,13 @@ static void trim_block(struct block *block, size_t size)
     }
 }
 
-/** Grow into the next free block, or extend a block at the break. */
+/**
+ * @brief Grow into the next free block, or extend a block at the break.
+ *
+ * @param[in,out] block Header of the block being resized.
+ * @param[in] size Requested payload size in bytes.
+ * @return One on in-place growth, zero when growth is unavailable.
+ */
 static int grow_block(struct block *block, size_t size)
 {
     struct block *next = next_block(block);
@@ -191,7 +241,6 @@ static int grow_block(struct block *block, size_t size)
     return 0;
 }
 
-/** Resize an allocation, leaving the original allocated if growth fails. */
 void *realloc(void *pointer, size_t size)
 {
     struct block *block;

@@ -1,19 +1,60 @@
+/**
+ * @file pipe.c
+ * @brief Buffers foreground process I/O between pipe endpoints.
+ */
+
 #include "pipe.h"
 
+/**
+ * @brief Maximum simultaneously allocated kernel pipes.
+ */
 #define PIPE_SLOTS 4u
+/**
+ * @brief Capacity of each circular pipe buffer in bytes.
+ */
 #define PIPE_BYTES 80u
+/**
+ * @brief The system has no free open-file or pipe slots.
+ */
 #define ENFILE 23
+/**
+ * @brief All read endpoints of the pipe have closed.
+ */
 #define EPIPE 32
 
+/**
+ * @brief Circular byte buffer shared by all references to a pipe.
+ */
 struct pipe {
-    uint8_t bytes[PIPE_BYTES];
-    uint16_t tail, length;
-    uint8_t readers, writers;
+    uint8_t bytes[PIPE_BYTES]; ///< Queued bytes, possibly wrapped.
+    uint16_t tail,             ///< Index of the oldest unread byte.
+    length;                ///< Number of bytes queued.
+    uint8_t readers,           ///< Live references to the read end.
+    writers;               ///< Live references to the write end.
 };
 
+/**
+ * @brief Pipe slots shared by foreground processes.
+ */
 static struct pipe pipes[PIPE_SLOTS];
 
+/**
+ * @brief Copy bytes from the pipe ring into the reader buffer.
+ *
+ * @param[in] segment Destination segment address.
+ * @param[in] offset Destination byte offset.
+ * @param[in] data Kernel source buffer.
+ * @param[in] count Number of bytes to copy.
+ */
 extern void exec_copy_to(uint16_t segment, uint16_t offset, const void *data, uint16_t count);
+/**
+ * @brief Copy bytes from the writer buffer into the pipe ring.
+ *
+ * @param[out] data Kernel destination buffer.
+ * @param[in] segment Source segment.
+ * @param[in] offset Source byte offset.
+ * @param[in] count Number of bytes to copy.
+ */
 extern void exec_copy_from(void *data, uint16_t segment, uint16_t offset, uint16_t count);
 
 int16_t pipe_create(void)
@@ -32,6 +73,13 @@ int16_t pipe_create(void)
     return -ENFILE;
 }
 
+/**
+ * @brief Locate the reference count for one end of a pipe.
+ *
+ * @param[in] slot Allocated pipe slot.
+ * @param[in] direction Read or write endpoint.
+ * @return Borrowed pointer into the pipe table.
+ */
 static uint8_t *refcount(uint8_t slot, enum pipe_direction direction)
 {
     return direction == PIPE_WRITE ? &pipes[slot].writers : &pipes[slot].readers;
@@ -47,12 +95,25 @@ void pipe_drop(uint8_t slot, enum pipe_direction direction)
     --*refcount(slot, direction);
 }
 
+/**
+ * @brief Map an offset from the current or next ring lap to a buffer index.
+ *
+ * @param[in] offset Offset below twice the ring capacity.
+ * @return Index below PIPE_BYTES.
+ */
 static uint16_t wrap(uint16_t offset)
 {
     return offset >= PIPE_BYTES ? offset - PIPE_BYTES : offset;
 }
 
-/** Return the available bytes, EOF, or a request to wait for the writer. */
+/**
+ * @brief Return the available bytes, EOF, or a request to wait for the writer.
+ *
+ * @param[in,out] pipe Pipe ring and endpoint counts.
+ * @param[in] io Transfer request and user buffer coordinates.
+ * @return Bytes read, zero at EOF, or PIPE_PENDING when a writer can still
+ *     supply data.
+ */
 static int16_t read_pipe(struct pipe *pipe, const struct pipe_io *io)
 {
     uint16_t count;
@@ -75,7 +136,15 @@ static int16_t read_pipe(struct pipe *pipe, const struct pipe_io *io)
     return (int16_t)count;
 }
 
-/** Keep writes up to capacity together and remember progress on larger writes. */
+/**
+ * @brief Keep writes up to capacity together and remember progress on larger
+ * writes.
+ *
+ * @param[in,out] pipe Pipe ring and endpoint counts.
+ * @param[in,out] io Write request with its completed byte count.
+ * @return Bytes transferred, -EPIPE with no reader, or PIPE_PENDING if more
+ *     space is needed.
+ */
 static int16_t write_pipe(struct pipe *pipe, struct pipe_io *io)
 {
     uint16_t count = io->count - io->done;

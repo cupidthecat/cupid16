@@ -1,43 +1,110 @@
+/**
+ * @file process.h
+ * @brief Declares foreground process scheduling, waiting and teardown.
+ */
+
 #ifndef CUPID16_PROCESS_H
 #define CUPID16_PROCESS_H
 
 #include "exec.h"
 #include "pipe.h"
 
+/**
+ * @brief Number of foreground process slots, including the group root.
+ */
 #define PROCESS_LIMIT 4u
 
-/** Run an image and its children, then return the original program's status. */
+/**
+ * @brief Run a foreground process group and restore the caller when the group
+ * finishes.
+ *
+ * @param[in,out] table Mounted backing table for the group.
+ * @param[in] image Loaded image whose allocations transfer to the root
+ *     process.
+ * @param[in] scratch Kernel transfer buffer of at least 512 bytes, borrowed
+ *     until return.
+ * @return Exit status of the original program.
+ */
 uint16_t process_run(struct vfs_table *table, const struct exec_image *image, uint8_t *scratch);
 
-/** Save an IRQ0 frame and select the next runnable application. */
+/**
+ * @brief Save the interrupted application's frame and select the next ready
+ * process.
+ *
+ * @param[in] frame Offset of the saved IRQ0 frame in the active process's SS.
+ */
 void process_tick(uint16_t frame);
 
-/** Clone the calling application and return its child's PID. */
+/**
+ * @brief Clone the active process and retain its descriptors and text.
+ *
+ * @param[in] frame Offset of the calling process's saved register frame.
+ * @return Child PID for the parent, -EAGAIN for a full table or -ENOMEM for
+ *     insufficient memory. The child's saved AX is zero.
+ */
 int16_t process_fork(uint16_t frame);
 
-/** Return the active PID and optionally report its parent PID. */
+/**
+ * @brief Read the active process's PID.
+ *
+ * @param[out] parent Optional parent PID, or zero when the console owns the
+ *     process.
+ * @return Positive PID of the active process.
+ */
 int16_t process_id(uint16_t *parent);
 
 /**
  * @brief Checks the working directories of live foreground processes.
+ *
  * @param[in] inode Directory inode on the foreground volume.
  * @return Nonzero if a live process uses the directory.
  */
 int process_uses_directory(uint16_t inode);
 
-/** Wait for a matching child or report its exit status immediately. */
+/**
+ * @brief Reap a matching child, parking the caller when required.
+ *
+ * @param[in] pid Child PID, -1 for any child, or zero or the negated root PID
+ *     for the foreground group.
+ * @param[in] status Optional near offset for the encoded exit status. Zero
+ *     discards it.
+ * @param[in] options WNOHANG to poll, otherwise zero to wait.
+ * @param[in] frame Saved caller frame offset used if this operation blocks.
+ * @return Child PID, zero when polling a live child, or -ECHILD if none
+ *     matches.
+ */
 int16_t process_wait(int16_t pid, uint16_t status, uint16_t options, uint16_t frame);
 
-/** Transfer pipe data or park the current process until its endpoint can progress. */
+/**
+ * @brief Attempt pipe I/O and park the current frame until a blocked request
+ * can progress.
+ *
+ * @param[in,out] io Transfer request with a validated application buffer.
+ * @param[in] frame Offset of the saved syscall frame.
+ * @return Completed byte count or negative error. A parked process resumes
+ *     with the result in AX.
+ */
 int16_t process_pipe(struct pipe_io *io, uint16_t frame);
 
-/** Complete pending reads and writes after a pipe changes. */
+/**
+ * @brief Resume parked pipe requests as data, buffer space or endpoint state
+ * permits.
+ */
 void process_service_pipes(void);
 
-/** Keep handles while installing a prepared executable image. */
+/**
+ * @brief Install a staged image and resume at its entry point.
+ *
+ * @param[in] image Prepared image whose allocations transfer to the calling
+ *     process.
+ */
 _Noreturn void process_replace(const struct exec_image *image);
 
-/** Release the caller's resources and wake a parent waiting for its status. */
+/**
+ * @brief Release the current process's resources and wake a waiting parent.
+ *
+ * @param[in] status Process status. The low eight bits become the exit code.
+ */
 _Noreturn void process_exit(uint16_t status);
 
 #endif
