@@ -676,3 +676,22 @@ void filesystem_start(void) {
         run_program(argv, 1, 1);
     }
 }
+
+/**
+ * @brief Close monitor descriptors and detach the volume before power changes.
+ *
+ * Foreground programs have already exited. The BIOS sector writer completes
+ * each request before returning, so there is no filesystem writeback pending.
+ */
+void filesystem_release(void) {
+    uint16_t descriptor;
+
+    if (open_files.driver != 0) {
+        for (descriptor = 0; descriptor < VFS_DESCRIPTOR_COUNT; ++descriptor) {
+            if (open_files.files[descriptor].used) {
+                vfs_close(&open_files, descriptor);
+            }
+        }
+        vfs_unmount(&open_files);
+    }
+}

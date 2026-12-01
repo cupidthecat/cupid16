@@ -696,6 +696,39 @@ def check_startup_modes(qemu, nasm, work, image, shell, disk_geometry=None):
         assert read_console(serial, shell_prompt).endswith(shell_prompt)
 
 
+def wait_for_power(monitor, reason):
+    for line in monitor:
+        event = json.loads(line)
+        if event.get("event") == "SHUTDOWN":
+            assert event["data"]["guest"] and event["data"]["reason"] == reason, event
+            return
+    raise AssertionError(f"No QEMU shutdown event for {reason}")
+
+
+def check_monitor_power(qemu, image, work, disk_geometry=None):
+    session = work / "power-session.img"
+    shutil.copyfile(image, session)
+    with boot(qemu, session, system_writable=True, disk_geometry=disk_geometry) as (serial, monitor):
+        read_console(serial, b"sh$ ")
+        serial.sendall(b"echo saved > /var/power\r")
+        assert read_console(serial, b"sh$ ") == b"echo saved > /var/power\r\nsh$ "
+        serial.sendall(b"exit\r")
+        read_prompt(serial)
+        assert command(serial, "mount") == b"mount\r\n" + PROMPT
+        assert command(serial, "open /var/power") == b"open /var/power\r\n0\r\n" + PROMPT
+        serial.sendall(b"reboot\r")
+        wait_for_power(monitor, "guest-reset")
+
+    with boot(qemu, session, disk_geometry=disk_geometry) as (serial, monitor):
+        read_console(serial, b"sh$ ")
+        serial.sendall(b"cat /var/power\r")
+        assert read_console(serial, b"sh$ ") == b"cat /var/power\r\nsaved\r\nsh$ "
+        serial.sendall(b"exit\r")
+        read_prompt(serial)
+        serial.sendall(b"shutdown\r")
+        wait_for_power(monitor, "guest-shutdown")
+
+
 def system_inode(data, number):
     imap, zmap = struct.unpack_from("<HH", data, 1028)
     return (2 + imap + zmap) * 1024 + (number - 1) * 32
@@ -1019,6 +1052,9 @@ def main():
         check_startup_modes(args.qemu, args.nasm, work, args.hard_disk_release, args.sh,
                             disk_geometry=HARD_DISK_GEOMETRY)
         print("Startup configuration, keyboard recovery and boot-volume repair passed")
+        check_monitor_power(args.qemu, args.system_release, work)
+        check_monitor_power(args.qemu, args.hard_disk_release, work, disk_geometry=HARD_DISK_GEOMETRY)
+        print("Monitor reboot and shutdown passed on both boot media")
         check_layout(args.nasm, args.qemu, args.release, work)
         print("Image layout, reproducibility, and multi-track loading passed")
         check_corruption(args.qemu, args.release, work)
