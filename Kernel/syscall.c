@@ -255,19 +255,23 @@ static void hold_file(const struct app_descriptor *file)
  * @brief Release the underlying file or pipe reference and free the binding.
  *
  * @param[in,out] file Descriptor being closed.
+ * @return VFS_OK, or a filesystem error after releasing the binding.
  */
-static void close_file(struct app_descriptor *file)
-{
+static enum vfs_status close_file(struct app_descriptor *file) {
+    enum vfs_status status = VFS_OK;
+
     if (is_pipe(file)) {
         pipe_drop(file->slot, endpoint(file));
         file->kind = FD_FREE;
         process_service_pipes();
-        return;
+        return VFS_OK;
     }
     if (file->kind == FD_FILE && --file_refs[file->slot] == 0) {
-        vfs_close(&files[file->slot / VFS_DESCRIPTOR_COUNT], file->slot % VFS_DESCRIPTOR_COUNT);
+        status =
+            vfs_close(&files[file->slot / VFS_DESCRIPTOR_COUNT], file->slot % VFS_DESCRIPTOR_COUNT);
     }
     file->kind = FD_FREE;
+    return status;
 }
 
 void syscall_clone(struct syscall_state *child, uint16_t segment)
@@ -698,6 +702,25 @@ static int16_t mutate_directory(uint16_t offset, uint16_t mode, uint16_t segment
 }
 
 /**
+ * @brief Remove a file name relative to the active process's working directory.
+ *
+ * @param[in] offset Near offset of the pathname in caller data.
+ * @param[in] segment Caller's data segment.
+ * @return Zero on success or a negative errno value.
+ */
+static int16_t unlink_file(uint16_t offset, uint16_t segment) {
+    const char *path;
+    int16_t result = copy_path(segment, offset, &path);
+    enum vfs_status status;
+
+    if (result < 0) {
+        return result;
+    }
+    status = vfs_unlink(&files[0], syscall_active->cwd, path);
+    return status == VFS_OK ? 0 : vfs_error(status);
+}
+
+/**
  * @brief Writes the 32-byte near ABI record to a validated result buffer.
  *
  * MINIX V1 stores one timestamp, so it supplies all three time fields.
@@ -1073,6 +1096,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     struct app_descriptor *file;
     uint16_t parent;
     int16_t pid;
+    enum vfs_status status;
 
     switch (number) {
     case 1:
@@ -1086,6 +1110,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
             return -EFAULT;
         }
         return process_wait((int16_t)bx, cx, dx, frame);
+    case 10:
+        return unlink_file(bx, ds);
     case 11:
         return replace_program(bx, cx, dx, ds);
     case 12:
@@ -1146,8 +1172,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 257:
         return read_directory(file, cx, ds, VFS_NAME_MAX);
     case 6:
-        close_file(file);
-        return 0;
+        status = close_file(file);
+        return status == VFS_OK ? 0 : vfs_error(status);
     default:
         return seek_file(file, cx, dx, ds);
     }

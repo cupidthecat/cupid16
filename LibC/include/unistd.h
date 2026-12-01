@@ -79,6 +79,8 @@ off_t lseek(int fd, off_t offset, int origin);
 /**
  * @brief Release one descriptor reference.
  *
+ * A disk error while reclaiming an unlinked file still closes the descriptor.
+ *
  * @param[in] fd Open descriptor.
  * @return Zero on success or -1 with errno set.
  */
@@ -100,6 +102,18 @@ int chdir(const char *path);
  *     is in use or nonempty.
  */
 int rmdir(const char *path);
+
+/**
+ * @brief Remove a non-directory entry from its parent directory.
+ *
+ * Open descriptors still refer to the file. Space becomes available after the
+ * last link is removed and the last open description closes.
+ *
+ * @param[in] path NUL-terminated absolute or working-directory-relative path.
+ * @return Zero on success or -1 with errno set, including EISDIR when path
+ *     names a directory.
+ */
+int unlink(const char *path);
 
 /**
  * @brief Copy the absolute working directory into caller storage.

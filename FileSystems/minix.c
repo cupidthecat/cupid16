@@ -85,6 +85,9 @@
  */
 #define MODE_BLOCK 0060000u
 
+/** @brief File type bits for a symbolic link stored in a data zone. */
+#define MODE_SYMLINK 0120000u
+
 /**
  * @brief Superblock bit marking a fully committed volume.
  */
@@ -168,6 +171,7 @@ enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
     uint16_t imap;
     uint16_t zmap;
     uint16_t inode_blocks;
+    uint16_t slot;
     enum minix_status status;
 
     volume->device_blocks = sectors / 2u;
@@ -176,6 +180,11 @@ enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
     volume->cached = UINT16_MAX;
     volume->cached_bitmap_sector = UINT16_MAX;
     volume->open_inode.number = 0;
+    volume->updating = 0;
+    volume->orphans = 0;
+    for (slot = 0; slot < MINIX_OPEN_LIMIT; ++slot) {
+        volume->references[slot] = (struct minix_reference){0};
+    }
     status = load_block(volume, 1);
     if (status != MINIX_OK) {
         return status;
@@ -237,7 +246,7 @@ static enum minix_status check_bit(struct minix_volume *volume, uint16_t map,
 }
 
 /**
- * @brief Read an allocated inode and check its link count and size.
+ * @brief Read an allocated inode and check its size without interpreting links.
  *
  * @param[in,out] volume Mounted volume and its caches.
  * @param[in] number Allocated inode number.
@@ -245,9 +254,8 @@ static enum minix_status check_bit(struct minix_volume *volume, uint16_t map,
  * @return MINIX_OK on success, or the filesystem error that stopped the
  *     operation.
  */
-static enum minix_status load_inode(struct minix_volume *volume, uint16_t number,
-                                   struct minix_inode *inode)
-{
+static enum minix_status load_inode_record(struct minix_volume *volume, uint16_t number,
+                                           struct minix_inode *inode) {
     const uint8_t *bytes;
     uint16_t index;
     enum minix_status status;
@@ -274,7 +282,22 @@ static enum minix_status load_inode(struct minix_volume *volume, uint16_t number
     for (index = 0; index < 9; ++index) {
         inode->zones[index] = word_at(bytes + 14 + index * 2u);
     }
-    return inode->links != 0 && inode->size <= volume->max_size ? MINIX_OK : MINIX_CORRUPT;
+    return inode->size <= volume->max_size ? MINIX_OK : MINIX_CORRUPT;
+}
+
+/**
+ * @brief Read an inode found through a directory entry.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] number Allocated inode number.
+ * @param[out] inode Decoded linked inode on success.
+ * @return MINIX_OK, a read error, or MINIX_CORRUPT for a zero-link inode.
+ */
+static enum minix_status load_inode(struct minix_volume *volume, uint16_t number,
+                                    struct minix_inode *inode) {
+    enum minix_status status = load_inode_record(volume, number, inode);
+
+    return status == MINIX_OK && inode->links == 0 ? MINIX_CORRUPT : status;
 }
 
 /**
@@ -692,6 +715,39 @@ static enum minix_status set_state(struct minix_volume *volume, uint16_t state)
     }
     if (status == MINIX_OK) {
         volume->state = state;
+    }
+    return status;
+}
+
+/**
+ * @brief Mark the volume dirty before changing filesystem records.
+ *
+ * @param[in,out] volume Writable volume holding no incomplete update.
+ * @return MINIX_OK when writes may proceed, or the state write error.
+ */
+static enum minix_status begin_update(struct minix_volume *volume) {
+    volume->open_inode.number = 0;
+    volume->updating = 1;
+    if (volume->state & STATE_CLEAN) {
+        return set_state(volume, volume->state & ~STATE_CLEAN);
+    }
+    return MINIX_OK;
+}
+
+/**
+ * @brief Finish an update and mark the disk clean when no open inode is detached.
+ *
+ * @param[in,out] volume Volume whose record and bitmap writes finished.
+ * @return MINIX_OK, or the error writing the clean state.
+ */
+static enum minix_status finish_update(struct minix_volume *volume) {
+    enum minix_status status = MINIX_OK;
+
+    if (volume->orphans == 0) {
+        status = set_state(volume, volume->state | STATE_CLEAN);
+    }
+    if (status == MINIX_OK) {
+        volume->updating = 0;
     }
     return status;
 }
@@ -1387,7 +1443,11 @@ static enum minix_status writable(struct minix_volume *volume)
     if (volume->write_sector == 0) {
         return MINIX_READ_ONLY;
     }
-    return (volume->state & (STATE_CLEAN | STATE_ERRORS)) == STATE_CLEAN ? MINIX_OK : MINIX_UNCLEAN;
+    if (volume->updating || (volume->state & STATE_ERRORS) ||
+        (!(volume->state & STATE_CLEAN) && volume->orphans == 0)) {
+        return MINIX_UNCLEAN;
+    }
+    return MINIX_OK;
 }
 
 /**
@@ -1408,7 +1468,6 @@ static enum minix_status append_entry(struct minix_volume *volume, const struct 
                                       uint16_t count, uint16_t *number)
 {
     struct append_plan plan;
-    uint16_t clean = volume->state;
     enum minix_status status = writable(volume);
 
     if (status != MINIX_OK) {
@@ -1422,8 +1481,7 @@ static enum minix_status append_entry(struct minix_volume *volume, const struct 
     if (!plan.created && count == 0) {
         return MINIX_OK;
     }
-    volume->open_inode.number = 0;
-    status = set_state(volume, clean & ~STATE_CLEAN);
+    status = begin_update(volume);
     if (status != MINIX_OK) {
         return status;
     }
@@ -1447,7 +1505,7 @@ static enum minix_status append_entry(struct minix_volume *volume, const struct 
     if (status == MINIX_OK) {
         status = release_zones(volume, &plan.entry.changes);
     }
-    return status == MINIX_OK ? set_state(volume, clean) : status;
+    return status == MINIX_OK ? finish_update(volume) : status;
 }
 
 enum minix_status minix_append(struct minix_volume *volume, const struct minix_inode *directory,
@@ -1537,22 +1595,20 @@ static enum minix_status truncate_file(struct minix_volume *volume, struct minix
 {
     struct minix_inode empty = *file;
     uint16_t index;
-    uint16_t clean = volume->state;
     enum minix_status status;
 
     empty.size = 0;
     for (index = 0; index < 9; ++index) {
         empty.zones[index] = 0;
     }
-    volume->open_inode.number = 0;
-    status = set_state(volume, clean & ~STATE_CLEAN);
+    status = begin_update(volume);
     if (status == MINIX_OK) {
         status = save_inode(volume, &empty, 0);
     }
     if (status == MINIX_OK) {
         status = release_inode_zones(volume, file);
     }
-    return status == MINIX_OK ? set_state(volume, clean) : status;
+    return status == MINIX_OK ? finish_update(volume) : status;
 }
 
 /**
@@ -1572,7 +1628,6 @@ static enum minix_status create_directory(struct minix_volume *volume, uint16_t 
     struct entry_plan entry;
     uint32_t slot;
     uint16_t index, bit;
-    uint16_t clean = volume->state;
     enum minix_status status = writable(volume);
 
     if (status != MINIX_OK) {
@@ -1611,8 +1666,7 @@ static enum minix_status create_directory(struct minix_volume *volume, uint16_t 
     if (status != MINIX_OK) {
         return status;
     }
-    volume->open_inode.number = 0;
-    status = set_state(volume, clean & ~STATE_CLEAN);
+    status = begin_update(volume);
     if (status != MINIX_OK) {
         return status;
     }
@@ -1634,7 +1688,7 @@ static enum minix_status create_directory(struct minix_volume *volume, uint16_t 
     if (status == MINIX_OK) {
         status = release_zones(volume, &entry.changes);
     }
-    return status == MINIX_OK ? set_state(volume, clean) : status;
+    return status == MINIX_OK ? finish_update(volume) : status;
 }
 
 /**
@@ -1675,6 +1729,48 @@ static enum minix_status empty_directory(struct minix_volume *volume, const stru
 }
 
 /**
+ * @brief Clear one directory record after the volume is marked dirty.
+ *
+ * @param[in,out] volume Mounted volume and its scratch buffer.
+ * @param[in] zone Directory zone containing the record.
+ * @param[in] slot Byte position within the directory.
+ * @return MINIX_OK when the cleared record is on disk, or the I/O error.
+ */
+static enum minix_status clear_entry(struct minix_volume *volume, uint16_t zone, uint32_t slot) {
+    uint16_t offset = (uint16_t)(slot % MINIX_BLOCK_SIZE);
+    enum minix_status status = load_zone(volume, zone);
+
+    if (status != MINIX_OK) {
+        return status;
+    }
+    store_entry(volume->buffer + offset, 0, 0, 0);
+    return flush_sector(volume, zone, offset);
+}
+
+/**
+ * @brief Return a detached inode and its zone tree to the allocation maps.
+ *
+ * @param[in,out] volume Mounted volume during an update.
+ * @param[in] inode Detached inode with its original zone pointers.
+ * @return MINIX_OK on success, or the first write or validation error.
+ */
+static enum minix_status reclaim_inode(struct minix_volume *volume,
+                                       const struct minix_inode *inode) {
+    struct minix_inode empty = {.number = inode->number};
+    uint16_t type = inode->mode & MODE_TYPE;
+    enum minix_status status = save_inode(volume, &empty, 1);
+
+    if (status == MINIX_OK &&
+        (type == MODE_REGULAR || type == MODE_DIRECTORY || type == MODE_SYMLINK)) {
+        status = release_inode_zones(volume, inode);
+    }
+    if (status == MINIX_OK) {
+        status = change_bit(volume, INODE_MAP_BLOCK, inode->number, 0);
+    }
+    return status;
+}
+
+/**
  * @brief Removes a directory's parent entry before reclaiming its inode and
  * blocks.
  *
@@ -1690,11 +1786,10 @@ static enum minix_status remove_directory(struct minix_volume *volume, uint16_t 
                                            int (*in_use)(const void *context, uint16_t inode),
                                            const void *context)
 {
-    struct minix_inode parent, child, detached = {0};
+    struct minix_inode parent, child;
     struct minix_name name;
     uint32_t slot;
-    uint16_t number, zone, offset;
-    uint16_t clean = volume->state;
+    uint16_t number, zone;
     enum minix_status status = writable(volume);
 
     if (status != MINIX_OK) {
@@ -1733,32 +1828,97 @@ static enum minix_status remove_directory(struct minix_volume *volume, uint16_t 
     if (status != MINIX_OK) {
         return status;
     }
-    volume->open_inode.number = 0;
-    status = set_state(volume, clean & ~STATE_CLEAN);
+    status = begin_update(volume);
     if (status == MINIX_OK) {
-        status = load_zone(volume, zone);
+        status = clear_entry(volume, zone, slot);
     }
-    if (status != MINIX_OK) {
-        return status;
-    }
-    offset = (uint16_t)(slot % MINIX_BLOCK_SIZE);
-    store_entry(volume->buffer + offset, 0, 0, 0);
-    status = flush_sector(volume, zone, offset);
     if (status == MINIX_OK) {
         --parent.links;
         status = save_inode(volume, &parent, 0);
     }
     if (status == MINIX_OK) {
-        detached.number = number;
-        status = save_inode(volume, &detached, 1);
+        status = reclaim_inode(volume, &child);
+    }
+    return status == MINIX_OK ? finish_update(volume) : status;
+}
+
+/**
+ * @brief Find a volume-wide inode reference or an unused entry.
+ *
+ * @param[in,out] volume Mounted volume.
+ * @param[in] number Allocated inode number, or zero to find a free entry.
+ * @return Matching entry, or null when none exists.
+ */
+static struct minix_reference *find_reference(struct minix_volume *volume, uint16_t number) {
+    uint16_t slot;
+
+    for (slot = 0; slot < MINIX_OPEN_LIMIT; ++slot) {
+        if (volume->references[slot].number == number) {
+            return &volume->references[slot];
+        }
+    }
+    return 0;
+}
+
+/**
+ * @brief Remove a file name while retaining any open descriptions of its inode.
+ *
+ * @param[in,out] volume Mounted volume and its caches.
+ * @param[in] cwd Working directory inode, or zero for the volume root.
+ * @param[in] path Null-terminated pathname to unlink.
+ * @return MINIX_OK on success, or the first validation or write error.
+ */
+static enum minix_status remove_file(struct minix_volume *volume, uint16_t cwd, const char *path) {
+    struct minix_inode parent, file;
+    struct minix_name name;
+    struct minix_reference *reference;
+    uint32_t slot;
+    uint16_t number, zone;
+    enum minix_status status = lookup_path(volume, cwd, path, &parent, &name);
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if (name.length == 0 || dot_name(name.text, name.length)) {
+        return MINIX_NOT_FILE;
+    }
+    status = find_child(volume, &parent, name.text, name.length, &number, &slot);
+    if (status == MINIX_OK) {
+        status = load_inode(volume, number, &file);
+    }
+    if (status != MINIX_OK) {
+        return status;
+    }
+    if ((file.mode & MODE_TYPE) == MODE_DIRECTORY) {
+        return MINIX_NOT_FILE;
+    }
+    if (name.text[name.length] == '/') {
+        return MINIX_NOT_DIRECTORY;
+    }
+    status = writable(volume);
+    if (status == MINIX_OK) {
+        status = file_zone(volume, &parent, slot / MINIX_BLOCK_SIZE, &zone);
     }
     if (status == MINIX_OK) {
-        status = release_inode_zones(volume, &child);
+        status = begin_update(volume);
     }
     if (status == MINIX_OK) {
-        status = change_bit(volume, INODE_MAP_BLOCK, number, 0);
+        status = clear_entry(volume, zone, slot);
     }
-    return status == MINIX_OK ? set_state(volume, clean) : status;
+    if (status != MINIX_OK) {
+        return status;
+    }
+
+    reference = find_reference(volume, number);
+    if (--file.links == 0 && reference == 0) {
+        status = reclaim_inode(volume, &file);
+    } else {
+        status = save_inode(volume, &file, 0);
+        if (status == MINIX_OK && file.links == 0) {
+            reference->unlinked = 1;
+            ++volume->orphans;
+        }
+    }
+    return status == MINIX_OK ? finish_update(volume) : status;
 }
 
 /**
@@ -1807,6 +1967,22 @@ static enum vfs_status vfs_status_from_minix(enum minix_status status)
 }
 
 /**
+ * @brief Find room to store an open description before changing any disk data.
+ *
+ * @param[in,out] volume Mounted volume.
+ * @param[in] number Linked inode number, or zero for a file to create.
+ * @return Reference entry to fill on success, or null if the limit is reached.
+ */
+static struct minix_reference *open_reference(struct minix_volume *volume, uint16_t number) {
+    struct minix_reference *reference = find_reference(volume, number);
+
+    if (reference == 0) {
+        reference = find_reference(volume, 0);
+    }
+    return reference != 0 && reference->count != UINT16_MAX ? reference : 0;
+}
+
+/**
  * @brief Resolve a path and apply the creation, type and truncation flags.
  *
  * @param[in,out] context Mounted MINIX volume supplied by the VFS.
@@ -1822,6 +1998,7 @@ static enum vfs_status open_minix_file(void *context, uint16_t cwd, const char *
 {
     struct minix_volume *volume = context;
     struct minix_inode inode;
+    struct minix_reference *reference;
     struct minix_name leaf;
     enum minix_status status;
 
@@ -1834,9 +2011,17 @@ static enum vfs_status open_minix_file(void *context, uint16_t cwd, const char *
     status = lookup_path(volume, cwd, path, &inode, 0);
     if (status == MINIX_MISSING && (flags & VFS_CREATE)) {
         status = lookup_path(volume, cwd, path, &inode, &leaf);
+        if (status != MINIX_OK || leaf.text[leaf.length] != 0) {
+            return vfs_status_from_minix(status == MINIX_OK ? MINIX_NOT_DIRECTORY : status);
+        }
+        reference = open_reference(volume, 0);
+        if (reference == 0) {
+            return VFS_TABLE_FULL;
+        }
+        status = append_entry(volume, &inode, &leaf, mode, 0, 0, number);
         if (status == MINIX_OK) {
-            status = leaf.text[leaf.length] == 0 ?
-                     append_entry(volume, &inode, &leaf, mode, 0, 0, number) : MINIX_NOT_DIRECTORY;
+            reference->number = *number;
+            reference->count = 1;
         }
         return vfs_status_from_minix(status);
     }
@@ -1855,11 +2040,21 @@ static enum vfs_status open_minix_file(void *context, uint16_t cwd, const char *
     } else if ((inode.mode & MODE_TYPE) != MODE_REGULAR) {
         return VFS_NOT_FILE;
     }
-    *number = inode.number;
-    if (flags & VFS_TRUNCATE) {
-        return vfs_status_from_minix(truncate_file(volume, &inode));
+    reference = open_reference(volume, inode.number);
+    if (reference == 0) {
+        return VFS_TABLE_FULL;
     }
-    volume->open_inode = inode;
+    if (flags & VFS_TRUNCATE) {
+        status = truncate_file(volume, &inode);
+        if (status != MINIX_OK) {
+            return vfs_status_from_minix(status);
+        }
+    } else {
+        volume->open_inode = inode;
+    }
+    *number = inode.number;
+    reference->number = inode.number;
+    ++reference->count;
     return VFS_OK;
 }
 
@@ -1878,7 +2073,14 @@ static enum minix_status cache_inode(struct minix_volume *volume, uint16_t numbe
     enum minix_status status = MINIX_OK;
 
     if (inode->number != number) {
-        status = load_inode(volume, number, inode);
+        status = load_inode_record(volume, number, inode);
+        if (status == MINIX_OK && inode->links == 0) {
+            const struct minix_reference *reference = find_reference(volume, number);
+
+            if (reference == 0 || !reference->unlinked) {
+                status = MINIX_CORRUPT;
+            }
+        }
         if (status != MINIX_OK) {
             inode->number = 0;
         }
@@ -2038,7 +2240,6 @@ static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t 
     struct write_plan plan;
     uint32_t start;
     uint16_t bit = 0;
-    uint16_t clean = volume->state;
     enum minix_status status = writable(volume);
 
     if (status != MINIX_OK) {
@@ -2057,8 +2258,7 @@ static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t 
     if (status != MINIX_OK) {
         return vfs_status_from_minix(status);
     }
-    volume->open_inode.number = 0;
-    status = set_state(volume, clean & ~STATE_CLEAN);
+    status = begin_update(volume);
     if (status == MINIX_OK) {
         status = save_write(volume, &file, &plan, data, count);
     }
@@ -2069,7 +2269,7 @@ static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t 
         status = release_zones(volume, &plan.changes);
     }
     if (status == MINIX_OK) {
-        status = set_state(volume, clean);
+        status = finish_update(volume);
     }
     if (status == MINIX_OK) {
         *position = start + count;
@@ -2171,8 +2371,66 @@ static enum vfs_status open_metadata(void *context, uint16_t number, struct vfs_
     return vfs_status_from_minix(status);
 }
 
-const struct vfs_driver minix_vfs_driver = {
-    open_minix_file, read_open_file, size_open_file, write_open_file,
-    next_open_file, current_path, make_directory, delete_directory,
-    path_metadata, open_metadata
-};
+/**
+ * @brief Close one description and reclaim an inode whose last name is gone.
+ *
+ * @param[in,out] context Mounted MINIX volume.
+ * @param[in] number Inode held by the description.
+ * @return VFS_OK on success, or the error that left the volume dirty.
+ */
+static enum vfs_status close_open_file(void *context, uint16_t number) {
+    struct minix_volume *volume = context;
+    struct minix_reference *reference = find_reference(volume, number);
+    struct minix_inode detached;
+    enum minix_status status;
+
+    if (reference == 0) {
+        return VFS_CORRUPT;
+    }
+    if (--reference->count != 0) {
+        return VFS_OK;
+    }
+    if (!reference->unlinked) {
+        reference->number = 0;
+        return VFS_OK;
+    }
+    *reference = (struct minix_reference){0};
+    status = writable(volume);
+    if (status == MINIX_OK) {
+        status = load_inode_record(volume, number, &detached);
+        if (status == MINIX_OK && detached.links != 0) {
+            status = MINIX_CORRUPT;
+        }
+    }
+    if (status == MINIX_OK) {
+        status = begin_update(volume);
+    }
+    if (status == MINIX_OK) {
+        status = reclaim_inode(volume, &detached);
+    }
+    if (status == MINIX_OK) {
+        --volume->orphans;
+        status = finish_update(volume);
+    } else {
+        // The descriptor is gone. Leave the unfinished deletion for a disk check.
+        volume->updating = 1;
+    }
+    return vfs_status_from_minix(status);
+}
+
+/**
+ * @brief Remove one non-directory name through the VFS interface.
+ *
+ * @param[in,out] context Mounted MINIX volume.
+ * @param[in] cwd Working directory inode, or zero for the volume root.
+ * @param[in] path Null-terminated file pathname.
+ * @return VFS_OK on success, or the translated filesystem error.
+ */
+static enum vfs_status delete_file(void *context, uint16_t cwd, const char *path) {
+    return vfs_status_from_minix(remove_file(context, cwd, path));
+}
+
+const struct vfs_driver minix_vfs_driver = {open_minix_file, read_open_file,   size_open_file,
+                                            write_open_file, next_open_file,   current_path,
+                                            make_directory,  delete_directory, path_metadata,
+                                            open_metadata,   delete_file,      close_open_file};

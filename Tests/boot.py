@@ -565,6 +565,9 @@ def check_directory_mutations(qemu, boot_image, work, native_sh, native_ls, nati
         assert command(serial, "runw /dir-check mutate") == (
             b"runw /dir-check mutate\r\nDirectory mutations passed\r\nExit 0\r\n" + PROMPT
         )
+        assert command(serial, "runw /dir-check unlink") == (
+            b"runw /dir-check unlink\r\nNative unlink passed\r\nExit 0\r\n" + PROMPT
+        )
         serial.sendall(b"runw /bin/sh\r")
         assert read_console(serial, shell_prompt) == b"runw /bin/sh\r\n" + shell_prompt
         cases = (
@@ -608,14 +611,32 @@ def check_system_root(qemu, boot_image, work, root):
         serial.sendall(b"runw /bin/sh\r")
         shell_prompt = b"sh$ "
         assert read_console(serial, shell_prompt) == b"runw /bin/sh\r\n" + shell_prompt
-        for line in (b"cd /var", b"mkdir -p state/tmp", b"rmdir state/tmp", b"echo saved > state/run"):
+        cases = (
+            (b"cd /var; mkdir -p state/tmp; rmdir state/tmp", b""),
+            (b"echo saved > state/run; echo stale > state/old", b""),
+            (b"rm missing state/old || echo $?", b"rm: missing: path not found\r\n1\r\n"),
+            (b"rm -f missing; echo dash > -note; rm -- -note", b""),
+            (b"rm -f state || echo $?", b"rm: state: is a directory\r\n1\r\n"),
+        )
+        for line, output in cases:
             serial.sendall(line + b"\r")
-            assert read_console(serial, shell_prompt) == line + b"\r\n" + shell_prompt
+            actual = read_console(serial, shell_prompt)
+            assert actual == line + b"\r\n" + output + shell_prompt, actual
         serial.sendall(b"exit\r")
         assert read_prompt(serial) == b"exit\r\nExit 0\r\n" + PROMPT
     with boot(qemu, boot_image, session) as (serial, _):
         read_prompt(serial)
         assert command(serial, "cat /var/state/run") == b"cat /var/state/run\r\nsaved\r\n" + PROMPT
+        assert command(serial, "cat /var/state/old") == (
+            b"cat /var/state/old\r\nPath not found.\r\n" + PROMPT
+        )
+        assert command(serial, "run /bin/rm -f /var/state/old") == (
+            b"run /bin/rm -f /var/state/old\r\nExit 0\r\n" + PROMPT
+        )
+        assert command(serial, "run /bin/rm /var/state/run") == (
+            b"run /bin/rm /var/state/run\r\nrm: /var/state/run: read-only filesystem\r\n"
+            b"Exit 1\r\n" + PROMPT
+        )
     with boot(qemu, boot_image, root) as (serial, _):
         read_prompt(serial)
         assert command(serial, "ls /var") == b"ls /var\r\n.\r\n..\r\n" + PROMPT
@@ -1093,9 +1114,9 @@ def main():
             check_directory_mutations(args.qemu, image, work, args.sh.read_bytes(),
                                       args.ls.read_bytes(), args.mkdir.read_bytes(), args.rmdir.read_bytes(),
                                       args.dir_app.read_bytes())
-        print("Native mkdir, rmdir, in-use directory checks, and reboot persistence passed in both builds")
+        print("Native mkdir, rmdir, unlink, and descriptor lifetime checks passed in both builds")
         check_system_root(args.qemu, args.release, work, args.system_root)
-        print("Installed root hierarchy, native commands, and writable session persistence passed")
+        print("Installed root hierarchy, native commands, rm, and writable session persistence passed")
         check_root_builder(args.qemu, args.release, work)
         print("Root image reproducibility, failure handling, and indirect data passed")
         check_packed_programs(args.qemu, (args.release, args.debug), work,

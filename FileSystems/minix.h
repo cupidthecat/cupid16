@@ -75,6 +75,23 @@ struct minix_inode {
 };
 
 /**
+ * @brief Maximum distinct inodes held across the mount.
+ *
+ * Allow one entry for each slot in the four process tables, monitor table
+ * and temporary executable loader table.
+ */
+#define MINIX_OPEN_LIMIT 48u
+
+/**
+ * @brief Open descriptions that share an inode on this volume.
+ */
+struct minix_reference {
+    uint16_t number;  ///< Allocated inode number, or zero for a free entry.
+    uint16_t count;   ///< Count of independently opened descriptions.
+    uint8_t unlinked; ///< Nonzero after removal of the last directory entry.
+};
+
+/**
  * @brief Mounted volume geometry with separate data and bitmap caches.
  */
 struct minix_volume {
@@ -89,6 +106,9 @@ struct minix_volume {
     uint16_t inode_table;             ///< First inode table block.
     uint16_t first_data;              ///< Lowest allocatable data zone.
     uint16_t state;                   ///< Cached superblock state bits.
+    uint8_t updating;                 ///< Update started and not fully committed.
+    uint8_t orphans;                  ///< Inodes awaiting deletion on last close.
+    struct minix_reference references[MINIX_OPEN_LIMIT]; ///< Open inode lifetimes.
     uint32_t max_size;                ///< Maximum file size in bytes.
     struct minix_inode open_inode; ///< Streaming inode cache, cleared by setting its number to zero.
     uint8_t buffer[MINIX_BLOCK_SIZE];      ///< Cached data or metadata block.
@@ -103,6 +123,8 @@ extern const struct vfs_driver minix_vfs_driver;
 /**
  * @brief Validate and open a MINIX V1 volume with 30-byte names and 1 KiB
  * zones.
+ *
+ * Close and detach any VFS tables using this storage before reinitializing it.
  *
  * @param[out] volume Caller-owned volume state and sector cache.
  * @param[in] sectors Device capacity in 512-byte sectors.

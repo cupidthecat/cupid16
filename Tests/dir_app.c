@@ -215,6 +215,63 @@ static int check_directory_use(void)
 }
 
 /**
+ * @brief Verify unlink across duplicate and inherited descriptors.
+ *
+ * @return Zero on success, or a code identifying the failed check.
+ */
+static int check_unlink(void) {
+    static const char name[] = "unlink-probe";
+    static const char passed[] = "Native unlink passed\n";
+    struct stat old, current;
+    int gate[2], original, duplicate, replacement, status;
+    char byte;
+    pid_t child;
+
+    if (chdir("/etc") != 0 || unlink(".") != -1 || errno != EISDIR || unlink("welcome/") != -1 ||
+        errno != ENOTDIR || unlink("missing") != -1 || errno != ENOENT ||
+        unlink((const char *)0xffffu) != -1 || errno != EFAULT || unlink("/welcome-link") != 0 ||
+        lstat("/welcome-link", &current) != -1 || errno != ENOENT ||
+        stat("welcome", &current) != 0) {
+        return 65;
+    }
+    original = open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (original < 0 || write(original, "ab", 2) != 2 || fstat(original, &old) != 0 ||
+        old.st_nlink != 1 || (duplicate = dup(original)) < 0 || pipe(gate) != 0) {
+        return 66;
+    }
+    child = fork();
+    if (child == 0) {
+        close(gate[1]);
+        if (read(gate[0], &byte, 1) != 1 || byte != 'x' || fstat(duplicate, &current) != 0 ||
+            current.st_ino != old.st_ino || current.st_nlink != 0 ||
+            lseek(duplicate, 0, SEEK_SET) != 0 || read(original, &byte, 1) != 1 || byte != 'a' ||
+            read(duplicate, &byte, 1) != 1 || byte != 'b') {
+            return 67;
+        }
+        return 0;
+    }
+    close(gate[0]);
+    if (child < 0 || unlink(name) != 0 || stat(name, &current) != -1 || errno != ENOENT ||
+        close(original) != 0 || close(duplicate) != 0) {
+        return 68;
+    }
+    replacement = open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (replacement < 0 || fstat(replacement, &current) != 0 || current.st_ino == old.st_ino ||
+        write(replacement, "new", 3) != 3 || write(gate[1], "x", 1) != 1 || close(gate[1]) != 0 ||
+        waitpid(child, &status, 0) != child || status != 0 ||
+        lseek(replacement, 0, SEEK_SET) != 0 || read(replacement, &byte, 1) != 1 || byte != 'n' ||
+        close(replacement) != 0) {
+        return 69;
+    }
+    original = open("unlink-reclaimed", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (original < 0 || fstat(original, &current) != 0 || current.st_ino != old.st_ino ||
+        close(original) != 0 || unlink("unlink-reclaimed") != 0 || unlink(name) != 0) {
+        return 70;
+    }
+    return write(STDOUT_FILENO, passed, sizeof passed - 1u) == sizeof passed - 1u ? 0 : 71;
+}
+
+/**
  * @brief Exercise directory operations across fork and program replacement.
  *
  * @param[in] argc Startup argument count.
@@ -232,6 +289,9 @@ int main(int argc, char **argv)
     if (argc == 2) {
         if (equal(argv[1], "mutate")) {
             return check_directory_use();
+        }
+        if (equal(argv[1], "unlink")) {
+            return check_unlink();
         }
         return getcwd(path, sizeof path) != 0 && equal(path, "/bin") ? 17 : 18;
     }

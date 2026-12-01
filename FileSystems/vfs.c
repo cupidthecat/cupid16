@@ -93,6 +93,9 @@ enum vfs_status vfs_chdir(struct vfs_table *table, uint16_t *cwd, const char *pa
         return VFS_UNMOUNTED;
     }
     status = table->driver->open(table->volume, *cwd, path, VFS_DIRECTORY, 0, &next);
+    if (status == VFS_OK && table->driver->close != 0) {
+        status = table->driver->close(table->volume, next);
+    }
     if (status == VFS_OK) {
         *cwd = next;
     }
@@ -151,6 +154,14 @@ int vfs_is_open(const struct vfs_table *table, uint16_t inode)
         }
     }
     return 0;
+}
+
+enum vfs_status vfs_unlink(struct vfs_table *table, uint16_t cwd, const char *path) {
+    if (table->driver == 0) {
+        return VFS_UNMOUNTED;
+    }
+    return table->driver->unlink != 0 ? table->driver->unlink(table->volume, cwd, path)
+                                      : VFS_READ_ONLY;
 }
 
 enum vfs_status vfs_stat(struct vfs_table *table, uint16_t cwd, const char *path,
@@ -292,5 +303,5 @@ enum vfs_status vfs_close(struct vfs_table *table, uint16_t descriptor)
         return VFS_BAD_DESCRIPTOR;
     }
     file->used = 0;
-    return VFS_OK;
+    return table->driver->close != 0 ? table->driver->close(table->volume, file->number) : VFS_OK;
 }
