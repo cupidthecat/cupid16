@@ -32,7 +32,8 @@ To repeat the boot, select the 80286 CPU family, configure drive A and the BIOS 
 | VFS and file descriptors | Partially verified | Console mounts and foreground applications have separate descriptor tables. QEMU checks independent positions, file limits, cleanup after exit, and live file sizes across writable and read-only handles. |
 | MBR, FAT12 and FAT16 | Not started | Test fixtures, format limits, malformed metadata, and persistence across reboot. |
 | 32-byte split-I/D a.out | Partially verified | QEMU loads versions 0 and 1. The guest tests validate both split-I/D type words, entry offset, zeroed BSS, the initial stack, malformed input, and reclaimed memory. |
-| Extended a.out headers, far text, relocations, compression | Not started | Verify each layout and its loader requirements. |
+| 64-byte split-I/D a.out with near segments | Partially verified | The loader supports backward raw Exomizer compression for text and initialized data. QEMU covers each supported segment combination, malformed streams, and failed image replacement. |
+| Relocations, nonzero segment bases, and far text | Unsupported | The loader rejects these extensions. |
 | Kernel C startup and runtime | Partially verified | The real-mode boot initializes BSS, calls freestanding GCC-IA16 code, and exercises a near `memcpy` while shifting allocator entries. |
 | Real-mode kernel scheduler | Partially verified | The debug suite passed in QEMU and on the 6 MHz 80286 in 86Box. It checks IRQ0 preemption, register preservation, timed sleep, idle wakeup, and worker slot reuse. |
 | Foreground `INT 80h` | Partially verified | Call 1 exits with the low byte of BX. Call 4 writes from DS:CX to descriptor BX, with a byte count in DX. Call 36 acknowledges synchronous disk writes. QEMU checks stdout, stderr, bad descriptors, bad pointers, and unsupported calls. |

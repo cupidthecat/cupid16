@@ -71,7 +71,7 @@ exec_copy_from:
     pop bp
     ret
 
-; Copy bytes between two disjoint program segments.
+; Copy bytes between disjoint ranges in program memory.
 ; Stack arguments are destination segment and offset, source segment and
 ; offset, then the byte count.
 exec_copy_between:
