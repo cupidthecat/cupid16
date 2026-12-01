@@ -83,14 +83,18 @@ out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
 out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
 
-out/release/kernel.elf: out/release/files.o out/release/minix.o out/release/minix_path.o out/release/vfs.o out/release/exec.o out/release/process.o out/release/pipe.o out/release/syscall.o out/release/tty.o out/release/power.o
-out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/minix_path.o out/debug/vfs.o out/debug/exec.o out/debug/process.o out/debug/pipe.o out/debug/syscall.o out/debug/tty.o out/debug/power.o
+out/release/kernel.elf: out/release/files.o out/release/minix.o out/release/minix_disk.o out/release/minix_path.o out/release/vfs.o out/release/exec.o out/release/process.o out/release/pipe.o out/release/syscall.o out/release/tty.o out/release/power.o
+out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/minix_disk.o out/debug/minix_path.o out/debug/vfs.o out/debug/exec.o out/debug/process.o out/debug/pipe.o out/debug/syscall.o out/debug/tty.o out/debug/power.o
 
 out/%/files.o: Kernel/files.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/minix.o: FileSystems/minix.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/%/minix_disk.o: FileSystems/minix_disk.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -190,7 +194,7 @@ out/apps/cat out/apps/sh out/apps/ls out/apps/mkdir out/apps/rmdir out/apps/rm o
 out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout: %.aout: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
-out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix_path.c FileSystems/minix.h FileSystems/minix_internal.h FileSystems/vfs.c FileSystems/vfs.h Makefile
+out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix_disk.c FileSystems/minix_disk.h FileSystems/minix_path.c FileSystems/minix.h FileSystems/minix_internal.h FileSystems/vfs.c FileSystems/vfs.h Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I FileSystems -o $@ $(filter %.c,$^)
 
