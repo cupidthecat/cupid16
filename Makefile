@@ -184,7 +184,7 @@ out/sdk/crt0.o out/sdk/syscalls.o out/sdk/memory.o: out/sdk/%.o: LibC/%.asm Make
 
 out/sdk/memory.o: Include/near_memory.inc
 
-out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o: out/sdk/%.o: LibC/%.c Makefile SDK/target.mk
+out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_polygon.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o: out/sdk/%.o: LibC/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -194,7 +194,7 @@ out/sdk/default_font.c: Tools/build_font.py Resources/Fonts/console.glyphs Makef
 out/sdk/default_font.o: out/sdk/default_font.c Makefile SDK/target.mk
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/memory.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o out/sdk/default_font.o
+out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/memory.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_polygon.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o out/sdk/default_font.o
 	$(AR16) rcsD $@ $^
 
 out/apps/cat.o out/apps/ls.o out/apps/rm.o out/apps/ln.o out/apps/mv.o out/apps/touch.o out/apps/date.o: out/apps/%.o: Apps/%.c Makefile SDK/target.mk
@@ -283,7 +283,7 @@ out/host/fat-write-test: Tests/fat_write.c Apps/Fat/fat.c Apps/Fat/write.c Apps/
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Apps/Fat -o $@ $(filter %.c,$^)
 
-out/host/graphics-test: Tests/graphics.c LibC/graphics.c LibC/graphics_line.c LibC/graphics_bitmap.c LibC/graphics_text.c LibC/graphics_internal.h LibC/include/graphics.h LibC/include/sys/video.h Makefile
+out/host/graphics-test: Tests/graphics.c LibC/graphics.c LibC/graphics_line.c LibC/graphics_polygon.c LibC/graphics_bitmap.c LibC/graphics_text.c LibC/graphics_internal.h LibC/include/graphics.h LibC/include/sys/video.h Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -idirafter LibC/include -o $@ $(filter %.c,$^)
 

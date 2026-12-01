@@ -109,6 +109,44 @@ int graphics_fill(const struct graphics_canvas *canvas, const struct video_rect 
 int graphics_line(const struct graphics_canvas *canvas, struct graphics_point first,
                   struct graphics_point last, uint16_t color);
 
+/** @brief Rules for deciding which parts of a closed path to fill. */
+enum graphics_fill_rule {
+    GRAPHICS_EVEN_ODD, ///< Fill where a ray crosses an odd number of edges.
+    GRAPHICS_NONZERO   ///< Fill where the signed crossing count is nonzero.
+};
+
+/**
+ * @brief Draw the edges of a closed polygon, including the last edge back to the first point.
+ *
+ * One vertex draws a pixel and two draw a line. An empty path draws nothing.
+ *
+ * @param[in] canvas Initialized canvas for the active display.
+ * @param[in] points Vertices in local coordinates, stored in one near buffer.
+ * @param[in] count Number of vertices. The first vertex need not be repeated.
+ * @param[in] color Palette index in the active mode.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_polygon(const struct graphics_canvas *canvas, const struct graphics_point *points,
+                     uint16_t count, uint16_t color);
+
+/**
+ * @brief Fill a closed polygon, including concave and self-intersecting paths.
+ *
+ * Each integer row includes its left boundary and excludes its right boundary.
+ * Edges contribute from their upper endpoint up to, but excluding, their lower
+ * endpoint. Fewer than three vertices draw nothing.
+ *
+ * @param[in] canvas Initialized canvas for the active display.
+ * @param[in] points Vertices in local coordinates, stored in one near buffer.
+ * @param[in] count Number of vertices. The last vertex connects to the first.
+ * @param[in] rule Rule for counting edge crossings.
+ * @param[in] color Palette index in the active mode.
+ * @return Zero on success or -1 with errno set. Scratch allocation can fail
+ *     with ENOMEM before any drawing takes place.
+ */
+int graphics_fill_polygon(const struct graphics_canvas *canvas, const struct graphics_point *points,
+                          uint16_t count, enum graphics_fill_rule rule, uint16_t color);
+
 /**
  * @brief Copy visible bitmap pixels and leave transparent pixels untouched.
  *
