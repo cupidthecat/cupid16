@@ -1,0 +1,346 @@
+; Boot a 1.44 MB MINIX V1 volume. The BIOS supplies the boot drive in DL.
+; The second sector of the reserved boot block holds the filesystem walk.
+
+bits 16
+cpu 286
+org 0x7c00
+
+%include "boot.inc"
+
+%if KERNEL_BYTES < 1 || KERNEL_BYTES > MAX_KERNEL_SECTORS * SECTOR_SIZE
+    %error Kernel exceeds its real-mode reservation
+%endif
+
+%define SUPER 0x8000
+%define INODES 0x8400
+%define INDIRECT 0x8800
+%define DIRECTORY 0x8c00
+%define DIRECT_ZONES 7
+%define INDIRECT_ZONES 512
+%define SECOND_STAGE_MAGIC 0x16c2
+
+    jmp 0:start
+start:
+    cli
+    xor ax, ax
+    mov ss, ax
+    mov sp, 0x7c00
+    mov ds, ax
+    mov es, ax
+    cld
+    mov [drive], dl
+    sti
+    mov ax, 1
+    mov di, second_sector
+    call read_sector
+    cmp word [second_sector], SECOND_STAGE_MAGIC
+    jne .bad_stage
+    mov si, second_sector
+    mov cx, SECTOR_SIZE / 2
+    call sum_words
+    test bx, bx
+    jz second_stage
+.bad_stage:
+    mov si, loader_error
+    jmp failure
+
+; Add CX little-endian words at DS:SI into BX and advance SI.
+sum_words:
+    xor bx, bx
+    jcxz .done
+.next:
+    lodsw
+    add bx, ax
+    loop .next
+.done:
+    ret
+
+; Read LBA AX to ES:DI, preserving registers. Retry BIOS reads after reset.
+read_sector:
+    pusha
+    mov si, ax
+    mov bp, 3
+.retry:
+    mov ax, si
+    floppy_chs
+    mov dl, [drive]
+    mov bx, di
+    mov ax, 0x0201
+    call bios_disk
+    jnc .done
+    xor ax, ax
+    mov dl, [drive]
+    call bios_disk
+    dec bp
+    jnz .retry
+    mov si, disk_error
+    jmp failure
+.done:
+    popa
+    ret
+
+bios_disk:
+    pusha
+    push ds
+    push es
+    stc
+    int 0x13
+    pop es
+    pop ds
+    popa
+    cld
+    ret
+
+; Read both sectors of block AX to ES:DI. All buffers are KiB aligned.
+read_block:
+    cmp ax, FLOPPY_SECTORS / 2
+    jae invalid
+    push ax
+    push di
+    shl ax, 1
+    call read_sector
+    inc ax
+    add di, SECTOR_SIZE
+    call read_sector
+    pop di
+    pop ax
+    ret
+
+; Read inode AX. BP points at its 32-byte record until the next inode read.
+get_inode:
+    test ax, ax
+    jz invalid
+    cmp ax, [SUPER]
+    ja invalid
+    dec ax
+    mov bp, ax
+    and bp, 31
+    shl bp, 5
+    add bp, INODES
+    shr ax, 5
+    add ax, [inode_table]
+    jc invalid
+    cmp ax, [SUPER + 8]
+    jae invalid
+    mov di, INODES
+    call read_block
+    cmp byte [bp + 13], 0
+    je invalid
+    ret
+
+; Map logical block BX in inode DS:BP. Return its on-disk zone in AX.
+; DS and SS are zero. Leave ES and the caller's destination intact.
+map_zone:
+    cmp bx, DIRECT_ZONES + INDIRECT_ZONES
+    jae invalid
+    push bx
+    shl bx, 1
+    cmp bx, DIRECT_ZONES * 2
+    jb .direct
+    sub bx, DIRECT_ZONES * 2
+    mov ax, [bp + 28]
+    call check_zone
+    push es
+    push di
+    push ds
+    pop es
+    mov di, INDIRECT
+    call read_block
+    pop di
+    pop es
+    mov ax, [INDIRECT + bx]
+    jmp .check
+.direct:
+    push si
+    mov si, bx
+    mov ax, [bp + si + 14]
+    pop si
+.check:
+    pop bx
+check_zone:
+    cmp ax, [SUPER + 8]
+    jb invalid
+    cmp ax, [SUPER + 2]
+    jae invalid
+    ret
+
+invalid:
+    mov si, volume_error
+failure:
+    cld
+.next:
+    lodsb
+    test al, al
+    jz .halt
+    mov ah, 0x0e
+    mov bx, 7
+    push ds
+    push si
+    int 0x10
+    pop si
+    pop ds
+    cld
+    jmp .next
+.halt:
+    cli
+    hlt
+    jmp .halt
+
+drive: db 0
+inode_table: dw 0
+disk_error: db "Cupid16: disk read failed", 0
+loader_error: db "Cupid16: boot block checksum failed", 0
+volume_error: db "Cupid16: invalid system volume", 0
+missing_error: db "Cupid16: /boot/kernel missing", 0
+checksum_error: db "Cupid16: kernel checksum failed", 0
+boot_name: db "boot", 0
+kernel_name: db "kernel", 0
+
+times SECTOR_SIZE - 2 - ($ - $$) db 0
+dw 0xaa55
+
+second_sector:
+    dw SECOND_STAGE_MAGIC
+second_stage:
+    mov di, SUPER
+    mov ax, 1
+    call read_block
+    cmp word [SUPER + 16], 0x138f    ; 30-byte names, V1 inodes
+    jne invalid
+    cmp word [SUPER + 10], 0        ; One 1 KiB block per zone
+    jne invalid
+    mov ax, [SUPER + 2]
+    cmp ax, FLOPPY_SECTORS / 2
+    ja invalid
+    cmp ax, [SUPER + 8]
+    jbe invalid
+    mov ax, [SUPER + 4]
+    test ax, ax
+    jz invalid
+    mov cx, [SUPER + 6]
+    test cx, cx
+    jz invalid
+    add ax, cx
+    jc .bad
+    add ax, 2
+    jc .bad
+    mov [inode_table], ax
+    mov ax, [SUPER]
+    test ax, ax
+    jz invalid
+    dec ax
+    shr ax, 5
+    inc ax
+    add ax, [inode_table]
+    jc .bad
+    cmp ax, [SUPER + 8]
+    ja .bad
+
+    mov ax, 1
+    mov si, boot_name
+    call lookup
+    mov si, kernel_name
+    call lookup
+    call get_inode
+    mov ax, [bp]
+    and ax, 0xf000
+    cmp ax, 0x8000
+    jne .bad
+    cmp word [bp + 4], KERNEL_BYTES
+    jne .bad
+    cmp word [bp + 6], 0
+    jne .bad
+    mov ax, KERNEL_SEGMENT
+    mov es, ax
+    xor di, di
+    xor bx, bx
+.load:
+    call map_zone
+    call read_block
+    add di, 1024
+    inc bx
+    cmp di, KERNEL_BYTES
+    jb .load
+
+    ; Sum the file's bytes as little-endian words, excluding zone padding.
+    push es
+    pop ds
+    xor si, si
+    mov cx, KERNEL_BYTES / 2
+    call sum_words
+%if KERNEL_BYTES & 1
+    xor ax, ax
+    lodsb
+    add bx, ax
+%endif
+    xor ax, ax
+    mov ds, ax
+    cmp bx, KERNEL_CHECKSUM
+    jne .checksum
+    mov dl, [drive]
+    mov dh, BOOT_SYSTEM_VOLUME
+    jmp KERNEL_SEGMENT:0
+.checksum:
+    mov si, checksum_error
+    jmp failure
+.bad:
+    jmp invalid
+
+; Find the NUL-terminated component DS:SI in directory inode AX.
+; Return the matching inode in AX. Search only entries within the inode size.
+lookup:
+    call get_inode
+    mov cx, [bp]
+    and cx, 0xf000
+    cmp cx, 0x4000
+    jne invalid
+    mov cx, [bp + 4]
+    mov dx, [bp + 6]
+    test cx, 31
+    jnz invalid
+    cmp dx, ((DIRECT_ZONES + INDIRECT_ZONES) * 1024) >> 16
+    ja invalid
+    shr cx, 5
+    shl dx, 11
+    or cx, dx                      ; Convert byte length to directory entries.
+    cmp cx, (DIRECT_ZONES + INDIRECT_ZONES) * 32
+    ja invalid
+    xor bx, bx
+.block:
+    jcxz .missing
+    mov di, DIRECTORY
+    call map_zone
+    call read_block
+.entry:
+    cmp word [di], 0
+    je .advance
+    push di
+    push si
+    add di, 2
+.compare:
+    lodsb
+    scasb
+    jne .different
+    test al, al
+    jnz .compare
+    pop si
+    pop di
+    mov ax, [di]
+    ret
+.different:
+    pop si
+    pop di
+.advance:
+    dec cx
+    jz .missing
+    add di, 32
+    cmp di, DIRECTORY + 1024
+    jb .entry
+    inc bx
+    jmp .block
+.missing:
+    mov si, missing_error
+    jmp failure
+
+times 2 * SECTOR_SIZE - 2 - ($ - $$) db 0
+dw 0                              ; The image builder balances the second-sector sum.

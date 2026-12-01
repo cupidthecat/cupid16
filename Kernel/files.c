@@ -12,9 +12,9 @@
 #define FLOPPY_SECTORS 2880u
 
 /**
- * @brief BIOS number of the drive that loaded the kernel.
+ * @brief BIOS drive number of the mounted system or data volume.
  */
-extern uint8_t boot_drive;
+extern uint8_t volume_drive;
 /**
  * @brief Read one floppy sector into kernel memory.
  *
@@ -60,7 +60,7 @@ static struct vfs_table open_files;
 static uint8_t file_buffer[512];
 
 /**
- * @brief Read a sector from the floppy paired with the boot drive.
+ * @brief Read a sector from the selected MINIX floppy.
  *
  * @param[in] sector Zero-based logical sector number.
  * @param[out] destination Destination with room for 512 bytes.
@@ -68,11 +68,11 @@ static uint8_t file_buffer[512];
  */
 static uint16_t read_volume_sector(uint16_t sector, void *destination)
 {
-    return floppy_read(boot_drive ^ 1u, sector, destination);
+    return floppy_read(volume_drive, sector, destination);
 }
 
 /**
- * @brief Write a sector to the floppy paired with the boot drive.
+ * @brief Write a sector to the selected MINIX floppy.
  *
  * @param[in] sector Zero-based logical sector number.
  * @param[in] source Source containing 512 bytes.
@@ -80,7 +80,7 @@ static uint16_t read_volume_sector(uint16_t sector, void *destination)
  */
 static uint16_t write_volume_sector(uint16_t sector, const void *source)
 {
-    return floppy_write(boot_drive ^ 1u, sector, source);
+    return floppy_write(volume_drive, sector, source);
 }
 
 /**
@@ -243,7 +243,7 @@ static void report_vfs_status(enum vfs_status status)
 }
 
 /**
- * @brief Mount the other floppy and attach it to the monitor file table.
+ * @brief Mount the selected floppy and attach it to the monitor file table.
  *
  * @param[in] writable Nonzero to provide a sector writer.
  * @return MINIX_OK or the mount error.
@@ -260,8 +260,9 @@ static enum minix_status mount_data(uint16_t writable)
 }
 
 /**
- * @brief Run a directory or file command on the other floppy drive. Without a
- * console mount, keep the volume open only for this command.
+ * @brief List a directory or print a file on the selected floppy.
+ *
+ * Without a monitor mount, keep the volume open only for this command.
  *
  * @param[in] path Absolute pathname, or an empty string for the root listing.
  * @param[in] list Nonzero to list a directory, zero to print a file.
@@ -540,15 +541,14 @@ void filesystem_close(const char *text)
 }
 
 /**
- * @brief Run a disk program in the foreground, splitting arguments at spaces.
+ * @brief Run a prepared command on the selected volume and report its exit.
  *
- * @param[in,out] text Writable path and arguments separated by spaces.
- * @param[in] writable Nonzero to provide a sector writer.
+ * @param[in] argv Array of argc argument strings. The first is an absolute
+ *     program pathname.
+ * @param[in] argc Number of argument strings, including the program name.
+ * @param[in] writable Nonzero to request a writable temporary mount.
  */
-void filesystem_run(char *text, uint16_t writable)
-{
-    const char *argv[EXEC_ARG_LIMIT];
-    uint16_t argc = 0;
+static void run_program(const char *const *argv, uint16_t argc, uint16_t writable) {
     uint16_t descriptor;
     uint16_t exit_status;
     uint16_t temporary = open_files.driver == 0;
@@ -556,29 +556,9 @@ void filesystem_run(char *text, uint16_t writable)
     enum vfs_status open_status;
     enum exec_status status;
 
-    if (*text != '/') {
-        print(writable ? "Usage: runw /program [arguments]\r\n" : "Usage: run /program [arguments]\r\n");
-        return;
-    }
     if (writable && !temporary) {
         report_vfs_status(VFS_BUSY);
         return;
-    }
-    while (*text != 0) {
-        if (argc == EXEC_ARG_LIMIT) {
-            print("Too many program arguments.\r\n");
-            return;
-        }
-        argv[argc++] = text;
-        while (*text != 0 && *text != ' ') {
-            ++text;
-        }
-        if (*text != 0) {
-            *text++ = 0;
-            while (*text == ' ') {
-                ++text;
-            }
-        }
     }
     if (temporary) {
         mount_status = mount_data(writable);
@@ -616,4 +596,48 @@ void filesystem_run(char *text, uint16_t writable)
     if (temporary) {
         vfs_unmount(&open_files);
     }
+}
+
+/**
+ * @brief Run a disk program in the foreground, splitting arguments at spaces.
+ *
+ * @param[in,out] text Writable path and arguments separated by spaces.
+ * @param[in] writable Nonzero to provide a sector writer.
+ */
+void filesystem_run(char *text, uint16_t writable) {
+    const char *argv[EXEC_ARG_LIMIT];
+    uint16_t argc = 0;
+
+    if (*text != '/') {
+        print(writable ? "Usage: runw /program [arguments]\r\n" : "Usage: run /program [arguments]\r\n");
+        return;
+    }
+    while (*text != 0) {
+        if (argc == EXEC_ARG_LIMIT) {
+            print("Too many program arguments.\r\n");
+            return;
+        }
+        argv[argc++] = text;
+        while (*text != 0 && *text != ' ') {
+            ++text;
+        }
+        if (*text != 0) {
+            *text++ = 0;
+            while (*text == ' ') {
+                ++text;
+            }
+        }
+    }
+    run_program(argv, argc, writable);
+}
+
+/**
+ * @brief Start the interactive shell with writable access to the boot volume.
+ *
+ * The caller resumes the monitor after an exit or any launch failure.
+ */
+void filesystem_start(void) {
+    const char *const argv[] = {"/bin/sh"};
+
+    run_program(argv, 1, 1);
 }

@@ -4,10 +4,12 @@ import argparse
 from dataclasses import dataclass, field
 from pathlib import Path
 import struct
+import subprocess
 from tempfile import TemporaryDirectory
 
 
 BLOCK = 1024
+MAX_KERNEL_BYTES = 96 * 512
 ZONE_COUNT = 1440
 INODE_COUNT = 256
 INODE_SIZE = 32
@@ -44,7 +46,7 @@ def file_path(path):
     return names
 
 
-def install_file(root, path, source, mode):
+def install_file(root, path, data, mode):
     *parents, name = file_path(path)
     parent = root
     for part in parents:
@@ -53,11 +55,34 @@ def install_file(root, path, source, mode):
             raise ValueError(f"A file occupies a parent of {path!r}.")
     if name in parent.children:
         raise ValueError(f"The guest path {path!r} is already in use.")
-    with source.open("rb") as stream:
-        data = stream.read(ZONE_COUNT * BLOCK + 1)
-    if len(data) > ZONE_COUNT * BLOCK:
-        raise ValueError(f"{source} is larger than the root floppy.")
     parent.children[name] = Entry(mode=mode, data=data)
+
+
+def read_payload(source, limit):
+    with source.open("rb") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{source} exceeds the {limit}-byte limit.")
+    return data
+
+
+def word_sum(data):
+    return sum(word for (word,) in struct.iter_unpack("<H", data)) & 0xFFFF
+
+
+def boot_block(nasm, kernel, output):
+    padded = kernel + bytes(len(kernel) % 2)
+    checksum = word_sum(padded)
+    subprocess.run(
+        [nasm, "-I", "Include/", "-f", "bin", f"-DKERNEL_BYTES={len(kernel)}",
+         f"-DKERNEL_CHECKSUM={checksum}", "-o", str(output), "Boot/minix.asm"],
+        check=True,
+    )
+    block = bytearray(output.read_bytes())
+    if len(block) != BLOCK or block[510:512] != b"\x55\xaa":
+        raise ValueError("The MINIX boot block has an invalid size or signature.")
+    struct.pack_into("<H", block, BLOCK - 2, -word_sum(block[512:]) & 0xFFFF)
+    return block
 
 
 def chunks(data, length):
@@ -137,15 +162,24 @@ class Volume:
         return self.image
 
 
-def build(output, files, programs):
+def build(output, files, programs, kernel_path=None, nasm="nasm"):
     root = Entry(children={name.encode("ascii"): Entry() for name in ROOT_DIRS})
     for entries, mode in ((files, 0o100644), (programs, 0o100755)):
         for source, path in entries:
-            install_file(root, path, Path(source), mode)
+            install_file(root, path, read_payload(Path(source), ZONE_COUNT * BLOCK), mode)
+    kernel = None
+    if kernel_path is not None:
+        kernel = read_payload(kernel_path, MAX_KERNEL_BYTES)
+        if not kernel:
+            raise ValueError("The kernel payload is empty.")
+        install_file(root, "/boot/kernel", kernel, 0o100644)
     disk = Volume().encode(root)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temporary:
-        image = Path(temporary) / "root.img"
+        directory = Path(temporary)
+        if kernel is not None:
+            disk[:BLOCK] = boot_block(nasm, kernel, directory / "boot.bin")
+        image = directory / "root.img"
         image.write_bytes(disk)
         image.replace(output)
 
@@ -156,11 +190,13 @@ def main():
                         help="install a readable and writable regular file")
     parser.add_argument("--program", nargs=2, action="append", default=[], metavar=("SOURCE", "GUEST_PATH"),
                         help="install a regular file with execute permission")
+    parser.add_argument("--kernel", type=Path, help="install the kernel and assemble the BIOS boot block")
+    parser.add_argument("--nasm", default="nasm")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     try:
-        build(args.output, args.file, args.program)
-    except (OSError, ValueError) as error:
+        build(args.output, args.file, args.program, args.kernel, args.nasm)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 
 

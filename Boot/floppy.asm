@@ -76,6 +76,7 @@ start:
     jne .bad_checksum
 
     mov dl, [boot_drive]
+    xor dh, dh                     ; The diagnostic loader uses the other floppy.
     jmp KERNEL_SEGMENT:0
 .bad_checksum:
     mov si, checksum_error

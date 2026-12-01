@@ -2,6 +2,7 @@
 ; limits.
 
 %define KERNEL_SEGMENT 0x1000
+%define BOOT_SYSTEM_VOLUME 1
 %define SECTOR_SIZE 512
 %define SECTORS_PER_TRACK 18
 %define HEADS_PER_CYLINDER 2

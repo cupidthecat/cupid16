@@ -26,7 +26,9 @@ Run `memtest` from the debug console while the arena is empty. It checks handle 
 | `make sdk` | Build `out/sdk/crt0.o` and `out/sdk/libc.a`. The C headers are in `LibC/include`. |
 | `make apps` | Build the native `cat`, `ls`, `mkdir`, `rmdir`, and `sh` executables in `out/apps`. |
 | `make -j2 test` | Build both configurations and boot the regression images in QEMU. |
-| `make run` | Boot the release image in QEMU with COM1 connected to the host terminal. |
+| `make run` | Boot the diagnostic floppy in QEMU with COM1 connected to the host terminal. |
+| `make system` | Build the bootable MINIX system floppy and the two-drive images. |
+| `make run-system` | Boot the native shell from a writable copy of the system floppy. |
 
 Generate a read-only data floppy for the console and attach it as drive B.
 
@@ -84,9 +86,11 @@ For terminal input, press Enter to submit a line and use Backspace or Delete to 
 
 ## Use the native shell
 
-Build the standard root floppy and open it in QEMU with `make run-system`. Enter `runw /bin/sh` at the monitor. The root contains the native commands in `/bin`, a welcome file at `/etc/motd`, and the initial system directories.
+Build the bootable MINIX floppy with `make system`. The image at `out/release/system.img` contains the bootloader, `/boot/kernel`, the native programs in `/bin`, and `/etc/motd`. `make out/debug/system.img` builds the debug version.
 
-`make system` builds `out/release/cupid16.img` and the base root floppy at `out/system/root.img`. The emulator uses a separate writable copy at `out/system/session.img`. Subsequent launches reuse that copy, so rebuilding the base image preserves changes made in the guest. To start again from the base image, move the session image aside before launching QEMU.
+`make run-system` boots the writable copy at `out/system/boot-session.img` and starts the shell. Subsequent launches reuse that copy. The recovery monitor opens when the shell exits or fails to start. Enter `runw /bin/sh` there to start a new shell on the same floppy.
+
+For the two-drive setup, use `make run-system-legacy` and enter `runw /bin/sh` at the monitor. This target still uses `out/system/session.img` and can open an existing session created before the system floppy was introduced. To start either setup from its current base image, move that setup's copy aside before launching QEMU.
 
 To pack files and programs into another root image, pass each host file and absolute guest path to the image builder.
 
