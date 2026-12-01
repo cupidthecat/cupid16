@@ -1,0 +1,35 @@
+#ifndef CUPID16_UNISTD_H
+#define CUPID16_UNISTD_H
+
+#include <sys/types.h>
+
+#define STDIN_FILENO 0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
+
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+
+/** The loader's null-terminated environment vector. */
+extern char **environ;
+
+/** Read up to count bytes. Return zero at EOF or -1 on error. */
+ssize_t read(int fd, void *buffer, size_t count);
+
+/** Write up to count bytes. Return the number written or -1 on error. */
+ssize_t write(int fd, const void *buffer, size_t count);
+
+/** Change the file position and return its new value, or -1 on error. */
+off_t lseek(int fd, off_t offset, int origin);
+
+/** Release a descriptor. Return zero on success or -1 on error. */
+int close(int fd);
+
+/** Request completion of pending filesystem writes. */
+void sync(void);
+
+/** Return an exit status to the caller. */
+_Noreturn void _exit(int status);
+
+#endif

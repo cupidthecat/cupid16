@@ -1,0 +1,75 @@
+bits 16
+cpu 286
+
+global open, read, write, close, _lseek, sync, exit, _exit, errno
+
+section .text
+
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+;                               file_call
+; SYNOPSIS:     Pass near cdecl arguments to INT 80h in BX, CX, and DX.
+; RETURN:       AX = result or -1. On error, errno holds the positive code.
+; DESTROYED:    CX, DX, flags.
+;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%macro file_call 3
+%1:
+    push bp
+    mov bp, sp
+    push bx
+%if %3 > 0
+    mov bx, [bp + 4]
+%endif
+%if %3 > 1
+    mov cx, [bp + 6]
+%endif
+%if %3 > 2
+    mov dx, [bp + 8]
+%endif
+    mov ax, %2
+    int 0x80
+    jmp syscall_result
+%endmacro
+
+file_call read, 3, 3
+file_call write, 4, 3
+file_call close, 6, 1
+file_call _lseek, 19, 3
+file_call sync, 36, 0
+
+; The mode argument is present only when O_CREAT is set.
+open:
+    push bp
+    mov bp, sp
+    push bx
+    mov bx, [bp + 4]
+    mov cx, [bp + 6]
+    xor dx, dx
+    test cx, 0o100
+    jz .invoke
+    mov dx, [bp + 8]
+.invoke:
+    mov ax, 5
+    int 0x80
+
+syscall_result:
+    test ax, ax
+    jns .done
+    neg ax
+    mov [errno], ax
+    mov ax, -1
+.done:
+    pop bx
+    pop bp
+    ret
+
+; Terminate the program with the status from the caller's stack.
+exit:
+_exit:
+    mov bp, sp
+    mov bx, [bp + 2]
+    mov ax, 1
+    int 0x80
+    jmp $
+
+section .bss
+errno: resw 1

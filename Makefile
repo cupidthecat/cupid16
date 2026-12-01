@@ -6,18 +6,23 @@ DATA_FLOPPY_WRITE ?= 0
 CC16 ?= ia16-elf-gcc
 LD16 ?= ia16-elf-ld
 OBJCOPY16 ?= ia16-elf-objcopy
+AR16 ?= ia16-elf-ar
 HOST_CC ?= cc
 
 TARGET_CFLAGS := -march=i286 -mtune=i286 -mcmodel=small -mcdecl \
 	-std=c11 -Os -ffreestanding -fno-pic -fno-stack-protector \
-	-Wall -Wextra -Werror -I Kernel -I FileSystems
+	-Wall -Wextra -Werror
+KERNEL_CFLAGS := $(TARGET_CFLAGS) -I Kernel -I FileSystems
+APP_CFLAGS := $(TARGET_CFLAGS) -I LibC/include
 
-.PHONY: all image release debug test run
+.PHONY: all image release debug sdk apps test run
 
 all: release
 image: release
 release: out/release/cupid16.img
 debug: out/debug/cupid16.img
+sdk: out/sdk/crt0.o out/sdk/libc.a
+apps: out/apps/cat
 
 out/release/entry.o: DEBUG_BUILD := 0
 out/debug/entry.o: DEBUG_BUILD := 1
@@ -29,19 +34,19 @@ out/%/entry.o: Kernel/entry.asm Makefile
 
 out/%/arena.o: Kernel/arena.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/task.o: Kernel/task.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/debug/arena_test.o: Tests/arena.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/debug/task_test.o: Tests/task.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
 out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
@@ -52,23 +57,23 @@ out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/vfs.o out/de
 
 out/%/files.o: Kernel/files.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/minix.o: FileSystems/minix.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/vfs.o: FileSystems/vfs.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/exec.o: Kernel/exec.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/syscall.o: Kernel/syscall.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/kernel.bin: out/%/kernel.elf
 	$(OBJCOPY16) -O binary $< $@
@@ -78,7 +83,35 @@ out/%/cupid16.img: out/%/kernel.bin Boot/floppy.asm Include/boot.inc Tools/build
 
 .SECONDARY:
 .DELETE_ON_ERROR:
--include $(wildcard out/release/*.d out/debug/*.d)
+-include $(wildcard out/release/*.d out/debug/*.d out/sdk/*.d out/apps/*.d out/host/*.d)
+
+out/sdk/crt0.o out/sdk/syscalls.o: out/sdk/%.o: LibC/%.asm Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(NASM) -f elf32 -o $@ $<
+
+out/sdk/seek.o: LibC/seek.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o
+	$(AR16) rcsD $@ $^
+
+out/apps/cat.o: Apps/cat.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/host/libc-app.o: Tests/libc_app.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/apps/cat.elf out/host/libc-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
+
+out/apps/cat: out/apps/cat.elf Tools/build_aout.py
+	$(PYTHON) Tools/build_aout.py $< $@
+
+out/host/libc-app.aout: out/host/libc-app.elf Tools/build_aout.py
+	$(PYTHON) Tools/build_aout.py $< $@
 
 out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix.h FileSystems/vfs.c FileSystems/vfs.h Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -92,8 +125,10 @@ out/host/file-app.aout: Tests/file_app.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(NASM) -f bin -o $@ $<
 
-test: release debug out/host/minix-test out/host/app.aout out/host/file-app.aout
-	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test --app out/host/app.aout --file-app out/host/file-app.aout out/release/cupid16.img out/debug/cupid16.img
+test: release debug apps out/host/minix-test out/host/app.aout out/host/file-app.aout out/host/libc-app.aout
+	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
+		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat \
+		--libc-app out/host/libc-app.aout out/release/cupid16.img out/debug/cupid16.img
 
 run: release
 	$(QEMU) -boot order=a -drive file=out/release/cupid16.img,if=floppy,format=raw,readonly=on \

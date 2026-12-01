@@ -10,9 +10,11 @@ INODE_TABLE = 4
 FIRST_DATA = 5
 LONG_NAME = "abcdefghijklmnopqrstuvwxyz1234"
 WELCOME = b"Welcome to the Cupid16 data floppy.\n"
+STREAM = b"".join(f"Line {index:02d} crosses the application read buffer.\n".encode("ascii")
+                  for index in range(30))
 
 
-def image(application=None, file_application=None):
+def image(application=None, file_application=None, native_cat=None, libc_application=None):
     disk = bytearray(ZONES * BLOCK)
     struct.pack_into("<6HI2H", disk, BLOCK, 32, ZONES, 1, 1, FIRST_DATA, 0,
                      (7 + 512 + 512 * 512) * BLOCK, 0x138F, 1)
@@ -40,6 +42,14 @@ def image(application=None, file_application=None):
         inode(number, 0o40755, len(data), links, [block])
         zone(block, data)
 
+    def regular_file(number, first_block, mode, data):
+        blocks = list(range(first_block, first_block + (len(data) + BLOCK - 1) // BLOCK))
+        if len(blocks) > 7:
+            raise ValueError("Fixture file exceeds seven direct blocks")
+        inode(number, mode, len(data), 1, blocks)
+        for index, block in enumerate(blocks):
+            zone(block, data[index * BLOCK:(index + 1) * BLOCK])
+
     root = [(1, "."), (1, ".."), (2, "etc"), (4, LONG_NAME), (7, "full"), (12, "large")]
     if application is not None:
         version_one = bytearray(application)
@@ -63,10 +73,19 @@ def image(application=None, file_application=None):
         inode(20, 0o100755, len(file_application), 1, [66])
         zone(66, file_application)
         root.append((20, "fileio"))
-    directory(1, 5, 5, root)
-    directory(2, 18, 2, [(2, "."), (1, ".."), (0, ""), (3, "welcome"),
-                         (5, "empty"), (6, "sparse"), (9, "edge"), (10, "single-edge"),
-                         (11, "wide")])
+    etc = [(2, "."), (1, ".."), (0, ""), (3, "welcome"), (5, "empty"), (6, "sparse"),
+           (9, "edge"), (10, "single-edge"), (11, "wide")]
+    if native_cat is not None:
+        regular_file(22, 68, 0o100755, native_cat)
+        directory(21, 67, 2, [(21, "."), (1, ".."), (22, "cat")])
+        root.append((21, "bin"))
+        regular_file(24, 82, 0o100644, STREAM)
+        etc.append((24, "stream"))
+    if libc_application is not None:
+        regular_file(23, 75, 0o100755, libc_application)
+        root.append((23, "libc-check"))
+    directory(1, 5, 5 + (native_cat is not None), root)
+    directory(2, 18, 2, etc)
     inode(3, 0o100644, len(WELCOME), 1, [1439])
     zone(1439, WELCOME)
     long_text = b"Thirty-byte name.\n"
@@ -108,7 +127,9 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--app", type=Path)
     parser.add_argument("--file-app", type=Path)
+    parser.add_argument("--cat", type=Path)
+    parser.add_argument("--libc-app", type=Path)
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_bytes(image(args.app.read_bytes() if args.app is not None else None,
-                                  args.file_app.read_bytes() if args.file_app is not None else None))
+    sources = (args.app, args.file_app, args.cat, args.libc_app)
+    args.output.write_bytes(image(*(path.read_bytes() if path is not None else None for path in sources)))

@@ -1,0 +1,20 @@
+#ifndef CUPID16_ERRNO_H
+#define CUPID16_ERRNO_H
+
+/** Error from the last failed system call in this process. */
+extern int errno;
+
+#define ENOENT 2
+#define EIO 5
+#define EBADF 9
+#define EFAULT 14
+#define ENOTDIR 20
+#define EISDIR 21
+#define EINVAL 22
+#define EMFILE 24
+#define ESPIPE 29
+#define EROFS 30
+#define ENAMETOOLONG 36
+#define ENOSYS 38
+
+#endif
