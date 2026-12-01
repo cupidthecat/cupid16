@@ -19,6 +19,7 @@ SYSTEM_IMAGE_INPUTS := Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tool
 include SDK/target.mk
 KERNEL_CFLAGS := $(TARGET_CFLAGS) -I Kernel -I FileSystems
 APP_CFLAGS := $(TARGET_CFLAGS) -I LibC/include
+KERNEL_MOUSE_DIR := Input/Mouse
 
 .PHONY: all image release debug sdk apps system desktop-system test run run-system run-system-legacy hard-disk run-hard-disk
 
@@ -98,8 +99,8 @@ out/debug/task_test.o: Tests/task.c Makefile SDK/target.mk
 out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
 out/release/kernel.elf: out/release/video.o
 out/debug/kernel.elf: out/debug/video.o
-out/release/kernel.elf: out/release/mouse.o out/release/mouse_packet.o
-out/debug/kernel.elf: out/debug/mouse.o out/debug/mouse_packet.o
+out/release/kernel.elf: $(addprefix out/release/$(KERNEL_MOUSE_DIR)/,mouse.o mouse_packet.o)
+out/debug/kernel.elf: $(addprefix out/debug/$(KERNEL_MOUSE_DIR)/,mouse.o mouse_packet.o)
 out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
 
@@ -158,11 +159,11 @@ out/%/video.o: Kernel/video.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/%/mouse.o: Kernel/mouse.c Makefile SDK/target.mk
+out/%/$(KERNEL_MOUSE_DIR)/mouse.o: Kernel/$(KERNEL_MOUSE_DIR)/mouse.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/%/mouse_packet.o: Kernel/mouse_packet.c Makefile SDK/target.mk
+out/%/$(KERNEL_MOUSE_DIR)/mouse_packet.o: Kernel/$(KERNEL_MOUSE_DIR)/mouse_packet.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 out/%/kernel.bin: out/%/kernel.elf
@@ -173,7 +174,8 @@ out/%/cupid16.img: out/%/kernel.bin Boot/floppy.asm Include/boot.inc Tools/build
 
 .SECONDARY:
 .DELETE_ON_ERROR:
--include $(wildcard out/release/*.d out/debug/*.d out/sdk/*.d out/apps/*.d out/host/*.d)
+-include $(wildcard out/release/*.d out/debug/*.d out/release/$(KERNEL_MOUSE_DIR)/*.d \
+                    out/debug/$(KERNEL_MOUSE_DIR)/*.d out/sdk/*.d out/apps/*.d out/host/*.d)
 
 out/sdk/crt0.o out/sdk/syscalls.o out/sdk/memory.o: out/sdk/%.o: LibC/%.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -280,7 +282,8 @@ out/host/graphics-test: Tests/graphics.c LibC/graphics.c LibC/graphics_line.c Li
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -idirafter LibC/include -o $@ $(filter %.c,$^)
 
-out/host/mouse-test: Tests/mouse.c Kernel/mouse_packet.c Kernel/mouse_packet.h LibC/include/sys/video.h Makefile
+out/host/mouse-test: Tests/mouse.c Kernel/$(KERNEL_MOUSE_DIR)/mouse_packet.c \
+                   Kernel/$(KERNEL_MOUSE_DIR)/mouse_packet.h LibC/include/sys/video.h Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Kernel -o $@ $(filter %.c,$^)
 

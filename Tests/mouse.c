@@ -2,7 +2,7 @@
  * @file mouse.c
  * @brief Check serial framing and PS/2 motion and button reports.
  */
-#include "mouse_packet.h"
+#include "Input/Mouse/mouse_packet.h"
 
 #include <assert.h>
 #include <stdio.h>

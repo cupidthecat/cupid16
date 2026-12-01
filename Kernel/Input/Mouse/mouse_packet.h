@@ -5,7 +5,7 @@
 #ifndef CUPID16_MOUSE_PACKET_H
 #define CUPID16_MOUSE_PACKET_H
 
-#include "../LibC/include/sys/video.h"
+#include "../../../LibC/include/sys/video.h"
 
 /** @brief Partial serial report. A zero count waits for the first byte. */
 struct mouse_packet {
