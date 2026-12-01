@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #define VFS_DESCRIPTOR_COUNT 8u
+#define VFS_NAME_MAX 30u
 
 enum vfs_status {
     VFS_OK,
@@ -23,6 +24,7 @@ enum vfs_status {
     VFS_NO_SPACE,
     VFS_FILE_LIMIT,
     VFS_EXISTS,
+    VFS_SHORT_BUFFER,
 };
 
 enum vfs_origin {
@@ -41,20 +43,31 @@ enum vfs_open_flags {
     VFS_EXCLUSIVE = 0200,
     VFS_TRUNCATE = 01000,
     VFS_APPEND = 02000,
+    VFS_DIRECTORY = 020000,
+    VFS_REGULAR = 040000,
+};
+
+struct vfs_dirent {
+    uint32_t offset;
+    uint16_t inode;
+    char name[VFS_NAME_MAX + 1u];
 };
 
 /**
- * Driver methods for regular files. A read lends bytes until the next
+ * Driver methods for files and directories. A read lends bytes until the next
  * driver call. A successful write returns the next file position.
  */
 struct vfs_driver {
-    enum vfs_status (*open)(void *volume, const char *path, uint16_t flags,
+    enum vfs_status (*open)(void *volume, uint16_t cwd, const char *path, uint16_t flags,
                             uint16_t mode, uint16_t *number);
     enum vfs_status (*read)(void *volume, uint16_t number, uint32_t position,
                             const uint8_t **data, uint16_t *count);
     enum vfs_status (*size)(void *volume, uint16_t number, uint32_t *size);
     enum vfs_status (*write)(void *volume, uint16_t number, uint32_t *position,
                              uint16_t append, const uint8_t *data, uint16_t count);
+    enum vfs_status (*next)(void *volume, uint16_t number, uint32_t *position,
+                            struct vfs_dirent *entry);
+    enum vfs_status (*getcwd)(void *volume, uint16_t cwd, char *path, uint16_t size);
 };
 
 struct vfs_descriptor {
@@ -86,6 +99,19 @@ enum vfs_status vfs_open(struct vfs_table *table, const char *path, uint16_t *de
 /** Open or create a regular file with the requested access and attributes. */
 enum vfs_status vfs_open_mode(struct vfs_table *table, const char *path, uint16_t flags,
                               uint16_t mode, uint16_t *descriptor);
+
+/** Open a path relative to cwd. Directory zero selects the volume root. */
+enum vfs_status vfs_open_at(struct vfs_table *table, uint16_t cwd, const char *path,
+                            uint16_t flags, uint16_t mode, uint16_t *descriptor);
+
+/** Validate a new working directory before changing the caller's directory number. */
+enum vfs_status vfs_chdir(struct vfs_table *table, uint16_t *cwd, const char *path);
+
+/** Return a working directory's physical path relative to the volume root. */
+enum vfs_status vfs_getcwd(struct vfs_table *table, uint16_t cwd, char *path, uint16_t size);
+
+/** Return the next directory entry and advance the open description. */
+enum vfs_status vfs_next(struct vfs_table *table, uint16_t descriptor, struct vfs_dirent *entry);
 
 /** Check the descriptor's access mode before inspecting a caller's buffer. */
 int vfs_can_read(struct vfs_table *table, uint16_t descriptor);

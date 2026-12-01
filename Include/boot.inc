@@ -3,7 +3,7 @@
 %define SECTORS_PER_TRACK 18
 %define HEADS_PER_CYLINDER 2
 %define FLOPPY_SECTORS 2880
-%define MAX_KERNEL_SECTORS 64
+%define MAX_KERNEL_SECTORS 96
 
 ; Convert the zero-based sector number in AX. Returns the cylinder in CH,
 ; the one-based sector in CL, and the head in DH. Clobbers AX, BX, and DL.

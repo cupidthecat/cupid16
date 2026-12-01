@@ -303,7 +303,7 @@ static void check_interrupted_creation(void)
 static void check_directory_reads(void)
 {
     struct minix_inode directory;
-    struct minix_dirent entry;
+    struct vfs_dirent entry;
     uint32_t position = 0;
     unsigned before;
     unsigned index;

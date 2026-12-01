@@ -4,9 +4,9 @@
 
 The BIOS loads one sector at physical address `0x7C00`. The loader normalizes the segment registers, saves the boot drive from `DL`, and reads a contiguous payload starting at disk sector 1, counting from zero. The boot sector records the number of payload sectors and their 16-bit additive checksum. The loader retries failed reads and halts with a video diagnostic after a read or checksum failure.
 
-The loader transfers control to `1000:0000` with the BIOS drive in `DL`. The current layout reserves a 64 KiB segment at physical `0x10000`. The kernel takes the first 32 KiB at most, and its initial stack starts at offset `0xFFFE` and grows down. The boot disk uses 18 sectors per track and two heads. The layout can load at most 64 payload sectors, with one BIOS read per sector.
+The loader transfers control to `1000:0000` with the BIOS drive in `DL`. The current layout reserves a 64 KiB segment at physical `0x10000`. The kernel takes the first 48 KiB at most. Its stack starts at offset `0xFFFE` and grows down in the remaining 16 KiB. The boot disk uses 18 sectors per track and two heads. The layout can load at most 96 payload sectors, with one BIOS read per sector.
 
-The entry code clears the linker's BSS range before calling C. The small memory model uses near cdecl calls with `CS`, `DS`, and `SS` in the same segment. The linker enforces entry at offset zero and keeps the loaded code and BSS within the kernel's 32 KiB reservation.
+The entry code clears the linker's BSS range before calling C. The small memory model uses near cdecl calls with `CS`, `DS`, and `SS` in the same segment. The linker enforces entry at offset zero and keeps the loaded code and BSS within the kernel's 48 KiB reservation.
 
 The kernel installs an IRQ0 handler through the real-mode interrupt vector table. It increments a 32-bit counter and calls the BIOS handler for clock maintenance and the PIC acknowledgment. After the BIOS returns, the handler dispatches a saved kernel frame or a saved application frame according to the interrupted code and stack segments. The diagnostic console uses BIOS keyboard and text video services and a polled COM1 UART if the BIOS reports a serial base address.
 
@@ -34,11 +34,11 @@ Real-mode permissions are enforced by system software. The later protected-mode 
 
 ## Filesystems and applications
 
-The console opens a MINIX V1 volume on the floppy drive opposite the boot drive. The filesystem takes sector callbacks. The current PC build uses BIOS transfers on 1.44 MB media. The reader checks the superblock, allocation maps, inode references, and zone bounds. It uses one 1 KiB block buffer and resolves paths from the root inode.
+The console opens a MINIX V1 volume on the floppy drive opposite the boot drive. The filesystem takes sector callbacks. The current PC build uses BIOS transfers on 1.44 MB media. The reader checks the superblock, allocation maps, inode references, and zone bounds. It uses one 1 KiB block buffer and resolves a path from either the volume root or the process's working directory inode.
 
 The console can create and append to regular files through direct, single-indirect, and double-indirect block pointers. Directory growth uses the same block mapping. The filesystem clears the clean flag before writing, builds replacement data and indirect blocks before saving the inode, and publishes new directory entries after the file inode. Replaced blocks stay allocated until their new references are saved. A failed update can leave space for a filesystem checker to reclaim. A volume marked unclean can still be read and requires a check before another write. New files use mode `0644` with owner and group zero. File timestamps are pending a clock interface.
 
-The VFS keeps a volume driver separate from the descriptor table. Each descriptor owns a 32-bit position. The MINIX driver provides inode lookup and reads, and `cat` streams through the same interface as the console's descriptor commands. Console mounts are read-only and can be released after all descriptors are closed.
+The VFS keeps a volume driver separate from the descriptor table. Each open description owns a 32-bit position. Directory iteration advances that position by entries, and `ls` reads entries through libc. The process record holds its working directory, which survives `execve` and is copied by `fork`. To recover the path, the MINIX driver walks up through parent entries and finds each child's name in its parent. Console mounts are read-only and can be released after all descriptors are closed.
 
 Each foreground application starts with its own descriptor table. Its read-only file handles share the mounted volume and keep their own positions. Exit closes them without changing the console's descriptors. Application file writes and filesystem repair are pending.
 

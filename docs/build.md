@@ -24,7 +24,7 @@ Run `memtest` from the debug console while the arena is empty. It checks handle 
 | `make`, `make image`, `make release` | Build `out/release/cupid16.img`. |
 | `make debug` | Build `out/debug/cupid16.img` with the boot drive diagnostic, `memtest`, and `schedtest`. |
 | `make sdk` | Build `out/sdk/crt0.o` and `out/sdk/libc.a`. The C headers are in `LibC/include`. |
-| `make apps` | Build the native executables `out/apps/cat` and `out/apps/sh`. |
+| `make apps` | Build the native executables `out/apps/cat`, `out/apps/ls`, and `out/apps/sh`. |
 | `make -j2 test` | Build both configurations and boot the regression images in QEMU. |
 | `make run` | Boot the release image in QEMU with COM1 connected to the host terminal. |
 
@@ -49,7 +49,7 @@ python3 Tests/minix_image.py --app out/host/app.aout out/minix-app.img
 make run DATA_FLOPPY=out/minix-app.img
 ```
 
-Programs can open regular files and use `read`, `write`, `lseek`, and `close`. Relative paths start at the volume root. Programs start with descriptors 0 through 2 reserved for standard streams and can open eight regular files. Standard output and error go to the console until the program redirects them.
+Programs can open regular files and use `read`, `write`, `lseek`, and `close`. The volume root is the initial working directory. Programs start with descriptors 0 through 2 reserved for standard streams and can open eight files or directories. Standard output and error go to the console until the program redirects them.
 
 ## Build and run a C program
 
@@ -59,7 +59,9 @@ On a writable mount, `open` accepts `O_WRONLY` or `O_RDWR` with `O_CREAT`, `O_EX
 
 Use `malloc`, `calloc`, `realloc`, and `free` for dynamic memory in the program's data segment. A standard SDK build reserves about 4 KiB for the heap. `free` makes memory available for reuse in the same program, and exit reclaims the entire segment. Programs that manage their own heap can call `brk` and `sbrk` directly. Keep the break under one allocator's control while its allocations are live.
 
-Use `execve(path, argv, envp)` to replace the current program with another split-I/D executable. `execv(path, argv)` carries forward the current environment. Relative paths start at the mounted volume's root. Both calls keep open descriptors and their positions. A failed call returns `-1` and sets `errno`.
+Use `execve(path, argv, envp)` to replace the current program with another split-I/D executable. `execv(path, argv)` carries forward the current environment. Both calls keep the working directory, open descriptors, and their positions. A failed call returns `-1` and sets `errno`.
+
+Use `chdir` and `getcwd` to change and read the working directory. Children inherit that directory when forked. Pass a buffer of `CUPID16_PATH_MAX + 1` bytes to hold the longest path, including its terminator. For directory traversal, use `opendir`, `readdir`, and `closedir` from `<dirent.h>`. Set `errno` to zero before reading if you need to distinguish end of directory from an error. Native streams return up to 30 bytes per name.
 
 Use `fork` to start a child, then use `waitpid` from `<sys/wait.h>` to collect its exit status. The child receives its own copy of writable memory and inherits open descriptors with shared file positions. The foreground group has four process slots, including the original program and any unreaped children. `getpid` and `getppid` return the current and parent IDs.
 
@@ -69,7 +71,7 @@ Build the native programs and put them under `/bin` on a data floppy. Enter `run
 
 ```sh
 make apps PYTHON=python3
-python3 Tests/minix_image.py --cat out/apps/cat --sh out/apps/sh out/native.img
+python3 Tests/minix_image.py --cat out/apps/cat --ls out/apps/ls --sh out/apps/sh out/native.img
 make run PYTHON=python3 DATA_FLOPPY=out/native.img
 ```
 
@@ -79,7 +81,9 @@ For terminal input, press Enter to submit a line and use Backspace or Delete to 
 
 Enter `run /bin/sh` at the monitor to start an interactive shell. Enter `run /bin/sh /etc/demo` to run the script included on the sample floppy. From within the shell, `sh -c 'echo hello | cat'` runs an inline command, and `echo 'echo hello' | sh -s` supplies a command on standard input.
 
-Use `;`, `&&`, and `||` to combine commands on a line. The shell supports simple assignments, `export`, `unset`, single and double quotes, backslash escapes, `$name`, `${name}`, `$?`, `$$`, and positional arguments `$0` through `$9`. A bare command is looked up in `PATH`, which defaults to `/bin`. Relative paths start at the volume root. Use `exit` to return to the monitor, optionally passing a status from 0 to 255.
+Use `;`, `&&`, and `||` to combine commands on a line. The shell supports simple assignments, `export`, `unset`, single and double quotes, backslash escapes, `$name`, `${name}`, `$?`, `$$`, and positional arguments `$0` through `$9`. A bare command is looked up in `PATH`, which defaults to `/bin`. Use `exit` to return to the monitor, optionally passing a status from 0 to 255.
+
+Use `cd /etc` to change the working directory, `pwd` to print it, and `ls` to list entries in disk order. `ls -a` includes dot entries and hidden names, and `ls -d` prints directory operands. Relative paths work in arguments, scripts, redirects, and `PATH` entries. `cd` by itself uses `HOME` and `cd -` returns to `OLDPWD`. The shell updates `PWD` and `OLDPWD` after changing directories.
 
 Use `<` to read from a file and `|` to connect up to three commands, subject to the available process slots. A pipeline returns the status of its last command. Start with `make run DATA_FLOPPY=out/native.img DATA_FLOPPY_WRITE=1` and enter `runw /bin/sh` to use `>` and `>>`. For example, `cat /etc/welcome > /etc/notes` creates or replaces the destination and `echo done >> /etc/notes` adds a line. Redirections on the same command run in the order they appear.
 

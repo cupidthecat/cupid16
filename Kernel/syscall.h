@@ -12,6 +12,7 @@ struct app_descriptor {
 
 struct syscall_state {
     struct app_descriptor descriptors[APP_FD_COUNT];
+    uint16_t cwd;
     uint16_t data_segment;
     uint16_t data_extent;
     uint16_t heap_floor;

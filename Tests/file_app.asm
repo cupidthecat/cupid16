@@ -5,7 +5,7 @@ section .header start=0 align=1
     dd 0x04300301
     db 32, 0
     dw 1
-    dd code_end - start, data_end - data_start, 24, 0
+    dd code_end - start, data_end - data_start, 42, 0
     dw 0, 0
     dd 0
 
@@ -18,7 +18,31 @@ start:
     jne fail
     mov bx, directory_path
     call open_path
+    cmp ax, 3
+    jne fail
+    ; Legacy call 64 returns one directory entry with a 26-byte name field.
+    mov bx, ax
+    mov ax, 64
+    mov cx, buffer
+    mov dx, 1
+    int 0x80
+    cmp ax, 1
+    jne fail
+    cmp word [buffer], 2
+    jne fail
+    cmp word [buffer + 8], 1
+    jne fail
+    cmp word [buffer + 10], '.'
+    jne fail
+    mov ax, 3
+    mov cx, buffer
+    mov dx, 1
+    int 0x80
     cmp ax, -21
+    jne fail
+    mov ax, 6
+    int 0x80
+    test ax, ax
     jne fail
     mov bx, 0xffff
     call open_path

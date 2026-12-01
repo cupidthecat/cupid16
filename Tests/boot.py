@@ -180,13 +180,13 @@ def check_corruption(qemu, good_image, work):
     raise AssertionError("The loader did not display the checksum error")
 
 
-def build_image(nasm, kernel, image):
-    subprocess.run(
+def build_image(nasm, kernel, image, check=True):
+    return subprocess.run(
         [
             sys.executable, "Tools/build_floppy.py", "--nasm", nasm,
             str(kernel), str(image),
         ],
-        check=True,
+        check=check, capture_output=not check,
     )
 
 
@@ -200,12 +200,18 @@ def check_layout(nasm, qemu, image, work):
     build_image(nasm, kernel, rebuilt)
     assert rebuilt.read_bytes() == original, "Identical inputs produced different images"
 
-    # Force loader reads across both a head boundary and a cylinder boundary.
+    # Check the entire load range and reject a sector past the reservation.
     padded = work / "large-kernel.bin"
-    padded.write_bytes(kernel.read_bytes().ljust(40 * 512, b"\x01"))
+    padded.write_bytes(kernel.read_bytes().ljust(96 * 512, b"\x01"))
     multitrack = work / "multitrack.img"
     build_image(nasm, padded, multitrack)
     check_console(qemu, multitrack)
+    with padded.open("ab") as kernel_file:
+        kernel_file.write(bytes(512))
+    rejected = work / "oversized.img"
+    result = build_image(nasm, padded, rejected, check=False)
+    assert result.returncode != 0 and b"Kernel does not fit the boot layout" in result.stderr
+    assert not rejected.exists()
 
 
 def command(serial, text):
@@ -413,15 +419,19 @@ def check_pipes(qemu, boot_image, work, native_cat, pipe_application):
     assert disk.read_bytes() == contents
 
 
-def check_shell(qemu, boot_image, work, native_cat, native_sh):
+def check_shell(qemu, boot_image, work, native_cat, native_sh, native_ls, dir_application):
     disk = work / "shell.img"
-    contents = minix_image.image(native_cat=native_cat, native_sh=native_sh)
+    contents = minix_image.image(native_cat=native_cat, native_sh=native_sh,
+                                 native_ls=native_ls, dir_application=dir_application)
     disk.write_bytes(contents)
     shell_prompt = b"sh$ "
     welcome = minix_image.WELCOME.replace(b"\n", b"\r\n")
     with boot(qemu, boot_image, disk) as (serial, _):
         read_prompt(serial)
         arena = command(serial, "arena")
+        assert command(serial, "run /dir-check") == (
+            b"run /dir-check\r\nWorking directories and directory streams passed\r\nExit 0\r\n" + PROMPT
+        )
         serial.sendall(b"run /bin/sh\r")
         assert read_console(serial, shell_prompt) == b"run /bin/sh\r\n" + shell_prompt
         cases = (
@@ -442,6 +452,13 @@ def check_shell(qemu, boot_image, work, native_cat, native_sh):
             (b"""missing || echo $?""", b"sh: missing: command not found\r\n127\r\n"),
             (b"""false | true && echo $?""", b"0\r\n"),
             (b"echo blocked > /etc/readonly", b"sh: /etc/readonly: cannot open stdout\r\n"),
+            (b"pwd; cd /etc; pwd; cat welcome", b"/\r\n/etc\r\n" + welcome),
+            (b"ls", b"welcome\r\nempty\r\nsparse\r\nedge\r\nsingle-edge\r\nwide\r\nstream\r\ndemo\r\n"),
+            (b"ls -a ../bin", b".\r\n..\r\ncat\r\nsh\r\nls\r\n"),
+            (b"PATH=../bin ls -d .", b".\r\n"),
+            (b'cd welcome/.. || echo "$PWD"', b"sh: welcome/..: cannot change directory\r\n/etc\r\n"),
+            (b'cd -; echo "$OLDPWD"; HOME=/etc; cd; pwd', b"/\r\n/etc\r\n/etc\r\n"),
+            (b"cd .. | cat; pwd; cd ..; pwd", b"/etc\r\n/\r\n"),
         )
         for line, result in cases:
             serial.sendall(line + b"\r")
@@ -481,7 +498,7 @@ def check_native_writes(qemu, boot_image, work, native_cat, native_sh, write_app
             (b"echo second >> /etc/log; echo console", b"console\r\n"),
             (b"echo unused > /etc/ordered < /missing", b"sh: /missing: cannot open stdin\r\n"),
             (b"cat /etc/ordered", b""),
-            (b"cat /etc/log", b"first\r\n" + welcome + b"second\r\n"),
+            (b"cd /etc; echo relative > cwd-file; cat log", b"first\r\n" + welcome + b"second\r\n"),
         )
         for line, output in cases:
             serial.sendall(line + b"\r")
@@ -498,6 +515,9 @@ def check_native_writes(qemu, boot_image, work, native_cat, native_sh, write_app
         assert command(serial, "cat /etc/log") == (
             b"cat /etc/log\r\nfirst\r\n" + welcome + b"second\r\n" + PROMPT
         )
+        assert command(serial, "cat /etc/cwd-file") == (
+            b"cat /etc/cwd-file\r\nrelative\r\n" + PROMPT
+        )
 
 
 def main():
@@ -511,7 +531,9 @@ def main():
     parser.add_argument("--libc-app", type=Path, required=True)
     parser.add_argument("--pipe-app", type=Path, required=True)
     parser.add_argument("--sh", type=Path, required=True)
+    parser.add_argument("--ls", type=Path, required=True)
     parser.add_argument("--write-app", type=Path, required=True)
+    parser.add_argument("--dir-app", type=Path, required=True)
     parser.add_argument("release", type=Path)
     parser.add_argument("debug", type=Path)
     args = parser.parse_args()
@@ -533,8 +555,9 @@ def main():
         print("Native C startup, heap, process, file and terminal reads, and cat passed")
         check_pipes(args.qemu, args.release, work, args.cat.read_bytes(), args.pipe_app.read_bytes())
         print("Pipe blocking, byte order, descriptor copies, and native pipeline passed")
-        check_shell(args.qemu, args.release, work, args.cat.read_bytes(), args.sh.read_bytes())
-        print("Native shell commands, scripts, variables, input redirection, and pipelines passed")
+        check_shell(args.qemu, args.release, work, args.cat.read_bytes(), args.sh.read_bytes(),
+                    args.ls.read_bytes(), args.dir_app.read_bytes())
+        print("Native shell, working directories, directory streams, and ls passed")
         check_native_writes(args.qemu, args.release, work, args.cat.read_bytes(),
                             args.sh.read_bytes(), args.write_app.read_bytes())
         print("Native file writes, shell output redirection, and reboot persistence passed")

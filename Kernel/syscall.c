@@ -4,7 +4,7 @@
 #include "tty.h"
 
 #define SCRATCH_BYTES 512u
-#define PATH_BYTES 128u
+#define PATH_BYTES SCRATCH_BYTES
 
 #define ENOENT 2
 #define EIO 5
@@ -23,6 +23,7 @@
 #define ENOSPC 28
 #define ESPIPE 29
 #define EROFS 30
+#define ERANGE 34
 #define ENAMETOOLONG 36
 #define ENOSYS 38
 
@@ -257,18 +258,20 @@ static int16_t vfs_error(enum vfs_status status)
         return -EFBIG;
     case VFS_EXISTS:
         return -EEXIST;
+    case VFS_SHORT_BUFFER:
+        return -ERANGE;
     default:
         return -EIO;
     }
 }
 
-/** Copy a near pathname to scratch and resolve relative names from the root. */
+/** Copy a near pathname to scratch before passing it to the filesystem. */
 static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
 {
     uint16_t limit;
     uint16_t length;
-    char *path = (char *)transfer + 1;
-    if (!user_range(segment, offset, 1)) {
+    char *path = (char *)transfer;
+    if (offset == 0 || !user_range(segment, offset, 1)) {
         return -EFAULT;
     }
 
@@ -285,14 +288,11 @@ static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
     if (length == 0) {
         return -ENOENT;
     }
-    if (*path != '/') {
-        *--path = '/';
-    }
     *result = path;
     return 0;
 }
 
-/** Open a pathname from the application segment, relative to the volume root. */
+/** Open a pathname from the application segment and reserve a file description. */
 static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t mode, uint16_t segment)
 {
     uint16_t slot;
@@ -305,8 +305,9 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t mode, uint16_
 
     if ((flags & VFS_ACCESS) == VFS_ACCESS ||
         ((flags & VFS_TRUNCATE) && (flags & VFS_ACCESS) == VFS_READ) ||
+        ((flags & VFS_DIRECTORY) && (flags & (VFS_ACCESS | VFS_CREATE | VFS_TRUNCATE))) ||
         flags & ~(VFS_ACCESS | VFS_CREATE | VFS_EXCLUSIVE | VFS_TRUNCATE |
-                  VFS_APPEND | OPEN_NOCTTY | OPEN_NONBLOCK)) {
+                  VFS_APPEND | VFS_DIRECTORY | OPEN_NOCTTY | OPEN_NONBLOCK)) {
         return -EINVAL;
     }
     result = copy_path(segment, offset, &path);
@@ -319,7 +320,7 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t mode, uint16_
         return -EMFILE;
     }
     for (table = 0; table < PROCESS_LIMIT; ++table) {
-        status = vfs_open_mode(&files[table], path, flags, mode, &slot);
+        status = vfs_open_at(&files[table], syscall_active->cwd, path, flags, mode, &slot);
         if (status == VFS_OK) {
             slot += table * VFS_DESCRIPTOR_COUNT;
             file_refs[slot] = 1;
@@ -353,7 +354,7 @@ static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t len
         return -EFAULT;
     }
     vfs_mount(&loader, files[0].driver, files[0].volume);
-    opened = vfs_open(&loader, path, &descriptor);
+    opened = vfs_open_at(&loader, syscall_active->cwd, path, VFS_REGULAR, 0, &descriptor);
     if (opened != VFS_OK) {
         return vfs_error(opened);
     }
@@ -373,6 +374,81 @@ static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t len
     default:
         return -EIO;
     }
+}
+
+/** Change only the calling process's working directory. */
+static int16_t change_dir(uint16_t offset, uint16_t segment)
+{
+    const char *path;
+    int16_t result = copy_path(segment, offset, &path);
+    enum vfs_status status;
+
+    if (result < 0) {
+        return result;
+    }
+    status = vfs_chdir(&files[0], &syscall_active->cwd, path);
+    return status == VFS_OK ? 0 : vfs_error(status);
+}
+
+/** Copy the whole path on success, leaving the caller's buffer alone on error. */
+static int16_t get_working_dir(uint16_t pointer, uint16_t size, uint16_t segment)
+{
+    const char *text = (char *)transfer;
+    uint16_t length = 0;
+    enum vfs_status status;
+
+    if (size == 0) {
+        return -EINVAL;
+    }
+    if (pointer == 0 || !user_range(segment, pointer, size)) {
+        return -EFAULT;
+    }
+    status = vfs_getcwd(&files[0], syscall_active->cwd, (char *)transfer,
+                        size < SCRATCH_BYTES ? size : SCRATCH_BYTES);
+    if (status != VFS_OK) {
+        return vfs_error(status);
+    }
+    do {
+        ++length;
+    } while (text[length - 1u] != 0);
+    exec_copy_to(segment, pointer, transfer, length);
+    return (int16_t)length;
+}
+
+/** Return one record in the native or legacy directory ABI. */
+static int16_t read_directory(const struct app_descriptor *file, uint16_t pointer,
+                              uint16_t segment, uint16_t name_limit)
+{
+    struct {
+        uint32_t inode;
+        uint32_t offset;
+        uint16_t length;
+        char name[VFS_NAME_MAX + 1u];
+    } record;
+    struct vfs_dirent entry;
+    uint16_t length;
+    enum vfs_status status;
+
+    if (file->kind != FD_FILE) {
+        return -ENOTDIR;
+    }
+    if (pointer == 0 || !user_range(segment, pointer, 12u + name_limit)) {
+        return -EFAULT;
+    }
+    status = vfs_next(&files[file->slot / VFS_DESCRIPTOR_COUNT],
+                      file->slot % VFS_DESCRIPTOR_COUNT, &entry);
+    if (status != VFS_OK) {
+        return status == VFS_END ? 0 : vfs_error(status);
+    }
+    record.inode = entry.inode;
+    record.offset = entry.offset;
+    for (length = 0; length < name_limit && entry.name[length] != 0; ++length) {
+        record.name[length] = entry.name[length];
+    }
+    record.name[length] = 0;
+    record.length = length;
+    exec_copy_to(segment, pointer, &record, 11u + length);
+    return 1;
 }
 
 /** Transfer through a pipe, retaining a caller's frame if it has to wait. */
@@ -545,6 +621,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return process_wait((int16_t)bx, cx, dx, frame);
     case 11:
         return replace_program(bx, cx, dx, ds);
+    case 12:
+        return change_dir(bx, ds);
     case 17:
         return set_break(bx, frame);
     case 20:
@@ -567,10 +645,12 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return open_pipe(ds, bx);
     case 45:
         return duplicate(bx, cx, 1);
+    case 256:
+        return get_working_dir(bx, cx, ds);
     default:
         break;
     }
-    if (number != 3 && number != 4 && number != 6 && number != 19) {
+    if (number != 3 && number != 4 && number != 6 && number != 19 && number != 64 && number != 257) {
         return -ENOSYS;
     }
     file = find_file(bx);
@@ -582,6 +662,10 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return read_descriptor(file, cx, dx, ds, frame);
     case 4:
         return write_file(file, cx, dx, ds, frame);
+    case 64:
+        return read_directory(file, cx, ds, 26);
+    case 257:
+        return read_directory(file, cx, ds, VFS_NAME_MAX);
     case 6:
         close_file(file);
         return 0;
