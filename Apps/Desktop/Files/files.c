@@ -1,6 +1,6 @@
 /**
  * @file files.c
- * @brief Page through MINIX directories and read regular files for preview.
+ * @brief Browse and create directories, and read regular files for preview.
  */
 #include "files.h"
 
@@ -288,6 +288,37 @@ void desktop_files_parent(struct desktop_files *files) {
         list_directory(files);
     else
         files->message = "Cannot open parent directory.";
+}
+
+const char *desktop_files_create_folder(struct desktop_files *files, const char *name) {
+    const char *first = name;
+    while (*first == ' ')
+        ++first;
+    if (!*first || strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, ".."))
+        return "Enter a single folder name.";
+    if (strlen(name) > CUPID16_NAME_MAX)
+        return "That folder name is too long.";
+    if (mkdir(name, 0777u) < 0) {
+        switch (errno) {
+            case EEXIST:
+                return "That name is already in use.";
+            case EROFS:
+                return "This disk is read-only.";
+            case ENOSPC:
+                return "This disk has no room for a new folder.";
+            default:
+                return "Cannot create the folder.";
+        }
+    }
+
+    list_directory(files);
+    for (uint16_t i = 0; i < files->count; ++i) {
+        if (!strcmp(files->entries[i].name, name)) {
+            files->selected = i;
+            break;
+        }
+    }
+    return 0;
 }
 
 /** @brief Read a bounded preview and replace control bytes with question marks. */

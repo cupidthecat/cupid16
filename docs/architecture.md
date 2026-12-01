@@ -90,6 +90,8 @@ Keep the approved game port and content separate from first-party OS components.
 
 `Kernel/Input/Mouse/` holds the pointer service, packet decoders, and the BIOS PS/2 and COM2 serial adapters. The scheduler and display syscalls call the pointer service through its header.
 
+`Apps/Desktop/Files/` owns folder listings and filesystem operations. `Apps/Desktop/Controls/` owns text editing state. The desktop routes input and paints the dialog while Files validates names and submits directory changes to the kernel.
+
 Introduce `Drivers/`, `FileSystems/`, `Libraries/`, `Graphics/`, `UI/`, `Desktop/`, `Applications/`, `Utilities/`, `Network/`, `Games/`, `SDK/`, `Resources/`, and `Installed/` as the corresponding components acquire their first maintained code or build inputs.
 
 Document assembly routines with plain semicolon comments. Describe register inputs, stack arguments, and results where the caller needs them. Use Javadoc/Doxygen blocks for C interfaces.

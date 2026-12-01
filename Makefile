@@ -175,7 +175,8 @@ out/%/cupid16.img: out/%/kernel.bin Boot/floppy.asm Include/boot.inc Tools/build
 .SECONDARY:
 .DELETE_ON_ERROR:
 -include $(wildcard out/release/*.d out/debug/*.d out/release/$(KERNEL_MOUSE_DIR)/*.d \
-                    out/debug/$(KERNEL_MOUSE_DIR)/*.d out/sdk/*.d out/apps/*.d out/host/*.d)
+                    out/debug/$(KERNEL_MOUSE_DIR)/*.d out/sdk/*.d out/apps/*.d \
+                    out/apps/Desktop/*.d out/apps/Desktop/*/*.d out/host/*.d)
 
 out/sdk/crt0.o out/sdk/syscalls.o out/sdk/memory.o: out/sdk/%.o: LibC/%.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -213,7 +214,10 @@ out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o: out/apps/fat-%.o: A
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/apps/desktop-main.o out/apps/desktop-files.o: out/apps/desktop-%.o: Apps/Desktop/%.c Makefile SDK/target.mk
+DESKTOP_OBJECTS := out/apps/Desktop/main.o out/apps/Desktop/Files/files.o \
+                   out/apps/Desktop/Controls/text_field.o
+
+$(DESKTOP_OBJECTS): out/apps/%.o: Apps/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -246,7 +250,7 @@ out/apps/sh.elf: out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o out/s
 out/apps/fat.elf: out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
-out/apps/desktop.elf: out/apps/desktop-main.o out/apps/desktop-files.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+out/apps/desktop.elf: $(DESKTOP_OBJECTS) out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
 out/host/video-app.elf: out/host/video-app.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
