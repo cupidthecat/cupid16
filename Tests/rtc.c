@@ -9,12 +9,6 @@
 static unsigned char cmos[128];
 static unsigned rollovers;
 
-/**
- * @brief Supply a register value, optionally crossing midnight during a read.
- *
- * @param[in] index CMOS register selected by the driver.
- * @return Current test register value.
- */
 unsigned rtc_register(unsigned index) {
     if (index == 2 && rollovers) {
         cmos[0] = 0;

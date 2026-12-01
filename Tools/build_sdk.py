@@ -1,0 +1,51 @@
+"""Package the native console SDK from the current checkout."""
+
+import argparse
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile, ZipInfo
+
+
+def build(output, headers):
+    inputs = {
+        "README.md": Path("SDK/README.md"),
+        "Doxyfile": Path("SDK/Doxyfile"),
+        ".clang-format": Path(".clang-format"),
+        "target.mk": Path("SDK/target.mk"),
+        "examples/hello/hello.c": Path("SDK/examples/hello/hello.c"),
+        "examples/hello/Makefile": Path("SDK/examples/hello/Makefile"),
+        "lib/app.ld": Path("Build/app.ld"),
+        "lib/crt0.o": Path("out/sdk/crt0.o"),
+        "lib/libc.a": Path("out/sdk/libc.a"),
+        "tools/build_aout.py": Path("Tools/build_aout.py"),
+    }
+    for header in headers:
+        inputs["include/" + header.relative_to("LibC/include").as_posix()] = header
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        archive = Path(tmp) / "sdk.zip"
+        with ZipFile(archive, "w") as kit:
+            for name, path in sorted(inputs.items()):
+                entry = ZipInfo("cupid16-sdk/" + name)
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
+                data = path.read_bytes()
+                if path.suffix not in (".o", ".a"):
+                    data = data.replace(b"\r\n", b"\n")
+                kit.writestr(entry, data)
+        archive.replace(output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("headers", nargs="+", type=Path)
+    args = parser.parse_args()
+    try:
+        build(args.output, args.headers)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    main()

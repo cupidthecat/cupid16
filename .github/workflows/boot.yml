@@ -17,7 +17,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y gcc nasm python3-venv qemu-system-x86 libgmp10 libmpc3 libmpfr6
+          sudo apt-get install --no-install-recommends -y gcc nasm doxygen python3-venv qemu-system-x86 libgmp10 libmpc3 libmpfr6
       - name: Test both configurations
         run: |
           toolchain="$RUNNER_TEMP/cupid16-ia16"
@@ -27,3 +27,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/cupid16-test"
           "$RUNNER_TEMP/cupid16-test/bin/pip" install -r Tests/requirements.txt
           make -j2 test PYTHON="$RUNNER_TEMP/cupid16-test/bin/python"
+      - name: Build the SDK reference
+        run: |
+          python3 -m zipfile -e out/sdk/cupid16-sdk.zip "$RUNNER_TEMP/sdk-docs"
+          cd "$RUNNER_TEMP/sdk-docs/cupid16-sdk"
+          doxygen Doxyfile
+          test -s docs/html/index.html

@@ -1,0 +1,19 @@
+# Cupid16 console SDK
+
+From the Cupid16 source checkout, run `make sdk` and extract `out/sdk/cupid16-sdk.zip`. Build native 16-bit programs on the host with GNU Make, GCC-IA16, IA16 binutils and Python 3.9 or later. Put `ia16-elf-gcc` and `ia16-elf-ld` on your path, then build the example from the extracted `cupid16-sdk` directory.
+
+```sh
+make -C examples/hello
+```
+
+The guest executable is `examples/hello/hello`. Copy it to a Cupid16 MINIX image as an executable and run it from the native shell. It writes `Hello from Cupid16.` to standard output and exits with status zero. Set `CC16`, `LD16` or `PYTHON` when the tools have different names on your host.
+
+To start an application, copy the example directory, rename `hello.c` and pass the new program name in `APP`. Set `SDK_ROOT` to the extracted SDK directory when building outside the kit.
+
+```sh
+make APP=notes SDK_ROOT="/path/to/cupid16-sdk"
+```
+
+The template compiles for the 80286 small memory model with near cdecl calls. The linker script places code and data in separate segments. The startup object calls `main`, and the packer produces the split-I/D executable. Keep the final ELF file for inspecting symbols on the host.
+
+The headers in `include` document the available calls for files, processes, heap allocation, directories and time. To read their contracts offline, run `doxygen Doxyfile` here and open `docs/html/index.html`.

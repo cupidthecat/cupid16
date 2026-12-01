@@ -1,0 +1,54 @@
+"""Build and run an application from the distributed console SDK."""
+
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+import boot
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
+import build_minix
+import build_sdk
+from audit_cpu import program_code
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for tool in ("make", "cc", "ld", "qemu"):
+        parser.add_argument("--" + tool, required=True)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("images", nargs="+", type=Path)
+    args = parser.parse_args()
+
+    with TemporaryDirectory(prefix="cupid16 sdk ") as tmp:
+        work = Path(tmp)
+        headers = sorted(Path("LibC/include").rglob("*.h"), reverse=True)
+        second = work / "second.zip"
+        build_sdk.build(second, headers)
+        assert second.read_bytes() == args.archive.read_bytes()
+        with ZipFile(args.archive) as archive:
+            archive.extractall(work)
+        kit = work / "cupid16-sdk"
+        project = work / "my application"
+        shutil.copytree(kit / "examples/hello", project)
+        (project / "hello.c").rename(project / "greeting.c")
+        subprocess.run([args.make, "APP=greeting", f"SDK_ROOT={kit}", f"CC16={args.cc}",
+                        f"LD16={args.ld}", f"PYTHON={sys.executable}"], cwd=project, check=True)
+        app = project / "greeting"
+        program_code(app)
+        volume = work / "programs.img"
+        build_minix.build(volume, [], [(app, "/bin/greeting")])
+        for image in args.images:
+            with boot.boot(args.qemu, image, volume) as (serial, _):
+                boot.read_prompt(serial)
+                reply = boot.command(serial, "run /bin/greeting")
+                assert reply == b"run /bin/greeting\r\nHello from Cupid16.\r\nExit 0\r\n" + boot.PROMPT, reply
+    print("The extracted console SDK built a program that ran in both guests.")
+
+
+if __name__ == "__main__":
+    main()
