@@ -1675,6 +1675,46 @@ static enum minix_status empty_directory(struct minix_volume *volume, const stru
 }
 
 /**
+ * @brief Clear one directory record after the volume is marked dirty.
+ *
+ * @param[in,out] volume Mounted volume and its scratch buffer.
+ * @param[in] zone Directory zone containing the record.
+ * @param[in] slot Byte position within the directory.
+ * @return MINIX_OK when the cleared record is on disk, or the I/O error.
+ */
+static enum minix_status clear_entry(struct minix_volume *volume, uint16_t zone, uint32_t slot) {
+    uint16_t offset = (uint16_t)(slot % MINIX_BLOCK_SIZE);
+    enum minix_status status = load_zone(volume, zone);
+
+    if (status != MINIX_OK) {
+        return status;
+    }
+    store_entry(volume->buffer + offset, 0, 0, 0);
+    return flush_sector(volume, zone, offset);
+}
+
+/**
+ * @brief Return a detached inode and its zone tree to the allocation maps.
+ *
+ * @param[in,out] volume Mounted volume during an update.
+ * @param[in] inode Detached inode with its original zone pointers.
+ * @return MINIX_OK on success, or the first write or validation error.
+ */
+static enum minix_status reclaim_inode(struct minix_volume *volume,
+                                       const struct minix_inode *inode) {
+    struct minix_inode empty = {.number = inode->number};
+    enum minix_status status = save_inode(volume, &empty, 1);
+
+    if (status == MINIX_OK) {
+        status = release_inode_zones(volume, inode);
+    }
+    if (status == MINIX_OK) {
+        status = change_bit(volume, INODE_MAP_BLOCK, inode->number, 0);
+    }
+    return status;
+}
+
+/**
  * @brief Removes a directory's parent entry before reclaiming its inode and
  * blocks.
  *
@@ -1690,10 +1730,10 @@ static enum minix_status remove_directory(struct minix_volume *volume, uint16_t 
                                            int (*in_use)(const void *context, uint16_t inode),
                                            const void *context)
 {
-    struct minix_inode parent, child, detached = {0};
+    struct minix_inode parent, child;
     struct minix_name name;
     uint32_t slot;
-    uint16_t number, zone, offset;
+    uint16_t number, zone;
     uint16_t clean = volume->state;
     enum minix_status status = writable(volume);
 
@@ -1736,27 +1776,14 @@ static enum minix_status remove_directory(struct minix_volume *volume, uint16_t 
     volume->open_inode.number = 0;
     status = set_state(volume, clean & ~STATE_CLEAN);
     if (status == MINIX_OK) {
-        status = load_zone(volume, zone);
+        status = clear_entry(volume, zone, slot);
     }
-    if (status != MINIX_OK) {
-        return status;
-    }
-    offset = (uint16_t)(slot % MINIX_BLOCK_SIZE);
-    store_entry(volume->buffer + offset, 0, 0, 0);
-    status = flush_sector(volume, zone, offset);
     if (status == MINIX_OK) {
         --parent.links;
         status = save_inode(volume, &parent, 0);
     }
     if (status == MINIX_OK) {
-        detached.number = number;
-        status = save_inode(volume, &detached, 1);
-    }
-    if (status == MINIX_OK) {
-        status = release_inode_zones(volume, &child);
-    }
-    if (status == MINIX_OK) {
-        status = change_bit(volume, INODE_MAP_BLOCK, number, 0);
+        status = reclaim_inode(volume, &child);
     }
     return status == MINIX_OK ? set_state(volume, clean) : status;
 }
