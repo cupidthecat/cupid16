@@ -114,6 +114,18 @@ show_arena_test:
 .passed:
     mov si, arena_test_pass
     jmp console_print
+
+show_task_test:
+    call task_test
+    test ax, ax
+    jz .passed
+    mov si, task_test_error
+    call console_print
+    call console_decimal
+    jmp console_newline
+.passed:
+    mov si, task_test_pass
+    jmp console_print
 %endif
 
 section .rodata
@@ -125,6 +137,7 @@ commands:
     dw clear_command, screen_clear
 %if DEBUG_BUILD
     dw arena_test_command, show_arena_test
+    dw task_test_command, show_task_test
 %endif
     dw 0
 
@@ -141,6 +154,7 @@ help_text: db "help    List commands", 13, 10
            db "clear   Clear the PC display", 13, 10
 %if DEBUG_BUILD
            db "memtest Run the paragraph allocator tests", 13, 10
+           db "schedtest Run the scheduler tests", 13, 10
 %endif
            db 0
 unknown_command: db "Unknown command. Type help for commands.", 13, 10, 0
@@ -153,6 +167,9 @@ arena_gap_text: db ", largest gap: ", 0
 arena_test_command: db "memtest", 0
 arena_test_error: db "Arena test failed at check ", 0
 arena_test_pass: db "Arena tests passed.", 13, 10, 0
+task_test_command: db "schedtest", 0
+task_test_error: db "Scheduler test failed at check ", 0
+task_test_pass: db "Scheduler tests passed.", 13, 10, 0
 %endif
 erase_character: db 8, ' ', 8, 0
 

@@ -28,12 +28,20 @@ out/%/arena.o: Kernel/arena.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
 
+out/%/task.o: Kernel/task.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+
 out/debug/arena_test.o: Tests/arena.c Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/debug/kernel.elf: out/debug/arena_test.o
-out/%/kernel.elf: out/%/entry.o out/%/arena.o Build/kernel.ld
+out/debug/task_test.o: Tests/task.c Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(TARGET_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
+out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
 
 out/%/kernel.bin: out/%/kernel.elf

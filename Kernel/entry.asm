@@ -8,8 +8,9 @@ section .text.entry progbits alloc exec nowrite align=1
 global entry
 extern __bss_start, __bss_size
 extern kernel_arena, arena_init, arena_available, arena_largest
+extern task_init, task_dispatch, task_finish
 %if DEBUG_BUILD
-extern arena_test
+extern arena_test, task_test
 %endif
 
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -32,6 +33,7 @@ entry:
     mov cx, __bss_size
     rep stosb
     mov [boot_drive], dl
+    call task_init
     call timer_install
     sti
 
@@ -61,9 +63,13 @@ entry:
 section .text
 
 %include "timer.inc"
+%include "task.inc"
 %include "console.inc"
 %include "monitor.inc"
 %include "runtime.inc"
+%if DEBUG_BUILD
+%include "Tests/task_frame.inc"
+%endif
 
 section .rodata
 banner: db "Cupid16 real-mode console", 13, 10, "Type help for commands.", 13, 10, 0
