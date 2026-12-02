@@ -64,4 +64,11 @@ pid_t waitpid(pid_t pid, int *status, int options);
  */
 pid_t wait4(pid_t pid, int *status, int options, void *usage);
 
+/**
+ * @brief End a direct child, close its resources and collect its process slot.
+ * @param[in] pid A positive PID owned by the calling parent.
+ * @return Zero on success or -1 with errno set. ECHILD means no matching child.
+ */
+int terminate_child(pid_t pid);
+
 #endif

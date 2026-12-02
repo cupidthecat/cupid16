@@ -22,7 +22,6 @@ struct file_match {
 /** @brief Place to reopen a parent when a child directory has been searched. */
 struct search_parent {
     off_t position;  ///< Directory stream offset after the child name.
-    uint16_t length; ///< Length of the parent path.
     ino_t inode;     ///< Directory to resume.
     dev_t device;    ///< Device of the open directory.
 };

@@ -161,4 +161,11 @@ _Noreturn void process_replace(const struct exec_image *image);
  */
 _Noreturn void process_exit(uint16_t status);
 
+/**
+ * @brief End a direct child and collect its process slot.
+ * @param[in] pid Child PID.
+ * @return Zero on success or -ECHILD if the caller does not own the child.
+ */
+int16_t process_terminate_child(int16_t pid);
+
 #endif

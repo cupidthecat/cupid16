@@ -169,7 +169,7 @@ static void ascend(struct file_search *search) {
     DIR *next = 0;
     if (search->depth) {
         const struct search_parent *parent = &search->parents[--search->depth];
-        search->length = parent->length;
+        search->length = desktop_parent_length(search->path, search->length);
         search->position = parent->position;
         search->inode = parent->inode;
         search->device = parent->device;
@@ -238,8 +238,8 @@ static void visit(struct file_search *search, const char *name, uint16_t bytes) 
                 DIR *child =
                     place_stream(opendirat(search->directory, name), info.st_ino, info.st_dev, 0);
                 if (child) {
-                    search->parents[search->depth++] = (struct search_parent){
-                        position, search->length, search->inode, search->device};
+                    search->parents[search->depth++] =
+                        (struct search_parent){position, search->inode, search->device};
                     search->length = at + bytes;
                     search->position = 0;
                     search->inode = info.st_ino;

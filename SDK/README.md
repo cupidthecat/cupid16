@@ -40,6 +40,20 @@ Read events with `event_timer_read(&event, 0)` to wait, or pass `EVENT_TIMER_NON
 
 Each process can reserve four timers. Starting another returns `EAGAIN`. Reading a one-shot event frees its slot. `event_timer_cancel(id)` frees the slot and removes any queued event. Cancel the handle before closing or reusing its window. Fork gives the child an empty queue. Exec and exit release the departing image's timers.
 
+## Desktop windows
+
+Include `<desktop.h>` for a windowed application. Build the two programs in `examples/windows` with `make`. Install the executables under `/bin` and their matching registrations under `/usr/share/apps`. A window registration uses version `1`, a menu label, an absolute executable path, `window`, and `-` in place of an extension list. Open the app from Cupid16 → Applications. Its standard input and output carry private desktop replies and requests.
+
+Call `desktop_open` with a caption and initial body dimensions. Each connection can open one main window and one modal child. Give a modal child its main window's handle as the owner. The modal stays above the owner and receives its input until it closes. The user can still switch to another application. Handles are scoped to one connection and expire as soon as the desktop closes their window.
+
+Submit an opaque body with `desktop_present`. The desktop retains the latest complete frame and clips it to the visible body. Fill and label coordinates start at the body's upper left. A rejected presentation keeps the previous frame. The default system font uses six pixels per character cell. The background and commands use the desktop's 16-color palette.
+
+Read events with `desktop_next_event`. The desktop queues focus loss before activation, and activation before input from the activating gesture. An exposure reports the current body size after opening, changing its bounds or revealing it. The retained frame keeps the window painted while the client prepares an update. Tab reaches the active application's controls. The desktop keeps the launcher, window commands and window switching shortcuts.
+
+A primary press in the body captures the pointer until release. Coordinates can leave the window during capture. Escape or loss of focus sends `DESKTOP_CANCEL` and suppresses the eventual release. `DESKTOP_CLOSED` follows any focus loss or capture cancellation for that handle. Closing the owner also closes its modal child first. Each connection holds up to eight events, combining consecutive compatible motion and exposure reports. When a queue fills or a connection stalls with work pending, the desktop removes its windows and collects its process slot.
+
+`terminate_child` in `<sys/wait.h>` lets a parent end and collect one direct child. A different process's PID yields `ECHILD`.
+
 ## Clipboard and drop targets
 
 Include `<sys/clipboard.h>` to publish or read one item of up to 2,048 bytes. Publish with `clipboard_write` and a zero revision to replace the previous snapshot. The kernel keeps its own copy in movable conventional memory. The publishing process can reuse its buffer or exit. The data persists until the next replacement, an explicit clear, or reboot.

@@ -11,6 +11,7 @@
 #include "Files/transfer.h"
 #include "Transfer/files_clipboard.h"
 #include "Windows/bounds.h"
+#include "Windows/clients.h"
 
 #include <errno.h>
 #include <graphics.h>
@@ -83,7 +84,8 @@ enum window_id {
     WINDOW_PREVIEW,
     WINDOW_FIND,
     WINDOW_DOCUMENT,
-    WINDOW_COUNT = WINDOW_DOCUMENT + DESKTOP_DOCUMENT_WINDOWS
+    WINDOW_CLIENT = WINDOW_DOCUMENT + DESKTOP_DOCUMENT_WINDOWS,
+    WINDOW_COUNT = WINDOW_CLIENT + DESKTOP_CLIENT_VIEWS
 };
 
 /** @brief Double-click targets following the file rows in the pointer history. */
@@ -247,6 +249,7 @@ enum transfer_capture {
     CAPTURE_TEXT,   ///< Extend the selection in one document.
     CAPTURE_ENTRY,  ///< A file press that can turn into a drag.
     CAPTURE_DROP,   ///< A file offer with an active drop cursor.
+    CAPTURE_CLIENT, ///< Route the gesture to a client body until release.
     CAPTURE_RELEASE ///< Ignore the eventual release after cancellation.
 };
 
@@ -278,6 +281,28 @@ static struct {
 
 /** @brief Space beside the launcher for keyboard placement instructions. */
 static const struct video_rect placement_hint = {176, 9, 362, 17};
+
+static void set_menu(enum menu_kind kind, uint8_t owner);
+
+/** @brief Return the focused window ID, or WINDOW_COUNT for the bare desktop. */
+static uint8_t top_window(void) {
+    return shown ? stacking[shown - 1u] : WINDOW_COUNT;
+}
+
+/** @brief Test whether a desktop slot holds an application-modal window. */
+static int is_client_modal(unsigned id) {
+    return id >= WINDOW_CLIENT && ((id - WINDOW_CLIENT) & 1u);
+}
+
+/**
+ * @brief Find a client's content rectangle inside its desktop frame.
+ * @param[in] window Outer frame in screen coordinates.
+ * @return Body rectangle with the standard frame and title removed.
+ */
+static struct video_rect client_body(const struct video_rect *window) {
+    return (struct video_rect){window->x + 3, window->y + TITLE_HEIGHT + 2, window->width - 6,
+                               window->height - TITLE_HEIGHT - 5};
+}
 
 /** @brief Return the rectangular footprint of the arrow hot spot. */
 static struct video_rect cursor_bounds(void) {
@@ -348,13 +373,15 @@ static void filename(const struct graphics_canvas *canvas, int16_t x, int16_t y,
 
 /** @brief Return the caption for a window or a minimized icon. */
 static const char *window_title(uint8_t id) {
-    static const char *const titles[WINDOW_COUNT] = {
+    static const char *const titles[WINDOW_DOCUMENT] = {
         [WINDOW_FILES] = "Files",
         [WINDOW_CLOCK] = "Clock",
         [WINDOW_FIND] = "Find Files",
     };
     if (id == WINDOW_FILES && files.trash)
         return "Trash";
+    if (id >= WINDOW_CLIENT)
+        return client_title(id - WINDOW_CLIENT);
     if (id >= WINDOW_DOCUMENT)
         return document_window(id - WINDOW_DOCUMENT)->title;
     return id == WINDOW_PREVIEW ? files.title : titles[id];
@@ -362,7 +389,9 @@ static const char *window_title(uint8_t id) {
 
 /** @brief Return the desktop icon bounds for a minimized window. */
 static struct video_rect minimized_icon(uint8_t id) {
-    return (struct video_rect){18 + id * 88, MINIMIZED_Y, MINIMIZED_WIDTH, MINIMIZED_HEIGHT};
+    return (struct video_rect){18 + (id % WINDOW_CLIENT) * 88,
+                               MINIMIZED_Y - (id / WINDOW_CLIENT) * 35, MINIMIZED_WIDTH,
+                               MINIMIZED_HEIGHT};
 }
 
 /**
@@ -507,6 +536,8 @@ static int menu_enabled(enum menu_kind kind, unsigned row) {
     if (kind == MENU_LAUNCHER && row == LAUNCH_APPLICATIONS)
         return applications.count != 0;
     if (kind == MENU_WINDOW) {
+        if (row == WIN_MINIMIZE && is_client_modal(popup.owner))
+            return 0;
         if (row == WIN_RESTORE)
             return windows[popup.owner].maximized;
         if (row == WIN_MAXIMIZE || row == WIN_MOVE || row == WIN_SIZE)
@@ -1475,9 +1506,16 @@ static int16_t caption_x(int16_t width, enum caption_button button) {
            (button == CAPTION_MINIMIZE ? CAPTION_BUTTON_WIDTH + 3 : 0);
 }
 
-/** @brief Paint a title-bar control with a glyph for its action. */
+/**
+ * @brief Paint a title-bar control with its current state.
+ * @param[in] canvas Window-local drawing area.
+ * @param[in] width Width of the caption frame.
+ * @param[in] button Control to draw.
+ * @param[in] maximized Nonzero for a window showing the restore action.
+ * @param[in] modal Nonzero when minimizing is unavailable.
+ */
 static void paint_caption_button(const struct graphics_canvas *canvas, int16_t width,
-                                 enum caption_button button, uint8_t maximized) {
+                                 enum caption_button button, uint8_t maximized, int modal) {
     int16_t x = caption_x(width, button), y = CAPTION_BUTTON_Y;
     fill(canvas, x, y, CAPTION_BUTTON_WIDTH, CAPTION_BUTTON_HEIGHT, PANEL);
     bevel(canvas, x, y, CAPTION_BUTTON_WIDTH, CAPTION_BUTTON_HEIGHT, LIGHT, INK);
@@ -1485,7 +1523,7 @@ static void paint_caption_button(const struct graphics_canvas *canvas, int16_t w
         fill(canvas, x + 4, y + 5, 8, 1, INK);
         fill(canvas, x + 4, y + 8, 8, 1, INK);
     } else if (button == CAPTION_MINIMIZE) {
-        fill(canvas, x + 6, y + 6, 4, 4, INK);
+        fill(canvas, x + 6, y + 6, 4, 4, modal ? SHADOW : INK);
     } else if (maximized) {
         bevel(canvas, x + 6, y + 3, 7, 6, SHADOW, INK);
         fill(canvas, x + 3, y + 5, 8, 6, PANEL);
@@ -1510,7 +1548,8 @@ static void paint_window(struct graphics_canvas canvas, uint8_t id, int focused)
     bevel(&canvas, 1, 1, window->width - 2, window->height - 2, LIGHT, SHADOW);
     fill(&canvas, 2, 2, window->width - 4, TITLE_HEIGHT - 2, focused ? SHADOW : PANEL);
     for (button = CAPTION_MENU; button < CAPTION_COUNT; ++button)
-        paint_caption_button(&canvas, window->width, button, windows[id].maximized);
+        paint_caption_button(&canvas, window->width, button, windows[id].maximized,
+                             is_client_modal(id));
     fill(&canvas, 2, TITLE_HEIGHT, window->width - 4, 1, SHADOW);
     fill(&canvas, 2, TITLE_HEIGHT + 1, window->width - 4, 1, LIGHT);
     maximum = (title_right - title_left) / FONT_CELL;
@@ -1534,7 +1573,10 @@ static void paint_window(struct graphics_canvas canvas, uint8_t id, int focused)
             paint_search(&canvas, window);
             break;
         default:
-            paint_document(&canvas, window, id - WINDOW_DOCUMENT, focused);
+            if (id >= WINDOW_CLIENT)
+                client_paint(id - WINDOW_CLIENT, canvas, client_body(window));
+            else
+                paint_document(&canvas, window, id - WINDOW_DOCUMENT, focused);
             break;
     }
 }
@@ -1654,8 +1696,53 @@ static void select_icon(int16_t id) {
     }
 }
 
+/**
+ * @brief Notify a client that its content area may need a new presentation.
+ * @param[in] id Visible client window ID.
+ */
+static void expose_client(unsigned id) {
+    struct video_rect body = client_body(&windows[id].area);
+    client_event(id - WINDOW_CLIENT,
+                 (struct desktop_event){.type = DESKTOP_EXPOSE, .w = body.width, .h = body.height});
+}
+
+/**
+ * @brief Announce visibility changes to the clients overlapping a stack change.
+ * @param[in] area Screen rectangle affected by movement or a changed stack.
+ */
+static void expose_damage(struct video_rect area) {
+    for (unsigned at = 0; at < shown; ++at) {
+        unsigned id = stacking[at];
+        struct video_rect hit;
+        if (id >= WINDOW_CLIENT && intersect(windows[id].area, area, &hit))
+            expose_client(id);
+    }
+}
+
+/**
+ * @brief Send focus transitions in loss-then-activation order.
+ * @param[in] previous Window that had focus before the stack changed.
+ */
+static void client_focus(uint8_t previous) {
+    uint8_t next = top_window();
+    if (previous == next)
+        return;
+    if (previous >= WINDOW_CLIENT && previous < WINDOW_COUNT) {
+        if (capture.mode == CAPTURE_CLIENT && capture.source == previous) {
+            client_event(previous - WINDOW_CLIENT, (struct desktop_event){.type = DESKTOP_CANCEL});
+            capture.mode = pointer.buttons & VIDEO_BUTTON_LEFT ? CAPTURE_RELEASE : CAPTURE_NONE;
+        }
+        client_event(previous - WINDOW_CLIENT, (struct desktop_event){.type = DESKTOP_FOCUS});
+    }
+    if (next >= WINDOW_CLIENT && next < WINDOW_COUNT)
+        client_event(next - WINDOW_CLIENT, (struct desktop_event){.type = DESKTOP_FOCUS, .a = 1});
+}
+
 /** @brief Open or raise a native window and invalidate its old and new focus. */
 static void show_window(uint8_t id) {
+    if (id >= WINDOW_CLIENT)
+        id = WINDOW_CLIENT + client_modal(id - WINDOW_CLIENT);
+    uint8_t previous = top_window();
     struct desktop_window *window = &windows[id];
     struct video_rect damage = window->area;
     uint8_t i = 0;
@@ -1685,6 +1772,8 @@ static void show_window(uint8_t id) {
         ++i;
     }
     stacking[shown - 1u] = id;
+    client_focus(previous);
+    expose_damage(window->area);
     redraw(&damage);
 }
 
@@ -1692,7 +1781,15 @@ static void show_window(uint8_t id) {
 static void hide_window(uint8_t minimize, uint8_t discard) {
     uint8_t id = stacking[shown - 1u];
     struct desktop_window *window = &windows[id];
-    if (!minimize && id >= WINDOW_DOCUMENT &&
+    if (id >= WINDOW_CLIENT) {
+        if (!minimize) {
+            client_close(id - WINDOW_CLIENT);
+            return;
+        }
+        if (is_client_modal(id))
+            return;
+    }
+    if (!minimize && id >= WINDOW_DOCUMENT && id < WINDOW_CLIENT &&
         !document_close_window(id - WINDOW_DOCUMENT, discard)) {
         redraw(&window->area);
         return;
@@ -1721,15 +1818,83 @@ static void hide_window(uint8_t minimize, uint8_t discard) {
         title.height = TITLE_HEIGHT;
         redraw(&title);
     }
+    client_focus(id);
+    expose_damage(damage);
     redraw(&damage);
 }
 
 /** @brief Smallest supported width and height for each window body. */
 static const struct video_rect minimum_size[WINDOW_COUNT] = {
-    {.width = 292, .height = 234}, {.width = 172, .height = 100}, {.width = 224, .height = 100},
-    {.width = 408, .height = 234}, {.width = 274, .height = 112}, {.width = 274, .height = 112},
+    {.width = 292, .height = 234},
+    {.width = 172, .height = 100},
+    {.width = 224, .height = 100},
+    {.width = 408, .height = 234},
     {.width = 274, .height = 112},
+    {.width = 274, .height = 112},
+    {.width = 274, .height = 112},
+    [WINDOW_CLIENT] = {.width = 180, .height = 96},
+    [WINDOW_CLIENT + 1] = {.width = 180, .height = 96},
+    [WINDOW_CLIENT + 2] = {.width = 180, .height = 96},
+    [WINDOW_CLIENT + 3] = {.width = 180, .height = 96},
 };
+
+void desktop_client_open(unsigned slot, const struct desktop_window_spec *spec) {
+    unsigned id = WINDOW_CLIENT + slot;
+    const struct video_rect *parent = &windows[id - (slot & 1u)].area;
+    int16_t stagger = slot / 2u;
+    int16_t x = spec->owner ? parent->x + 34 : 84 + stagger * 132;
+    int16_t y = spec->owner ? parent->y + 35 : 110 + stagger * 42;
+    int16_t w = spec->width > SCREEN_WIDTH - 6 ? SCREEN_WIDTH : spec->width + 6;
+    int16_t h = spec->height > SCREEN_HEIGHT - TITLE_HEIGHT - 5 ? SCREEN_HEIGHT
+                                                                : spec->height + TITLE_HEIGHT + 5;
+    memset(&windows[id], 0, sizeof windows[id]);
+    windows[id].area = bound_window((struct video_rect){x, y, w, h}, minimum_size[id]);
+    if (popup.kind != MENU_NONE)
+        set_menu(MENU_NONE, 0);
+    show_window(id);
+}
+
+void desktop_client_remove(unsigned slot) {
+    uint8_t id = WINDOW_CLIENT + slot, previous = top_window();
+    struct desktop_window *window = &windows[id];
+    struct video_rect area = window->minimized ? minimized_icon(id) : window->area;
+    if (selected_icon == id)
+        selected_icon = -1;
+    if (placement.mode != PLACEMENT_IDLE && placement.window == id) {
+        if (placement.outline.width)
+            area = enclosing(area, placement.outline);
+        placement.mode = PLACEMENT_IDLE;
+        placement.outline.width = 0;
+        redraw(&placement_hint);
+    }
+    for (unsigned i = 0; i < shown; ++i)
+        if (stacking[i] == id) {
+            --shown;
+            while (i < shown) {
+                stacking[i] = stacking[i + 1u];
+                ++i;
+            }
+            break;
+        }
+    window->open = window->minimized = 0;
+    if (popup.kind == MENU_RUNNING || (popup.kind == MENU_WINDOW && popup.owner == id))
+        set_menu(MENU_NONE, 0);
+    client_focus(previous);
+    if (shown && previous == id) {
+        struct video_rect title = windows[top_window()].area;
+        title.height = TITLE_HEIGHT;
+        redraw(&title);
+    }
+    expose_damage(area);
+    redraw(&area);
+}
+
+void desktop_client_damage(unsigned slot) {
+    const struct desktop_window *window = &windows[WINDOW_CLIENT + slot];
+    struct video_rect area = client_body(&window->area);
+    if (window->open && !window->minimized)
+        redraw(&area);
+}
 
 /**
  * @brief Move or resize one window and recompose its new and newly exposed areas.
@@ -1742,6 +1907,7 @@ static void place(uint8_t id, struct video_rect proposed) {
     if (same_bounds(previous, next))
         return;
     windows[id].area = next;
+    expose_damage(enclosing(previous, next));
     if (intersect(previous, next, &overlap)) {
         struct video_rect strips[4];
         outside_bounds(previous, overlap, strips);
@@ -1795,7 +1961,6 @@ static void adjust(uint8_t id, uint8_t key) {
     place(id, next);
 }
 
-static void set_menu(enum menu_kind kind, uint8_t owner);
 static void open_file_dialog(enum file_action action);
 
 /**
@@ -2170,6 +2335,8 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
         popup.area.x = clamp(area.x + CAPTION_INSET, 0, SCREEN_WIDTH - popup.area.width);
         popup.area.y = clamp(area.y + TITLE_HEIGHT, 0, SCREEN_HEIGHT - popup.area.height);
         popup.selected = windows[owner].maximized ? WIN_RESTORE : WIN_MINIMIZE;
+        if (!menu_enabled(kind, popup.selected))
+            popup.selected = WIN_CLOSE;
     } else if (kind == MENU_RUNNING) {
         for (uint8_t id = 0; id < WINDOW_COUNT; ++id)
             if (windows[id].open)
@@ -2315,13 +2482,15 @@ static void request_exit(void) {
 
 /** @brief Give Clip Book the display and redraw this session when it closes. */
 static void run_clipbook(void) {
-    if (document_waiting()) {
-        files.message = "Wait for the document operation to finish.";
+    unsigned active = clients_active();
+    if (document_waiting() || active == DESKTOP_CLIENTS) {
+        files.message = active == DESKTOP_CLIENTS ? "Close an application to open Clip Book."
+                                                  : "Wait for the document operation to finish.";
         show_window(WINDOW_FILES);
         redraw(&windows[WINDOW_FILES].area);
         return;
     }
-    document_make_room();
+    document_limit_helpers(DESKTOP_CLIENTS - 1u - active);
     if (video_mode(VIDEO_RESTORE) < 0) {
         failed = 1;
         return;
@@ -2346,6 +2515,23 @@ static void run_clipbook(void) {
 }
 
 /**
+ * @brief Check a registration and start its window connection.
+ * @param[in] app Windowed application selected from the launcher.
+ */
+static void launch_client(const struct document_app *app) {
+    unsigned active = clients_active();
+    char path[CUPID16_PATH_MAX + 1u];
+    if (!document_waiting() && active < DESKTOP_CLIENTS && document_app_path(app, path)) {
+        document_limit_helpers(DESKTOP_CLIENTS - 1u - active);
+        if (clients_start(path, desktop_tick))
+            return;
+    }
+    files.message = "Cannot start this windowed application.";
+    show_window(WINDOW_FILES);
+    redraw(&windows[WINDOW_FILES].area);
+}
+
+/**
  * @brief Run the selected menu command.
  * @param[in] kind Menu that owns the row.
  * @param[in] row Zero-based command index.
@@ -2359,8 +2545,11 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
         show_window(window);
     } else if (kind == MENU_APPLICATIONS || kind == MENU_OPEN_WITH) {
         set_menu(MENU_NONE, 0);
-        launch_document(&applications.apps[row], kind == MENU_OPEN_WITH ? selected_document : 0,
-                        kind == MENU_OPEN_WITH ? &selected_document_info : 0);
+        if (applications.apps[row].policy == DOCUMENT_WINDOWED_APP)
+            launch_client(&applications.apps[row]);
+        else
+            launch_document(&applications.apps[row], kind == MENU_OPEN_WITH ? selected_document : 0,
+                            kind == MENU_OPEN_WITH ? &selected_document_info : 0);
     } else if (kind == MENU_LAUNCHER) {
         if (row == LAUNCH_RUNNING || row == LAUNCH_APPLICATIONS) {
             set_menu(row == LAUNCH_RUNNING ? MENU_RUNNING : MENU_APPLICATIONS, 0);
@@ -2468,6 +2657,18 @@ static void placement_key(const struct video_key *key);
 /** @brief Cancel pointer capture and restore the normal cursor and source selection. */
 static void cancel_capture(void);
 
+/** @brief Raise the next window that can take keyboard focus. */
+static void cycle_windows(void) {
+    for (unsigned at = 0; at + 1u < shown; ++at) {
+        uint8_t id = stacking[at];
+        if (id < WINDOW_CLIENT ||
+            client_modal(id - WINDOW_CLIENT) == (unsigned)(id - WINDOW_CLIENT)) {
+            show_window(id);
+            break;
+        }
+    }
+}
+
 /**
  * @brief Route a key to the active operation, menu, or focused window.
  * @param[in] key BIOS character and scan code.
@@ -2498,7 +2699,7 @@ static void dispatch(const struct video_key *key) {
         open_search();
     } else if (shown && stacking[shown - 1u] == WINDOW_FIND && search_key(key)) {
         return;
-    } else if (key->character == 27) {
+    } else if (key->character == 27 && (!shown || top_window() < WINDOW_CLIENT)) {
         if (files.marked_count && shown && stacking[shown - 1u] == WINDOW_FILES) {
             files.marked_count = 0;
             files.message = 0;
@@ -2529,8 +2730,9 @@ static void dispatch(const struct video_key *key) {
             redraw(&windows[WINDOW_FILES].area);
             files.message = files_clipboard_paste(&files, transfer_canceled);
             redraw(&windows[WINDOW_FILES].area);
-        } else if (key->character == '\t') {
-            show_window(stacking[0]);
+        } else if ((key->character == '\t' && top < WINDOW_CLIENT) ||
+                   (!key->character && key->scan == 0x94)) {
+            cycle_windows();
         } else if (key->character == 23 && top >= WINDOW_DOCUMENT) {
             hide_window(0, 1);
         } else if (!key->character && (key->scan == 0x3d || key->scan == 0x3e)) {
@@ -2549,6 +2751,10 @@ static void dispatch(const struct video_key *key) {
             open_file_dialog(FILE_RENAME);
         } else if (!key->character && key->scan == 0x53 && top == WINDOW_FILES && !files.trash) {
             open_file_dialog(FILE_DELETE);
+        } else if (top >= WINDOW_CLIENT) {
+            client_event(
+                top - WINDOW_CLIENT,
+                (struct desktop_event){.type = DESKTOP_KEY, .a = key->character, .b = key->scan});
         } else if (top >= WINDOW_DOCUMENT) {
             const struct video_rect *area = &windows[top].area;
             if (document_window_key(top - WINDOW_DOCUMENT, key, document_columns(area),
@@ -2852,7 +3058,7 @@ static enum drop_site drop_site(unsigned *index) {
             *index = row;
             return DROP_DIRECTORY;
         }
-    } else if (id >= WINDOW_DOCUMENT && !document_waiting() &&
+    } else if (id >= WINDOW_DOCUMENT && id < WINDOW_CLIENT && !document_waiting() &&
                clipboard_negotiate(CLIPBOARD_FILES, CLIPBOARD_COPY, &accept, 1)) {
         const struct document_view *view = document_window(id - WINDOW_DOCUMENT);
         if (!view->dirty) {
@@ -2920,6 +3126,20 @@ static void point_document(unsigned id, int extend) {
         redraw(area);
 }
 
+/**
+ * @brief Send screen coordinates translated to one application's content area.
+ * @param[in] id Captured or focused client window.
+ * @param[in] changed Button levels that changed in this report.
+ */
+static void point_client(unsigned id, unsigned changed) {
+    struct video_rect area = client_body(&windows[id].area);
+    client_event(id - WINDOW_CLIENT, (struct desktop_event){.type = DESKTOP_POINTER,
+                                                            .x = pointer.x - area.x,
+                                                            .y = pointer.y - area.y,
+                                                            .a = pointer.buttons,
+                                                            .b = changed});
+}
+
 /** @brief Cancel the captured gesture and suppress its eventual primary-button release. */
 static void cancel_capture(void) {
     if (capture.mode == CAPTURE_RELEASE)
@@ -2928,6 +3148,9 @@ static void cancel_capture(void) {
     if (capture.mode == CAPTURE_TEXT) {
         document_cancel_selection(capture.source - WINDOW_DOCUMENT);
         redraw(&windows[capture.source].area);
+    } else if (capture.mode == CAPTURE_CLIENT) {
+        client_event(capture.source - WINDOW_CLIENT,
+                     (struct desktop_event){.type = DESKTOP_CANCEL});
     } else if (capture.mode == CAPTURE_DROP) {
         files.message = "Drag canceled.";
         redraw(&windows[WINDOW_FILES].area);
@@ -2939,9 +3162,12 @@ static void cancel_capture(void) {
 /**
  * @brief Advance a captured selection or file drag regardless of pointer location.
  * @param[in] moved Nonzero when the pointer moved in this report.
+ * @param[in] changed Button levels that changed in this report.
  */
-static void track_capture(int moved) {
+static void track_capture(int moved, unsigned changed) {
     int down = pointer.buttons & VIDEO_BUTTON_LEFT;
+    if (capture.mode == CAPTURE_CLIENT && (moved || changed))
+        point_client(capture.source, changed);
     if (capture.mode == CAPTURE_TEXT && moved)
         point_document(capture.source, 1);
     if (capture.mode == CAPTURE_ENTRY && down && moved) {
@@ -3103,6 +3329,10 @@ static void click_pointer(uint16_t tick) {
         return;
     }
     select_icon(-1);
+    if (id >= WINDOW_CLIENT && client_modal(id - WINDOW_CLIENT) != (unsigned)(id - WINDOW_CLIENT)) {
+        show_window(id);
+        return;
+    }
     if (stacking[shown - 1u] != id)
         show_window(id);
     area = &windows[id].area;
@@ -3115,6 +3345,15 @@ static void click_pointer(uint16_t tick) {
     }
     if (id == WINDOW_FIND) {
         click_search(area, x, y, tick);
+        return;
+    }
+    if (id >= WINDOW_CLIENT) {
+        struct video_rect body = client_body(area);
+        if (pointer_inside(&body)) {
+            capture.mode = CAPTURE_CLIENT;
+            capture.source = id;
+            point_client(id, VIDEO_BUTTON_LEFT);
+        }
         return;
     }
     if (id >= WINDOW_DOCUMENT && x >= DOCUMENT_TEXT_X && x < area->width - DOCUMENT_TEXT_X &&
@@ -3159,6 +3398,7 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
     struct video_rect old = cursor_bounds();
     int visible = pointer.visible;
     uint16_t pressed = event->buttons & ~pointer.buttons;
+    uint16_t changed = event->buttons ^ pointer.buttons;
     int moved;
     pointer.x = clamp(pointer.x + event->dx, 0, SCREEN_WIDTH - 1);
     pointer.y = clamp(pointer.y + event->dy, 0, SCREEN_HEIGHT - 1);
@@ -3189,12 +3429,19 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
     }
     pointer.buttons = event->buttons;
     if (capture.mode != CAPTURE_NONE) {
-        track_capture(moved);
+        track_capture(moved, changed);
     } else if (placement.mode == PLACEMENT_IDLE) {
         if (pressed & VIDEO_BUTTON_LEFT)
             click_pointer(tick);
-        else if (pressed & VIDEO_BUTTON_RIGHT)
+        else if (shown && top_window() >= WINDOW_CLIENT && popup.kind == MENU_NONE &&
+                 !dialog_area.width && (moved || changed)) {
+            uint8_t id = top_window();
+            struct video_rect body = client_body(&windows[id].area);
+            if (pointer_inside(&body))
+                point_client(id, changed);
+        } else if (pressed & VIDEO_BUTTON_RIGHT) {
             mark_at_pointer();
+        }
     }
     if (moved || !visible) {
         struct graphics_canvas canvas;
@@ -3236,7 +3483,7 @@ int main(int argc, char **argv) {
         struct video_key key;
 
         int searching = find.search.state == SEARCH_RUNNING;
-        uint16_t ticks = first_frame || searching || document_waiting() ? 1 : 0;
+        uint16_t ticks = first_frame || searching || document_waiting() || clients_active() ? 1 : 0;
         // The first mixed wait initializes the shared keyboard and mouse controller.
         if (video_wait_event(&event, ticks) < 0) {
             failed = 1;
@@ -3283,6 +3530,7 @@ int main(int argc, char **argv) {
             else if (!window->minimized)
                 redraw(&window->area);
         }
+        clients_step(desktop_tick);
         if (searching && find.search.state == SEARCH_RUNNING && last_search != event.tick &&
             !exit_requested) {
             last_search = event.tick;
@@ -3294,6 +3542,7 @@ int main(int argc, char **argv) {
             }
         }
     }
+    clients_stop();
     document_disconnect(0);
     file_search_stop(&find.search);
     stop_clock();

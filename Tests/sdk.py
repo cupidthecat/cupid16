@@ -1,4 +1,4 @@
-"""Build and run an application from the distributed console SDK."""
+"""Build console and windowed applications from the distributed SDK."""
 
 import argparse
 from pathlib import Path
@@ -41,10 +41,15 @@ def main():
         project = work / "my application"
         shutil.copytree(kit / "examples/hello", project)
         (project / "hello.c").rename(project / "greeting.c")
-        subprocess.run([args.make, "APP=greeting", f"SDK_ROOT={kit}", f"CC16={args.cc}",
-                        f"LD16={args.ld}", f"PYTHON={sys.executable}"], cwd=project, check=True)
+        make = [args.make, f"SDK_ROOT={kit}", f"CC16={args.cc}",
+                f"LD16={args.ld}", f"PYTHON={sys.executable}"]
+        subprocess.run([*make, "APP=greeting"], cwd=project, check=True)
         app = project / "greeting"
         program_code(app)
+        windows = kit / "examples/windows"
+        subprocess.run(make, cwd=windows, check=True)
+        for sample in ("deskcount", "deskpalette"):
+            program_code(windows / sample)
         volume = work / "programs.img"
         build_minix.build(volume, [], [(app, "/bin/greeting")])
         for image in args.images:
@@ -52,7 +57,7 @@ def main():
                 boot.read_prompt(serial)
                 reply = boot.command(serial, "run /bin/greeting")
                 assert reply == b"run /bin/greeting\r\nHello from Cupid16.\r\nExit 0\r\n" + boot.PROMPT, reply
-    print("The extracted console SDK built a program that ran in both guests.")
+    print("The extracted SDK built both window examples and ran its console example in both guests.")
 
 
 if __name__ == "__main__":

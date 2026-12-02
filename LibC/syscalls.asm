@@ -5,6 +5,7 @@ cpu 286
 
 global open, read, write, close, _execve, brk, _sbrk, _lseek, sync, exit, _exit, errno
 global fork, wait4, _getpid
+global terminate_child
 global utime, gettimeofday
 global dup, dup2, pipe, fcntl
 global chdir, _getcwd, _read_directory, _open_directory_at, _lstat_directory_at
@@ -60,6 +61,7 @@ native_call umount, 276, 1
 native_call _read_directory_long, 277, 2
 native_call get_mount, 278, 2
 native_call rename_if_current, 285, 3
+native_call terminate_child, 288, 1
 
 ; F_DUPFD, F_SETFD and F_SETFL take a third word from the cdecl stack.
 fcntl:

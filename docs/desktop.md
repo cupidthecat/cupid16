@@ -82,6 +82,8 @@ Drag across text or press Ctrl+A to select it. Use Ctrl+C to copy, Ctrl+X to cut
 
 Open an installed application from **Cupid16 → Applications**. The Text Editor shortcut opens the same window as the launcher. Choose **Running Applications** to switch between open document windows.
 
+Open **Counter** and **Colors** from Applications to run them in separate processes. Counter uses Tab to select a button and Enter to activate it. Its Reset dialog needs confirmation and accepts Escape to cancel. Colors uses the left and right arrows to change its preview. Use F10 and **Running Applications** to switch between windows with the keyboard. Windowed apps share the available process slots with document helpers.
+
 Click the left title-bar button to open a window's system menu. The two buttons on the right minimize the window and toggle its maximized size. Double-click the title itself to maximize the window or restore its previous bounds. Drag the title to move a normal window or drag a border or corner to resize it. The outline shows where the window will land. Release the button to apply the change, or press Escape while dragging to cancel.
 
 To position a window with the keyboard, press F6 and choose Move or Size. Arrows start at ten pixels per press. Press Space to switch between ten pixels and one pixel. The current step appears beside the launcher. Ctrl+arrow also moves one pixel when the BIOS reports that combination. In Size, the first horizontal arrow picks the left or right edge. The first vertical arrow picks the top or bottom edge. Reverse direction to shrink the same side. Press Enter to apply the outline or Escape to cancel. Restore a maximized window before moving or sizing it.

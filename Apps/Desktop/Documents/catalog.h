@@ -15,7 +15,8 @@
 /** @brief How an application handles another document while it is open. */
 enum document_window_policy {
     DOCUMENT_REUSE_WINDOW, ///< Replace the document in the application's window.
-    DOCUMENT_NEW_WINDOW    ///< Keep a separate window for each open document.
+    DOCUMENT_NEW_WINDOW,   ///< Keep a separate window for each open document.
+    DOCUMENT_WINDOWED_APP  ///< The application creates its own desktop windows.
 };
 
 /** @brief A registration resolved to an installed executable. */

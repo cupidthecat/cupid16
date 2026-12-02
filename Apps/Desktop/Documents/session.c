@@ -5,11 +5,10 @@
 
 #include "session.h"
 
+#include "../Processes/channel.h"
 #include <errno.h>
-#include <fcntl.h>
 #include <string.h>
 #include <sys/video.h>
-#include <sys/wait.h>
 
 #define DOCUMENT_SESSIONS 2u
 #define DOCUMENT_REPLY_TICKS 546u
@@ -17,8 +16,7 @@
 /** @brief A child and the pipe ends retained by the desktop. */
 struct document_session {
     struct document_app app;
-    pid_t child;
-    int outgoing, incoming;
+    struct desktop_channel link;
 };
 
 static struct document_session sessions[DOCUMENT_SESSIONS];
@@ -40,16 +38,7 @@ static struct {
 static void disconnect(struct document_session *session) {
     if (exchange.session == session)
         exchange.session = 0;
-    if (!session->child)
-        return;
-    if (session->outgoing >= 0) {
-        close(session->outgoing);
-        close(session->incoming);
-        session->outgoing = -1;
-        session->incoming = -1;
-    }
-    if (waitpid(session->child, 0, WNOHANG) != 0)
-        session->child = 0;
+    desktop_channel_close(&session->link);
 }
 
 /**
@@ -60,44 +49,9 @@ static void disconnect(struct document_session *session) {
  */
 static int start_session(struct document_session *session, const struct document_app *app) {
     char executable[CUPID16_PATH_MAX + 1u];
-    if (!document_app_path(app, executable))
+    if (!document_app_path(app, executable) || !desktop_channel_open(&session->link, executable))
         return 0;
-    int send[2], receive[2];
-    if (pipe(send) < 0)
-        return 0;
-    if (pipe(receive) < 0) {
-        close(send[0]);
-        close(send[1]);
-        return 0;
-    }
-    pid_t child = -1;
-    if (fcntl(send[1], F_SETFL, O_NONBLOCK) == 0 && fcntl(receive[0], F_SETFL, O_NONBLOCK) == 0 &&
-        fcntl(send[1], F_SETFD, FD_CLOEXEC) == 0 && fcntl(receive[0], F_SETFD, FD_CLOEXEC) == 0)
-        child = fork();
-    if (child == 0) {
-        char *args[] = {executable, 0};
-        close(send[1]);
-        close(receive[0]);
-        if (dup2(send[0], STDIN_FILENO) == STDIN_FILENO &&
-            dup2(receive[1], STDOUT_FILENO) == STDOUT_FILENO) {
-            close(send[0]);
-            close(receive[1]);
-            close(STDERR_FILENO);
-            execve(executable, args, 0);
-        }
-        _exit(127);
-    }
-    close(send[0]);
-    close(receive[1]);
-    if (child < 0) {
-        close(send[1]);
-        close(receive[0]);
-        return 0;
-    }
     session->app = *app;
-    session->child = child;
-    session->outgoing = send[1];
-    session->incoming = receive[0];
     return 1;
 }
 
@@ -110,19 +64,14 @@ static struct document_session *get_session(const struct document_app *app) {
     struct document_session *free_slot = 0;
     for (unsigned slot = 0; slot < DOCUMENT_SESSIONS; ++slot) {
         struct document_session *session = &sessions[slot];
-        if (session->child && waitpid(session->child, 0, WNOHANG) != 0) {
-            if (session->outgoing >= 0) {
-                close(session->outgoing);
-                close(session->incoming);
-            }
-            session->child = 0;
-        }
-        if (session->child && session->outgoing >= 0 && !strcmp(session->app.id, app->id)) {
+        desktop_channel_reap(&session->link);
+        if (session->link.child && session->link.outgoing >= 0 &&
+            !strcmp(session->app.id, app->id)) {
             if (document_same_app(&session->app, app))
                 return session;
             disconnect(session);
         }
-        if (!session->child && !free_slot)
+        if (!session->link.child && !free_slot)
             free_slot = session;
     }
     return free_slot && start_session(free_slot, app) ? free_slot : 0;
@@ -170,7 +119,7 @@ static int send_request(void) {
     for (unsigned part = 0; part < sizeof sizes / sizeof sizes[0]; ++part) {
         while (offset < sizes[part]) {
             ssize_t count =
-                write(exchange.session->outgoing, parts[part] + offset, sizes[part] - offset);
+                write(exchange.session->link.outgoing, parts[part] + offset, sizes[part] - offset);
             if (count <= 0)
                 return count < 0 && errno == EAGAIN ? 0 : -1;
             offset += count;
@@ -210,7 +159,7 @@ static int receive_answer(void) {
             destination = exchange.answer.content + payload;
             remaining = reply->data_bytes - payload;
         }
-        ssize_t count = read(exchange.session->incoming, destination, remaining);
+        ssize_t count = read(exchange.session->link.incoming, destination, remaining);
         if (count <= 0)
             return count < 0 && errno == EAGAIN ? 0 : -1;
         exchange.received += count;
@@ -246,7 +195,7 @@ int document_waiting(void) {
 static void drain_session(struct document_session *session) {
     disconnect(session);
     struct video_event event;
-    for (unsigned i = 0; session->child && i < 8; ++i) {
+    for (unsigned i = 0; session->link.child && i < 8; ++i) {
         if (video_wait_event(&event, 1) < 0)
             break;
         disconnect(session);
@@ -262,7 +211,13 @@ void document_disconnect(const char *id) {
     }
 }
 
-void document_make_room(void) {
-    if (sessions[0].child && sessions[1].child)
-        drain_session(&sessions[0]);
+void document_limit_helpers(unsigned remaining) {
+    unsigned count = (sessions[0].link.child != 0) + (sessions[1].link.child != 0);
+    for (unsigned i = 0; i < DOCUMENT_SESSIONS && count > remaining; ++i) {
+        if (sessions[i].link.child) {
+            drain_session(&sessions[i]);
+            if (!sessions[i].link.child)
+                --count;
+        }
+    }
 }
