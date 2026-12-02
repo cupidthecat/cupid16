@@ -47,7 +47,7 @@ def check_dependencies(tree):
     build(tree, 4)
     changed = {path.as_posix() for path, stamp in objects.items()
                if (out / path).stat().st_mtime_ns != stamp}
-    expected = {"apps/Desktop/Clock/dial.o", "apps/Desktop/main.o", "sdk/memory.o",
+    expected = {"apps/desktop-obj/Clock/dial.o", "apps/desktop-obj/main.o", "sdk/memory.o",
                 "debug/entry.o", "release/entry.o"}
     if changed != expected:
         raise ValueError(f"Unexpected object rebuilds or stale objects: {changed ^ expected}")
