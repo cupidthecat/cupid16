@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from boot import boot, key_event, listen, qmp, read_console, type_keys
 from desktop import ACTIVE, BLACK, BLUE, DESK, PROMPT, RED, WHITE, SerialPointer
-from desktop import expect_file_names, expect_labels, expect_pixels
+from desktop import expect_file_names, expect_labels, expect_pixels, press_key
 from desktop_file_actions import shell
 from build_minix import build
 
@@ -132,10 +132,14 @@ def check(qemu, image, screen):
             match_row(monitor, screen, 4, "note5.txt", f"{base}/alpha", selected=False)
 
             open_find(monitor, screen)
-            enter_query(monitor, screen, "*")
-            type_keys(monitor, "ret", "esc")
+            enter_query(monitor, screen, "unlisted")
+            modified_key(monitor, "ctrl", "d")
+            status(monitor, screen, "Searching...")
+            press_key(monitor, "esc")
             status(monitor, screen, "Search stopped.")
-            type_keys(monitor, "esc", "esc")
+            press_key(monitor, "f3")
+            expect_pixels(monitor, screen, {(200, 86): ACTIVE})
+            press_key(monitor, "esc")
             read_console(serial, PROMPT)
 
 

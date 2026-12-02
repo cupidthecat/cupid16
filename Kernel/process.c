@@ -3,14 +3,17 @@
  * @brief Schedules foreground processes and manages their images and descriptors.
  */
 #include "process.h"
+#include "../LibC/include/errno.h"
+#include "Events/timers.h"
 #include "Input/Mouse/mouse.h"
 #include "arena.h"
+#include "rtc.h"
 #include "syscall.h"
 #include "task.h"
-#include "../LibC/include/errno.h"
 #include <stddef.h>
 
 _Static_assert(sizeof(struct video_event) == 10, "Native display event size");
+_Static_assert(sizeof(struct timer_event) == 8, "Native timer event size");
 
 /**
  * @brief Return immediately when no child has an exit status ready.
@@ -21,12 +24,13 @@ _Static_assert(sizeof(struct video_event) == 10, "Native display event size");
  * @brief Lifecycle of a foreground process slot.
  */
 enum process_state {
-    PROCESS_FREE,      ///< Slot available for reuse.
-    PROCESS_READY,     ///< Eligible to resume.
-    PROCESS_WAITING,   ///< Blocked waiting for a child.
-    PROCESS_PIPE_WAIT, ///< Blocked on pipe I/O.
+    PROCESS_FREE,       ///< Slot available for reuse.
+    PROCESS_READY,      ///< Eligible to resume.
+    PROCESS_WAITING,    ///< Blocked waiting for a child.
+    PROCESS_PIPE_WAIT,  ///< Blocked on pipe I/O.
     PROCESS_INPUT_WAIT, ///< Blocked waiting for display input.
-    PROCESS_ZOMBIE     ///< Exited with a wait status to collect.
+    PROCESS_TIMER_WAIT, ///< Blocked waiting for an owned timer.
+    PROCESS_ZOMBIE      ///< Exited with a wait status to collect.
 };
 
 /**
@@ -57,13 +61,15 @@ struct process {
     struct exec_image image;    ///< Loaded segments and startup bounds.
     struct syscall_state calls; ///< Private descriptor and memory state.
     struct pipe_io pipe_io;     ///< Transfer to retry when a pipe becomes ready.
+    struct timer_queue timers;  ///< Timers and events private to this image.
     enum process_state state;   ///< Scheduling or wait state.
     uint16_t frame;             ///< Saved stack offset within the data segment.
-    int16_t pid,                ///< Positive process identifier.
-    parent,                 ///< Parent process identifier.
-    wait_pid;               ///< Child selector for a blocked wait.
-    uint16_t wait_status,       ///< Near result offset for wait or keyboard input.
-    exit_status;            ///< Encoded status retained after exit.
+    int16_t pid;                ///< Positive process identifier.
+    int16_t parent;             ///< Parent process identifier.
+    int16_t wait_pid;           ///< Child selector for a blocked wait.
+    uint16_t wait_status;       ///< Near result offset for blocked waits.
+    uint16_t exit_status;       ///< Encoded status retained after exit.
+    uint8_t prefer_timer;       ///< Give a timer the next chance after a display event.
 };
 
 /**
@@ -155,9 +161,14 @@ static uint16_t input_mixed;
 /** @brief Tick at the start of a timed display wait and its duration. */
 static uint32_t input_started;
 static uint16_t input_timeout;
+/** @brief Latest uptime tick used to sample pending appointments. */
+static uint32_t rtc_checked;
+/** @brief Nonzero while any process has an appointment awaiting the RTC. */
+static uint8_t rtc_pending;
 
 /** @brief Wake the blocked display owner when an event arrives. */
 static void service_input(void);
+static void service_timers(void);
 
 /**
  * @brief Test whether a slot still owns a running or blocked application.
@@ -261,6 +272,7 @@ static _Noreturn void resume_processes(void)
     unsigned slot;
 
     for (;;) {
+        service_timers();
         service_input();
         if (select_next()) {
             exec_resume();
@@ -310,6 +322,8 @@ static void release_image(struct process *process) {
     struct process *other;
     uint16_t text = process->image.code_segment;
 
+    timer_queue_clear(&process->timers);
+    process->prefer_timer = 0;
     arena_release(&kernel_arena, process->image.data_segment, EXEC_OWNER);
     for (slot = 0; slot < PROCESS_LIMIT; ++slot) {
         other = &processes[slot];
@@ -344,6 +358,7 @@ uint16_t process_run(struct vfs_table *table, const struct exec_image *image, ui
 void process_tick(uint16_t frame)
 {
     processes[current].frame = frame;
+    service_timers();
     service_input();
     select_next();
 }
@@ -486,11 +501,94 @@ static void finish_syscall(struct process *process, int16_t result)
     process->state = PROCESS_READY;
 }
 
-/** @brief Deliver one event using the waiting call's result layout. */
+/**
+ * @brief Copy one queued timer event into its owner's waiting buffer.
+ * @param[in,out] process Timer owner.
+ * @param[in] offset Validated near destination.
+ * @return One for delivery, zero when no event is ready.
+ */
+static int deliver_timer(struct process *process, uint16_t offset) {
+    struct timer_event event;
+    if (!timer_queue_read(&process->timers, &event))
+        return 0;
+    exec_copy_to(process->image.data_segment, offset, &event, sizeof event);
+    return 1;
+}
+
+/**
+ * @brief Advance deadlines and wake processes blocked on timer events.
+ *
+ * The scheduler calls this while dispatching a user frame or waiting in the
+ * kernel. All appointments share one RTC sample at most once per 18 ticks.
+ */
+static void service_timers(void) {
+    uint32_t now = timer_read();
+    int32_t wall;
+    const int32_t *sample = 0;
+    if (rtc_pending && now - rtc_checked >= 18u) {
+        rtc_checked = now;
+        if (!rtc_time(&wall))
+            sample = &wall;
+    }
+    rtc_pending = 0;
+    for (unsigned i = 0; i < PROCESS_LIMIT; ++i) {
+        struct process *process = &processes[i];
+        rtc_pending |= timer_queue_advance(&process->timers, now, sample);
+        if (process->state == PROCESS_TIMER_WAIT && deliver_timer(process, process->wait_status))
+            finish_syscall(process, 1);
+    }
+}
+
+int16_t process_timer_start(uint16_t delay, uint16_t interval) {
+    return timer_queue_start(&processes[current].timers, timer_read(), delay, interval);
+}
+
+int16_t process_timer_at(int32_t when) {
+    int32_t wall;
+    if (when < 0)
+        return -EINVAL;
+    int16_t result = rtc_time(&wall);
+    if (result < 0)
+        return result;
+    result = timer_queue_at(&processes[current].timers, when, timer_read(), wall);
+    if (result > 0 && when > wall)
+        rtc_pending = 1;
+    return result;
+}
+
+int16_t process_timer_cancel(uint16_t id) {
+    return timer_queue_cancel(&processes[current].timers, id);
+}
+
+int16_t process_read_timer(uint16_t offset, uint16_t frame, uint16_t poll) {
+    struct process *process = &processes[current];
+    service_timers();
+    if (deliver_timer(process, offset))
+        return 1;
+    if (poll)
+        return 0;
+    if (!process->timers.used)
+        return -ENOENT;
+    process->frame = frame;
+    process->wait_status = offset;
+    process->state = PROCESS_TIMER_WAIT;
+    resume_processes();
+}
+
+/**
+ * @brief Deliver one event using the waiting call's result layout.
+ * @param[in,out] process Process waiting for input.
+ * @param[in] offset Destination in its data segment.
+ * @param[in] mixed Nonzero for a display event, zero for a keyboard word.
+ * @return One for delivery, zero when nothing is ready.
+ */
 static int deliver_input(struct process *process, uint16_t offset, uint16_t mixed) {
     struct video_event event = {0};
+    struct timer_event timer;
     uint16_t key;
 
+    if (mixed && process->prefer_timer && timer_queue_read(&process->timers, &timer))
+        goto timer_event;
     if (bios_keyboard_poll(&key)) {
         if (!mixed) {
             exec_copy_to(process->image.data_segment, offset, &key, sizeof key);
@@ -501,11 +599,22 @@ static int deliver_input(struct process *process, uint16_t offset, uint16_t mixe
         event.data.key.scan = (uint8_t)(key >> 8);
     } else if (mixed && mouse_poll(&event.data.pointer)) {
         event.type = VIDEO_EVENT_POINTER;
+    } else if (mixed && !process->prefer_timer && timer_queue_read(&process->timers, &timer)) {
+        goto timer_event;
     } else if (input_timeout && timer_read() - input_started >= input_timeout) {
         event.type = VIDEO_EVENT_TIMEOUT;
     } else {
         return 0;
     }
+    if (event.type != VIDEO_EVENT_TIMEOUT)
+        process->prefer_timer = 1;
+    goto copy_event;
+
+timer_event:
+    event.type = VIDEO_EVENT_TIMER;
+    event.data.timer = (struct video_timer_event){timer.id, timer.expirations};
+    process->prefer_timer = 0;
+copy_event:
     event.tick = (uint16_t)timer_read();
     exec_copy_to(process->image.data_segment, offset, &event, sizeof event);
     return 1;
@@ -525,8 +634,10 @@ int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed, uint
     input_timeout = ticks;
     if (ticks)
         input_started = timer_read();
-    if (mixed)
+    if (mixed) {
         mouse_begin();
+        service_timers();
+    }
     if (deliver_input(process, offset, mixed))
         return poll != 0;
     if (poll)

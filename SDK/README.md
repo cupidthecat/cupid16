@@ -32,6 +32,14 @@ Use `fcntl(fd, F_DUPFD, minimum)` to duplicate an open descriptor at or above a 
 
 Pipe endpoints start in blocking mode. Use `fcntl(fd, F_SETFL, O_NONBLOCK)` to make a pipe operation return `EAGAIN` when no bytes can be transferred. `F_GETFL` reports the access mode and the nonblocking setting. All descriptors for the same end share that setting. A large write can return a partial count. A small write still requires room for the whole record.
 
+## Timer events
+
+Include `<sys/event_timer.h>` and use `event_timer_start(delay, interval)` for elapsed time. A tick lasts about 55 ms. An interval of zero fires once. Use `event_timer_at(when)` for a one-shot appointment in UTC seconds since 1970. The kernel checks the RTC about once per second and queues a past appointment immediately.
+
+Read events with `event_timer_read(&event, 0)` to wait, or pass `EVENT_TIMER_NONBLOCK` to return zero when nothing is ready. The event carries the timer handle, its latest expiration tick and the number of expirations since the last read. Repeating timers keep their cadence across delayed reads and tick wraparound. Missed expirations share one event per timer, with the count capped at 65535.
+
+Each process can reserve four timers. Starting another returns `EAGAIN`. Reading a one-shot event frees its slot. `event_timer_cancel(id)` frees the slot and removes any queued event. Cancel the handle before closing or reusing its window. Fork gives the child an empty queue. Exec and exit release the departing image's timers.
+
 ## Desktop document handlers
 
 Install the native executable with execute permission. Add a registration with a unique filename of up to 14 bytes under `/usr/share/apps`. Remove the registration to remove the handler from Files and the launcher. Files reads the registrations when opening a document. The launcher also reloads them when its menu opens.
@@ -62,7 +70,7 @@ Use `opendirat` and `dirlstat` with an open directory stream to resolve a relati
 
 Use `video_poll_key` to check for a queued key during work such as a file copy. It returns one for a key and zero if the keyboard queue is empty. Pointer events stay in their queue.
 
-Use `video_read_event` to wait for either a key or a serial pointer report. The pointer reports relative motion and the current button levels. The event's tick field wraps at 16 bits. Use `video_wait_event` with a tick count to wake on input or on expiry. Check the event type for `VIDEO_EVENT_TIMEOUT` before reading the input fields.
+Use `video_read_event` to wait for a key, a pointer report or an owned timer. The pointer reports relative motion and current button levels. A `VIDEO_EVENT_TIMER` carries the handle and expiration count in `event.data.timer`. The event's tick field is its delivery tick modulo 65536. `video_wait_event` also accepts a timeout in ticks and returns `VIDEO_EVENT_TIMEOUT` when the wait itself expires.
 
 Include `<graphics.h>` to draw in a canvas initialized for the active mode. Set its origin with `graphics_origin` and its screen clip with `graphics_clip`. Use `graphics_fill`, `graphics_line` and `graphics_blit` to draw local rectangles, lines and indexed bitmaps. An image can contain row padding and one transparent palette index.
 

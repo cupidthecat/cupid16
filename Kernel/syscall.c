@@ -6,6 +6,7 @@
 
 #include "syscall.h"
 #include "../LibC/include/fcntl.h"
+#include "../LibC/include/sys/event_timer.h"
 #include "../LibC/include/sys/mount.h"
 #include "Input/Mouse/mouse.h"
 #include "exec.h"
@@ -1893,6 +1894,18 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         exec_copy_to(ds, cx, &info, sizeof info);
         return 1;
     }
+    case 279:
+        return process_timer_start(bx, cx);
+    case 280:
+        return process_timer_at((int32_t)(((uint32_t)cx << 16) | bx));
+    case 281:
+        return process_timer_cancel(bx);
+    case 282:
+        if (cx & ~EVENT_TIMER_NONBLOCK)
+            return -EINVAL;
+        if (!bx || !user_range(ds, bx, sizeof(struct timer_event)))
+            return -EFAULT;
+        return process_read_timer(bx, frame, cx & EVENT_TIMER_NONBLOCK);
     default:
         break;
     }

@@ -41,13 +41,44 @@ void process_tick(uint16_t frame);
  * @brief Read display input or block until an event can be delivered.
  * @param[in] offset Validated near destination in the current process.
  * @param[in] frame Current saved register frame.
- * @param[in] mixed Nonzero for keyboard or pointer events, zero for a keyboard word.
+ * @param[in] mixed Nonzero for display and timer events, zero for a keyboard word.
  * @param[in] ticks Maximum wait for mixed input. Zero waits indefinitely.
  * @param[in] poll Nonzero to return immediately with or without an event.
  * @return Zero for delivery on a waiting call. A poll returns one on delivery or zero if empty.
  */
 int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed, uint16_t ticks,
                            uint16_t poll);
+
+/**
+ * @brief Start a relative timer owned by the current process.
+ * @param[in] delay Ticks before the first deadline.
+ * @param[in] interval Repeat interval, or zero for one shot.
+ * @return Positive handle or negative errno.
+ */
+int16_t process_timer_start(uint16_t delay, uint16_t interval);
+
+/**
+ * @brief Start an appointment on the real-time clock for the current process.
+ * @param[in] when UTC seconds since 1970-01-01.
+ * @return Positive handle or negative errno.
+ */
+int16_t process_timer_at(int32_t when);
+
+/**
+ * @brief Cancel an owned timer and its pending event.
+ * @param[in] id Owner-local timer handle.
+ * @return Zero or negative errno.
+ */
+int16_t process_timer_cancel(uint16_t id);
+
+/**
+ * @brief Read a timer event, optionally blocking the current process.
+ * @param[in] offset Validated near destination for a timer event.
+ * @param[in] frame Current saved register frame.
+ * @param[in] poll Nonzero to return immediately when no event is available.
+ * @return One for delivery, zero for an empty poll, or negative errno.
+ */
+int16_t process_read_timer(uint16_t offset, uint16_t frame, uint16_t poll);
 
 /**
  * @brief Clone the active process and retain its descriptors and text.

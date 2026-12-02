@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from boot import PROMPT as MONITOR
 from boot import boot, listen, read_console, system_entry, system_inode, system_pointers, type_keys
 from desktop import ACTIVE, BLUE, DESK, PROMPT, SerialPointer, expect_file_names, expect_folder_error
-from desktop import expect_labels, expect_pixels
+from desktop import expect_labels, expect_pixels, press_key
 from desktop_file_actions import shell
 from build_minix import build
 
@@ -25,7 +25,7 @@ def start_desktop(serial, monitor, screen, folder):
 
 
 def open_transfer(monitor, screen, name, move=False):
-    type_keys(monitor, "f8")
+    press_key(monitor, "f8")
     expect_pixels(monitor, screen, {(480, 123): BLUE})
     for row in ((8, 7) if move else (8, 7, 6)):
         type_keys(monitor, "up")

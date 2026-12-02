@@ -96,9 +96,16 @@ enum video_event_type {
     VIDEO_EVENT_KEY = 1,     ///< Keyboard character and scan code.
     VIDEO_EVENT_POINTER = 2, ///< Pointer movement or button levels.
     VIDEO_EVENT_TIMEOUT = 3, ///< A timed wait expired with no input pending.
+    VIDEO_EVENT_TIMER = 4,   ///< One or more expirations of an owned timer.
 };
 
-/** @brief Display input or timeout, distinguished by type. */
+/** @brief Timer fields carried by a display event. */
+struct video_timer_event {
+    uint16_t id;          ///< Handle returned when the timer was started.
+    uint16_t expirations; ///< Expirations since the last read, saturated at 65535.
+};
+
+/** @brief Display input, an owned timer, or a wait timeout. */
 struct video_event {
     uint16_t type; ///< A video_event_type value.
     uint16_t tick; ///< Low word of the system tick count at delivery.
@@ -107,6 +114,7 @@ struct video_event {
     union {
         struct video_key key;         ///< Keyboard event.
         struct video_pointer pointer; ///< Relative pointer report.
+        struct video_timer_event timer; ///< Expirations of an owned timer.
     } data;
 };
 
@@ -170,7 +178,7 @@ int video_read_key(struct video_key *key);
 int video_poll_key(struct video_key *key);
 
 /**
- * @brief Wait for a key or pointer event without stopping other processes.
+ * @brief Wait for a key, pointer or owned timer event.
  *
  * The first call enables BIOS PS/2 and COM2 serial pointing devices when
  * available. The devices are released with the display. Keyboard input is
@@ -182,9 +190,9 @@ int video_poll_key(struct video_key *key);
 int video_read_event(struct video_event *event);
 
 /**
- * @brief Wait for display input for up to the given number of timer ticks.
+ * @brief Wait for display input or an owned timer for up to the given number of ticks.
  *
- * @param[out] event Key, pointer report or VIDEO_EVENT_TIMEOUT.
+ * @param[out] event Key, pointer report, timer event or VIDEO_EVENT_TIMEOUT.
  * @param[in] ticks Maximum wait in system ticks (about 18.2 per second).
  *                  Zero waits indefinitely.
  * @return Zero on delivery or -1 with errno set.
