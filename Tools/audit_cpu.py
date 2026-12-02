@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from iced_x86 import CpuidFeature, Decoder, Register
 
-from build_aout import AOUT_HEADER, AOUT_SPLIT_I_D, ELF_HEADER
+from build_aout import AOUT_HEADER, AOUT_SPLIT_I_D, ELF_HEADER, PROGRAM_HEADER
 from build_minix import word_sum
 
 BASELINE = {CpuidFeature.INTEL8086, CpuidFeature.INTEL186, CpuidFeature.INTEL286,
@@ -95,9 +95,32 @@ def boot_code(nasm, work, source, defines, label, installed, origin, spans):
     return total
 
 
+def check_kernel_segments(label, elf, flat):
+    # Both segments use near offset zero at runtime. Their physical addresses
+    # in the ELF describe where the loader finds the bytes in the packed image.
+    header = ELF_HEADER.unpack_from(elf)
+    offset, size, count = header[5], header[9], header[10]
+    if size != PROGRAM_HEADER.size or count != 2 or offset + count * size > len(elf):
+        raise ValueError(f"{label}: expected two kernel load segments")
+    file_end = 0
+    for i, expected_flags in enumerate((5, 6)):
+        kind, start, address, packed, length, resident, flags, _ = PROGRAM_HEADER.unpack_from(
+            elf, offset + i * size)
+        if (kind != 1 or flags != expected_flags or address != 0 or not 0 < length <= resident
+                or packed != ((file_end + 1) & ~1) or start + length > len(elf)
+                or flat[packed:packed + length] != elf[start:start + length]):
+            raise ValueError(f"{label}: invalid kernel segment {i} or packed bytes differ")
+        file_end = packed + length
+    if file_end != len(flat):
+        raise ValueError(f"{label}: unexpected bytes after kernel data")
+
+
 def kernel_build(nasm, directory, work):
     flat = (directory / "kernel.bin").read_bytes()
-    count = elf_code(directory / "kernel.elf", (directory / "kernel.elf").read_bytes(), flat)
+    kernel = directory / "kernel.elf"
+    elf = kernel.read_bytes()
+    count = elf_code(kernel, elf, flat)
+    check_kernel_segments(kernel, elf, flat)
     checksum = word_sum(flat + bytes(len(flat) % 2))
     disk = directory / "cupid16.img"
     with disk.open("rb") as image:

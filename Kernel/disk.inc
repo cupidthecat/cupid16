@@ -43,7 +43,7 @@ disk_transfer:
     floppy_chs
 .addressed:
     mov dl, [volume_drive]
-    push cs
+    push ds
     pop es
     mov bx, [bp + 6]
     mov ax, [bp - 2]
@@ -152,7 +152,7 @@ bios_media_transfer:
     hard_disk_chs media_track, media_cylinder, media_last, .failed
 .addressed:
     mov dl, [bp + 4]
-    push cs
+    push ds
     pop es
     mov bx, [bp + 10]
     mov ax, 0x0201

@@ -34,9 +34,9 @@ serial_mouse_open:
     or al, MOUSE_IRQ_MASK
     out 0x21, al
     mov ax, [es:MOUSE_VECTOR]
-    mov [mouse_saved_irq], ax
+    mov [cs:mouse_saved_irq], ax
     mov ax, [es:MOUSE_VECTOR + 2]
-    mov [mouse_saved_irq + 2], ax
+    mov [cs:mouse_saved_irq + 2], ax
     mov word [es:MOUSE_VECTOR], serial_mouse_irq
     mov [es:MOUSE_VECTOR + 2], cs
 
@@ -139,9 +139,9 @@ serial_mouse_close:
 
     xor ax, ax
     mov es, ax
-    mov ax, [mouse_saved_irq]
+    mov ax, [cs:mouse_saved_irq]
     mov [es:MOUSE_VECTOR], ax
-    mov ax, [mouse_saved_irq + 2]
+    mov ax, [cs:mouse_saved_irq + 2]
     mov [es:MOUSE_VECTOR + 2], ax
     in al, 0x21
     and al, ~MOUSE_IRQ_MASK
@@ -189,7 +189,7 @@ serial_mouse_irq:
     push cx
     push dx
     push ds
-    push cs
+    push word __kernel_ds
     pop ds
     mov dx, MOUSE_IIR
     in al, dx
@@ -237,8 +237,10 @@ serial_mouse_irq:
     pop ax
     jmp far [cs:mouse_saved_irq]
 
+section .irq_vectors progbits alloc noexec align=2
+mouse_saved_irq: dd 0
+
 section .bss
-mouse_saved_irq: resd 1
 mouse_saved_mask: resb 1
 mouse_saved_lcr: resb 1
 mouse_saved_mcr: resb 1

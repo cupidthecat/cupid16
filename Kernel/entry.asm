@@ -9,6 +9,7 @@ section .text.entry progbits alloc exec nowrite align=1
 %include "disk_chs.inc"
 
 global entry, boot_drive
+extern __kernel_ds, __data_source, __data_start, __data_size
 extern __bss_start, __bss_size, __stack_top
 extern kernel_arena, arena_init, arena_available, arena_largest
 extern task_init, task_dispatch, task_finish
@@ -20,16 +21,24 @@ extern __stack_bottom, __stack_words
 
 ; DL holds the BIOS boot drive and DH holds the boot flags. The hard disk
 ; loader also filled the disk record at 0000:0500. Mask interrupts while
-; setting up the stack, clearing BSS and installing the interrupt handlers.
+; setting up the data segment and stack and installing the interrupt handlers.
 ; The console starts after the kernel has initialized the arena.
 entry:
     cli
-    mov ax, cs
+    mov ax, __kernel_ds
     mov ss, ax
     mov sp, __stack_top
-    mov ds, ax
     mov es, ax
+    push cs
+    pop ds
     cld
+    ; The initialized bytes follow the code in the loader's packed image.
+    mov si, __data_source
+    mov di, __data_start
+    mov cx, __data_size
+    rep movsb
+    push es
+    pop ds
     xor ax, ax
     mov di, __bss_start
     mov cx, __bss_size
