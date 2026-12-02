@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import zlib
 
 from build_font import load_font
+from build_sprite import load_sprite
 
 
 TYPES = {
@@ -26,6 +27,8 @@ def payload(kind, source):
     if kind == "font":
         metrics, glyphs = load_font(source)
         return bytes(metrics) + bytes(row for code in sorted(glyphs) for row in glyphs[code])
+    if kind in ("icon", "pointer"):
+        return load_sprite(kind, source)
     return source.read_bytes()
 
 
