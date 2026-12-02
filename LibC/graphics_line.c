@@ -18,20 +18,6 @@ struct line_axis {
     uint16_t swap;   ///< Nonzero when the vertical axis is the major axis.
 };
 
-/** @brief Divide a double-word phase by its nonzero step count. */
-static uint16_t divide_phase(uint32_t phase, uint16_t divisor, uint16_t *remainder) {
-#ifdef __ia16__
-    uint16_t quotient = (uint16_t)phase;
-    uint16_t rest = (uint16_t)(phase >> 16);
-    __asm__ volatile("divw %2" : "+a"(quotient), "+d"(rest) : "rm"(divisor) : "cc");
-    *remainder = rest;
-    return quotient;
-#else
-    *remainder = phase % divisor;
-    return phase / divisor;
-#endif
-}
-
 /** @brief Emit one horizontal or vertical run in physical screen coordinates. */
 static int draw_run(const struct line_axis *axis, int16_t start, int16_t end, int16_t minor,
                     uint16_t color) {
@@ -58,7 +44,7 @@ static int raster_line(const struct line_axis *axis, uint16_t color) {
     if (start != axis->major) {
         uint16_t skipped = (uint16_t)(start - axis->major);
         uint32_t phase = (uint32_t)skipped * axis->rise + error;
-        uint16_t advance = divide_phase(phase, axis->length, &error);
+        uint16_t advance = graphics_divide_phase(phase, axis->length, &error);
         minor += axis->step > 0 ? (int32_t)advance : -(int32_t)advance;
     }
 

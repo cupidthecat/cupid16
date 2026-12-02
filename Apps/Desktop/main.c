@@ -527,14 +527,23 @@ static int16_t scroll_thumb(struct video_rect bar) {
     return files.more ? (first + last) / 2 : last;
 }
 
+/** @brief Paint a filled menu or scrollbar arrow centered on the given column. */
+static void paint_arrow(const struct graphics_canvas *canvas, int16_t x, int16_t top,
+                        int16_t radius, int down, uint16_t ink) {
+    int16_t base = down ? top : top + radius + 1;
+    int16_t spread = down ? radius : radius + 1;
+    struct graphics_point points[] = {
+        {x, down ? top + radius + 1 : top - 1}, {x - spread, base}, {x + spread + 1, base}};
+    if (!failed && graphics_fill_polygon(canvas, points, 3, GRAPHICS_EVEN_ODD, ink) < 0)
+        failed = 1;
+}
+
 /** @brief Paint a scrollbar arrow and indicate when its action is available. */
 static void paint_scroll_arrow(const struct graphics_canvas *canvas, int16_t x, int16_t y, int down,
                                int enabled) {
-    uint16_t ink = enabled ? INK : SHADOW;
     fill(canvas, x, y, FILES_SCROLL_WIDTH, FILES_SCROLL_BUTTON, PANEL);
     bevel(canvas, x, y, FILES_SCROLL_WIDTH, FILES_SCROLL_BUTTON, LIGHT, INK);
-    for (int16_t line = 0; line < 4; ++line)
-        fill(canvas, x + 7 - line, y + (down ? 9 - line : 5 + line), 1 + line * 2, 1, ink);
+    paint_arrow(canvas, x + 7, y + (down ? 6 : 5), 3, down, enabled ? INK : SHADOW);
 }
 
 /** @brief Paint row and page navigation beside the folder viewport. */
@@ -654,8 +663,7 @@ static void paint_file_menu_button(const struct graphics_canvas *canvas, struct 
     fill(canvas, area.x, area.y, area.width, area.height, PANEL);
     bevel(canvas, area.x, area.y, area.width, area.height, LIGHT, INK);
     label(canvas, area.x + 4, area.y + 4, text, INK);
-    for (int16_t line = 0; line < 3; ++line)
-        fill(canvas, area.x + area.width - 11 + line, area.y + 6 + line, 5 - line * 2, 1, INK);
+    paint_arrow(canvas, area.x + area.width - 9, area.y + 6, 2, 1, INK);
 }
 
 /** @brief Draw the current path and the scrollable folder pane. */

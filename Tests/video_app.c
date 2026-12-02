@@ -46,6 +46,29 @@ static int canvas_frame(uint16_t mode) {
            graphics_blit(&canvas, (struct graphics_point){5, 9}, &image) == 0;
 }
 
+/** @brief Draw two nested contours with each fill rule and a separate concave outline. */
+static int polygon_frame(uint16_t mode) {
+    static const struct graphics_point ring[] = {{0, 0}, {42, 0}, {42, 12}, {0, 12}, {0, 0},
+                                                 {8, 3}, {30, 3}, {30, 9},  {8, 9},  {8, 3}};
+    static const struct graphics_point corner[] = {{0, 0}, {6, 0}, {6, 2}, {2, 2}, {2, 6}, {0, 6}};
+    struct graphics_canvas canvas;
+    struct video_rect clip = {127, 121, 37, 10};
+    if (graphics_init(&canvas, mode) < 0)
+        return 0;
+    for (int rule = GRAPHICS_EVEN_ODD; rule <= GRAPHICS_NONZERO; ++rule) {
+        graphics_origin(&canvas, (struct graphics_point){clip.x - 3, 120});
+        if (graphics_clip(&canvas, &clip) < 0 ||
+            graphics_fill_polygon(&canvas, ring, 10, rule, 4) < 0)
+            return 0;
+        clip.x += 50;
+    }
+    graphics_origin(&canvas, (struct graphics_point){230, 120});
+    const struct graphics_point *wrapped = (const struct graphics_point *)(uintptr_t)0xfffeu;
+    return graphics_fill_polygon(&canvas, wrapped, 3, GRAPHICS_EVEN_ODD, 4) == -1 &&
+           errno == EINVAL && graphics_clip(&canvas, 0) == 0 &&
+           graphics_polygon(&canvas, corner, 6, 15) == 0;
+}
+
 /** @brief Draw two clipped font cells across an explicit line break. */
 static int text_frame(uint16_t mode) {
     const struct video_rect clip = {101, 88, 3, 20};
@@ -71,7 +94,7 @@ static int planar_frame(void) {
         fill(-3, 200, 5, 12, 2) || fill(630, 470, 32000, 32000, 14) ||
         fill(32000, 100, 32000, 20, 15))
         return 0;
-    return canvas_frame(VIDEO_PLANAR) && text_frame(VIDEO_PLANAR) &&
+    return canvas_frame(VIDEO_PLANAR) && text_frame(VIDEO_PLANAR) && polygon_frame(VIDEO_PLANAR) &&
            write(STDOUT_FILENO, "planar ready\n", 13) == 13 && read(STDIN_FILENO, &gate, 1) == 1;
 }
 
@@ -88,7 +111,8 @@ static int indexed_frame(void) {
     if (video_write_row(&row, 0) != -1 || errno != EFAULT)
         return 0;
     return canvas_frame(VIDEO_INDEXED) && text_frame(VIDEO_INDEXED) &&
-           write(STDOUT_FILENO, "indexed ready\n", 14) == 14 && read(STDIN_FILENO, &gate, 1) == 1;
+           polygon_frame(VIDEO_INDEXED) && write(STDOUT_FILENO, "indexed ready\n", 14) == 14 &&
+           read(STDIN_FILENO, &gate, 1) == 1;
 }
 
 /** @brief Confirm a background process can run while the owner waits for input. */

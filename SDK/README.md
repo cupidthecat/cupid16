@@ -26,6 +26,8 @@ Use `video_read_event` to wait for either a key or a serial pointer report. The 
 
 Include `<graphics.h>` to draw in a canvas initialized for the active mode. Set its origin with `graphics_origin` and its screen clip with `graphics_clip`. Use `graphics_fill`, `graphics_line` and `graphics_blit` to draw local rectangles, lines and indexed bitmaps. An image can contain row padding and one transparent palette index.
 
+Pass an array of local vertices to `graphics_polygon` for an outline or `graphics_fill_polygon` for a solid shape. Both close the last edge automatically. Use `GRAPHICS_EVEN_ODD` to leave a hole where two loops overlap. With `GRAPHICS_NONZERO`, loops in the same direction keep the overlap filled. Reverse the inner loop to cut a hole. Filled shapes include their top and left edges, so adjacent rectangles can share an edge without painting it twice.
+
 Use `graphics_text` and `graphics_measure_text` with `graphics_default_font` to draw or measure fixed-cell labels. The default font covers printable ASCII. Other bytes use its question mark, and LF starts a new line.
 
 To compile a custom font, use `python tools/build_font.py font.glyphs font.c --symbol menu_font`. The first line gives the width, height, character advance, line advance, first and last byte codes, and replacement byte code in decimal. Each glyph line gives the decimal byte code followed by one hexadecimal value per row. The highest bit within the declared width is the leftmost pixel. See `fonts/console.glyphs` for a complete font.

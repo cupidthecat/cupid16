@@ -59,6 +59,19 @@ def confirm_draw(monitor, path, mode):
     assert sample(102, 90) == sample(101, 99) == sample(103, 99) == sample(102, 105) == single
     assert sample(101, 90) == sample(100, 92) == sample(104, 92) == sample(102, 98) == background
 
+    for offset in (0, 50):
+        for y in range(119, 134):
+            for x in range(123, 168):
+                visible = 127 <= x < 164 and 121 <= y < 131
+                hole = offset == 0 and 132 <= x < 154 and 123 <= y < 129
+                assert sample(x + offset, y) == (accent if visible and not hole else background)
+    for y in range(-1, 8):
+        for x in range(-1, 8):
+            edge = (y == 0 and 0 <= x <= 6 or x == 6 and 0 <= y <= 2
+                    or y == 2 and 2 <= x <= 6 or x == 2 and 2 <= y <= 6
+                    or y == 6 and 0 <= x <= 2 or x == 0 and 0 <= y <= 6)
+            assert sample(230 + x, 120 + y) == (single if edge else background)
+
 
 def check(qemu, image, fixture, screenshot):
     with boot(qemu, image, data_image=fixture) as (serial, monitor):

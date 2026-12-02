@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define WIDTH 23
+#define WIDTH 79
 #define HEIGHT 17
 
 /** @brief Small framebuffer representing the test clip's surroundings. */
@@ -18,9 +18,15 @@ static uint8_t actual[HEIGHT][WIDTH];
 static uint8_t expected[HEIGHT][WIDTH];
 /** @brief Number of device calls made for the current drawing. */
 static unsigned fills, writes;
+/** @brief Return a device error at the next fill when set. */
+static int fail_fill;
 
 int video_fill(const struct video_rect *span, uint16_t color) {
     int x, y;
+    if (fail_fill) {
+        errno = EIO;
+        return -1;
+    }
     assert(span->x >= 0 && span->y >= 0 && span->width > 0 && span->height > 0);
     assert(span->x + span->width <= WIDTH && span->y + span->height <= HEIGHT);
     for (y = span->y; y < span->y + span->height; ++y)
@@ -181,11 +187,101 @@ static void check_text(void) {
     assert(graphics_measure_text(&font, text, sizeof text, &size) == -1 && errno == EINVAL);
 }
 
+/** @brief Count crossings of a ray from one test pixel using exact signed products. */
+static int pixel_winding(const struct graphics_point *points, uint16_t count, int32_t x,
+                         int32_t y) {
+    int winding = 0;
+    for (uint16_t i = 0, j = count - 1u; i < count; j = i++) {
+        struct graphics_point a = points[j], b = points[i];
+        int64_t side = ((int64_t)b.x - a.x) * (y - a.y) - ((int64_t)b.y - a.y) * (x - a.x);
+        if (a.y <= y && y < b.y && side > 0)
+            ++winding;
+        if (b.y <= y && y < a.y && side < 0)
+            --winding;
+    }
+    return winding;
+}
+
+/** @brief Compare both fill rules and the closed outline with independent pixel samplers. */
+static void check_path(const struct graphics_canvas *canvas, const struct graphics_point *points,
+                       uint16_t count) {
+    struct video_rect clip = canvas->clip;
+    for (int rule = GRAPHICS_EVEN_ODD; rule <= GRAPHICS_NONZERO; ++rule) {
+        memset(expected, 0, sizeof expected);
+        for (int y = clip.y; y < clip.y + clip.height; ++y)
+            for (int x = clip.x; x < clip.x + clip.width; ++x) {
+                int winding =
+                    pixel_winding(points, count, x - canvas->origin.x, y - canvas->origin.y);
+                if (rule == GRAPHICS_EVEN_ODD ? winding % 2 != 0 : winding != 0)
+                    expected[y][x] = 7;
+            }
+        memset(actual, 0, sizeof actual);
+        assert(graphics_fill_polygon(canvas, points, count, rule, 7) == 0);
+        assert(!memcmp(expected, actual, sizeof actual));
+    }
+    memset(actual, 0, sizeof actual);
+    memset(expected, 0, sizeof expected);
+    for (uint16_t i = 0, j = count - 1u; i < count; j = i++)
+        sample_line(canvas, points[j], points[i]);
+    assert(graphics_polygon(canvas, points, count, 7) == 0);
+    assert(!memcmp(expected, actual, sizeof actual));
+}
+
+/** @brief Exercise clipping, shared edges, winding multiplicity and the limits of a near path. */
+static void check_polygons(void) {
+    const struct video_rect clip = {3, 1, WIDTH - 5, HEIGHT - 3};
+    const struct graphics_point twice[] = {{-5, -3}, {67, -3}, {67, 14}, {-5, 14},
+                                           {-5, -3}, {67, -3}, {67, 14}, {-5, 14}};
+    const struct graphics_point limits[] = {{INT16_MIN, INT16_MIN},
+                                            {INT16_MAX, INT16_MAX},
+                                            {INT16_MAX, INT16_MIN},
+                                            {INT16_MIN, INT16_MAX}};
+    struct graphics_point points[17];
+    struct graphics_canvas canvas;
+    uint32_t seed = 1234;
+    assert(!graphics_init(&canvas, VIDEO_INDEXED));
+    assert(!graphics_clip(&canvas, &clip));
+    graphics_origin(&canvas, (struct graphics_point){6, 2});
+    check_path(&canvas, NULL, 0);
+    for (uint16_t n = 1; n <= 8; ++n)
+        check_path(&canvas, twice, n);
+    check_path(&canvas, limits, 4);
+    for (unsigned trial = 0; trial < 100; ++trial) {
+        for (unsigned i = 0; i < 17; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            points[i] = (struct graphics_point){(int)((seed >> 24) % 110) - 18,
+                                                (int)((seed >> 16) % 40) - 12};
+        }
+        check_path(&canvas, points, 17);
+    }
+    graphics_origin(&canvas, (struct graphics_point){INT16_MAX, INT16_MAX});
+    check_path(&canvas, limits, 4);
+    graphics_origin(&canvas, (struct graphics_point){INT16_MIN, INT16_MIN});
+    check_path(&canvas, limits, 4);
+    graphics_origin(&canvas, (struct graphics_point){0, 0});
+    fills = 0;
+    assert(graphics_fill_polygon(&canvas, twice, 8, GRAPHICS_EVEN_ODD, 7) == 0 && !fills);
+    assert(graphics_fill_polygon(&canvas, twice, 8, GRAPHICS_NONZERO, 7) == 0 && fills == 13);
+    fail_fill = 1;
+    assert(graphics_fill_polygon(&canvas, twice, 8, GRAPHICS_NONZERO, 7) == -1 && errno == EIO);
+    assert(graphics_polygon(&canvas, twice, 8, 7) == -1 && errno == EIO);
+    fail_fill = 0;
+    fills = 0;
+    assert(graphics_fill_polygon(&canvas, NULL, 3, GRAPHICS_NONZERO, 7) == -1 && errno == EINVAL);
+    assert(graphics_fill_polygon(&canvas, twice, 8, 99, 7) == -1 && errno == EINVAL);
+    assert(graphics_fill_polygon(&canvas, twice, 16384, GRAPHICS_NONZERO, 7) == -1 &&
+           errno == EINVAL);
+    assert(graphics_polygon(&canvas, twice, 8, 256) == -1 && errno == EINVAL && !fills);
+    canvas.clip = (struct video_rect){0, 0, 641, HEIGHT};
+    assert(graphics_fill_polygon(&canvas, limits, 4, GRAPHICS_NONZERO, 7) == -1 && errno == EINVAL);
+}
+
 /** @brief Run host checks without a VGA device. */
 int main(void) {
     check_lines();
     check_bitmaps();
     check_text();
-    puts("Canvas line phase, clip translations and bitmap spans passed.");
+    check_polygons();
+    puts("Clipped lines, polygon coverage, bitmaps and text passed.");
     return 0;
 }
