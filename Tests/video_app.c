@@ -228,12 +228,15 @@ static int keyboard_worker(int read_end) {
 static int keyboard_frame(void) {
     struct video_key key;
     struct video_event event;
+    struct video_key empty = {123, 45};
     int gate[2], status;
     pid_t child;
 
     if (video_read_key(&key) != -1 || errno != EPERM || video_wait_event(&event, 1) != -1 ||
         errno != EPERM || video_mode(VIDEO_PLANAR) || video_wait_event(0, 1) != -1 ||
-        errno != EFAULT || video_read_key(0) != -1 || errno != EFAULT || pipe(gate))
+        errno != EFAULT || video_read_key(0) != -1 || errno != EFAULT || video_poll_key(0) != -1 ||
+        errno != EFAULT || video_poll_key(&empty) || empty.character != 123 || empty.scan != 45 ||
+        pipe(gate))
         return 1;
     child = fork();
     if (child < 0)

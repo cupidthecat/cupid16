@@ -220,6 +220,10 @@ static void list_directory(struct desktop_files *files) {
     load_page(files, 0);
 }
 
+void desktop_files_refresh(struct desktop_files *files) {
+    list_directory(files);
+}
+
 void desktop_files_begin(struct desktop_files *files, const char *path) {
     int error = chdir(path) < 0;
     files->view = FILES_ICONS;

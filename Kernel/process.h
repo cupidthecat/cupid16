@@ -43,9 +43,11 @@ void process_tick(uint16_t frame);
  * @param[in] frame Current saved register frame.
  * @param[in] mixed Nonzero for keyboard or pointer events, zero for a keyboard word.
  * @param[in] ticks Maximum wait for mixed input. Zero waits indefinitely.
- * @return Zero when an event is delivered.
+ * @param[in] poll Nonzero to return immediately with or without an event.
+ * @return Zero for delivery on a waiting call. A poll returns one on delivery or zero if empty.
  */
-int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed, uint16_t ticks);
+int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed, uint16_t ticks,
+                           uint16_t poll);
 
 /**
  * @brief Clone the active process and retain its descriptors and text.

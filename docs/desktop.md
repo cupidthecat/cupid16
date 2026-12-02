@@ -38,6 +38,10 @@ Choose File → Properties to read the entry's name, folder, type, byte count, U
 
 Choose File → Delete or press Delete. The confirmation shows the entry and its parent folder with Cancel focused. To confirm, click Delete or press Tab and then Enter. Files can remove a regular file, a symbolic link or an empty folder. A nonempty folder stays intact. On success, Files reloads the first page. If the disk is read-only or the operation fails, the dialog shows the reason.
 
+Use File → Copy To or File → Move To to transfer the selected entry. Enter an existing destination folder as an absolute path or a path relative to the Files window. The entry keeps its name. If that name already exists at the destination, choose a different folder. Moving uses the current mounted filesystem.
+
+Copy To includes nested folders and preserves symbolic links. Press Escape while copying to stop before the new name appears. Files removes the temporary copy after a cancellation or write failure. If the disk stops accepting writes, the dialog reports that a name starting with `.copy-` may remain in the destination folder.
+
 Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
 
 Click the left title-bar button to open a window's system menu. The two buttons on the right minimize the window and toggle its maximized size. Double-click the title itself to maximize the window or restore its previous bounds. Drag the title to move a normal window or drag a border or corner to resize it. The outline shows where the window will land. Release the button to apply the change, or press Escape while dragging to cancel.

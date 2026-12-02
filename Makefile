@@ -222,7 +222,7 @@ out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o: out/apps/fat-%.o: A
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-DESKTOP_OBJECTS := $(addprefix out/apps/desktop-obj/,main.o Files/files.o Files/dialog.o \
+DESKTOP_OBJECTS := $(addprefix out/apps/desktop-obj/,main.o Files/files.o Files/dialog.o Files/transfer.o \
                     Controls/text_field.o Clock/dial.o Windows/bounds.o)
 
 $(DESKTOP_OBJECTS): out/apps/desktop-obj/%.o: Apps/Desktop/%.c Makefile SDK/target.mk
@@ -344,6 +344,7 @@ test-desktop-release test-desktop-debug: test-desktop-%: out/%/desktop-system.im
 		out/$*/system.img
 	$(PYTHON) Tests/desktop_interaction.py --qemu "$(QEMU)" out/$*/system.img
 	$(PYTHON) Tests/desktop_file_actions.py --qemu "$(QEMU)" out/$*/system.img
+	$(PYTHON) Tests/desktop_file_transfers.py --nasm "$(NASM)" --qemu "$(QEMU)" out/$*/system.img
 
 test-fat: out/release/system.img out/debug/system.img out/release/hard-disk.img out/host/fat-write-test
 	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \
