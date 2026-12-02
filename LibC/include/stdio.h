@@ -12,6 +12,7 @@
  * An existing compatible destination is replaced. Open file descriptions
  * keep referring to their original inodes. A directory placed over another
  * directory requires an empty destination with no open or working references.
+ * Paths on different volumes yield EXDEV.
  *
  * @param[in] source NUL-terminated old pathname.
  * @param[in] destination NUL-terminated new pathname.

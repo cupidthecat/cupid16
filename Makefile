@@ -11,7 +11,7 @@ OBJCOPY16 ?= ia16-elf-objcopy
 READELF16 ?= ia16-elf-readelf
 AR16 ?= ia16-elf-ar
 HOST_CC ?= cc
-NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch fat desktop
+NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch mount umount fat desktop
 NATIVE_BINARIES := $(addprefix out/apps/,$(NATIVE_PROGRAMS))
 SYSTEM_PROGRAMS := $(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app))
 SYSTEM_IMAGE_INPUTS := Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py \
@@ -100,7 +100,7 @@ out/debug/task_test.o: Tests/task.c Makefile SDK/target.mk
 
 KERNEL_OBJECTS = entry.o arena.o task.o $(1) video.o Video/transfer.o $(KERNEL_MOUSE_DIR)/mouse.o \
                  $(KERNEL_MOUSE_DIR)/mouse_packet.o files.o minix.o minix_disk.o minix_path.o \
-                 vfs.o exec.o process.o pipe.o syscall.o tty.o power.o rtc.o
+                 vfs.o Storage/mount.o exec.o process.o pipe.o syscall.o tty.o power.o rtc.o
 
 define link_kernel
 out/$(1)/kernel.elf out/$(1)/kernel.map &: $(addprefix out/$(1)/,$(call KERNEL_OBJECTS,$(2))) Build/kernel.ld
@@ -128,6 +128,10 @@ out/%/minix_path.o: FileSystems/minix_path.c Makefile SDK/target.mk
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/vfs.o: FileSystems/vfs.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/%/Storage/mount.o: Kernel/Storage/mount.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -214,6 +218,11 @@ out/apps/mkdir.o out/apps/rmdir.o: Apps/directory.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) $(DIRECTORY_FLAGS) -MMD -MP -c -o $@ $<
 
+out/apps/umount.o: MOUNT_FLAGS := -DDETACH_VOLUME
+out/apps/mount.o out/apps/umount.o: Apps/mount.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) $(MOUNT_FLAGS) -MMD -MP -c -o $@ $<
+
 out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o: out/apps/sh-%.o: Apps/Shell/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
@@ -249,6 +258,10 @@ out/host/dir-app.o: Tests/dir_app.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
+out/host/mount-app.o: Tests/mount_app.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
 out/host/video-redraw.o: Tests/video_redraw.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
@@ -257,7 +270,7 @@ out/host/video-app.o: Tests/video_app.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf out/host/video-app.elf out/host/video-redraw.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf out/host/mount-app.elf out/host/video-app.elf out/host/video-redraw.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
 sh_objects := out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o
@@ -289,7 +302,7 @@ out/%/manifest.json: $(addprefix out/%/,$(IMAGE_NAMES)) out/%/kernel.bin out/%/k
                      $(NATIVE_BINARIES) $(APP_ELFS) $(APP_MAPS) Tools/build_manifest.py
 	$(PYTHON) Tools/build_manifest.py $@ $(filter-out %.py,$^)
 
-out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout out/host/video-app.aout out/host/video-redraw.aout: %.aout: %.elf Tools/build_aout.py
+out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout out/host/mount-app.aout out/host/video-app.aout out/host/video-redraw.aout: %.aout: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
 out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix_disk.c FileSystems/minix_disk.h FileSystems/minix_path.c FileSystems/minix.h FileSystems/minix_internal.h FileSystems/vfs.c FileSystems/vfs.h Makefile
@@ -321,7 +334,7 @@ out/host/mouse-test: Tests/mouse.c Kernel/$(KERNEL_MOUSE_DIR)/mouse_packet.c \
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Kernel -o $@ $(filter %.c,$^)
 
-AUDIT_PROBES := $(addprefix out/host/,app.aout file-app.aout libc-app.aout pipe-app.aout write-app.aout dir-app.aout video-app.aout video-redraw.aout)
+AUDIT_PROBES := $(addprefix out/host/,app.aout file-app.aout libc-app.aout pipe-app.aout write-app.aout dir-app.aout mount-app.aout video-app.aout video-redraw.aout)
 
 .PHONY: audit
 audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUDIT_PROBES) sdk
@@ -329,8 +342,8 @@ audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUD
 	$(PYTHON) Tools/audit_cpu.py --nasm "$(NASM)" --ar "$(AR16)" --build out/debug --build out/release \
 		--startup out/sdk/crt0.o --library out/sdk/libc.a $(NATIVE_BINARIES) $(AUDIT_PROBES)
 
-.PHONY: test-host test-video test-desktop-release test-desktop-debug test-fat test-boot test-minix test-programs test-sdk
-test: audit test-boot test-minix test-desktop-release test-desktop-debug test-programs test-fat test-video test-sdk test-host
+.PHONY: test-host test-video test-desktop-release test-desktop-debug test-fat test-mounts test-boot test-minix test-programs test-sdk
+test: audit test-boot test-minix test-desktop-release test-desktop-debug test-programs test-fat test-mounts test-video test-sdk test-host
 
 test-host: out/host/rtc-test out/host/graphics-test out/host/mouse-test
 	out/host/rtc-test
@@ -353,6 +366,10 @@ test-desktop-release test-desktop-debug: test-desktop-%: out/%/desktop-system.im
 
 test-fat: out/release/system.img out/debug/system.img out/release/hard-disk.img out/host/fat-write-test
 	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \
+		out/release/system.img out/debug/system.img
+
+test-mounts: out/release/system.img out/debug/system.img out/host/mount-app.aout
+	$(PYTHON) Tests/native_mounts.py --qemu "$(QEMU)" --probe out/host/mount-app.aout \
 		out/release/system.img out/debug/system.img
 
 test-boot test-minix test-programs: system hard-disk debug out/debug/system.img out/debug/hard-disk.img \

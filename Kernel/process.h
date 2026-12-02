@@ -78,10 +78,11 @@ int16_t process_power_status(void);
 /**
  * @brief Checks the working directories of live foreground processes.
  *
- * @param[in] inode Directory inode on the foreground volume.
- * @return Nonzero if a live process uses the directory.
+ * @param[in] volume Native volume slot to check.
+ * @param[in] inode Directory inode, or zero to check the entire volume.
+ * @return Nonzero if a live process has a matching working directory.
  */
-int process_uses_directory(uint16_t inode);
+int process_uses_directory(uint16_t volume, uint16_t inode);
 
 /**
  * @brief Reap a matching child, parking the caller when required.

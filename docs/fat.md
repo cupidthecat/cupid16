@@ -23,4 +23,4 @@ Writing to drive B requires an AT BIOS that reports the diskette change line. Th
 
 After a power loss or a message to check the volume, use a FAT checker before writing again. An interrupted export can leave allocated clusters without a directory entry. FAT16 exports record an incomplete update in the FAT clean flag.
 
-FAT32 writes, VFAT name creation, extended partitions, VFS mounts and FAT file removal are pending.
+FAT32 writes, VFAT name creation, extended partitions, FAT VFS mounts and FAT file removal are pending.

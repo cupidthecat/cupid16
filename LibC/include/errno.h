@@ -61,6 +61,8 @@ extern int errno;
  * @brief The requested new name already exists.
  */
 #define EEXIST 17
+/** @brief A rename or hard link would cross filesystem volumes. */
+#define EXDEV 18
 /**
  * @brief A pathname component or descriptor must name a directory.
  */

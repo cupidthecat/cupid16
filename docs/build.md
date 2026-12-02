@@ -59,6 +59,23 @@ Programs can open regular files and use `read`, `write`, `lseek`, and `close`. T
 
 Run `date` in the native shell to print the hardware clock in UTC. Set the AT clock to UTC in firmware. Native programs can read it with `gettimeofday` or `time`, and use `gmtime` to split a timestamp into calendar fields. The RTC supplies whole seconds. The signed seconds field in `gettimeofday` reaches its limit on January 19, 2038 at 03:14:07 UTC.
 
+### Mount an external MINIX volume
+
+In the native shell, create a mount point and attach a MINIX V1 volume with 30-byte names.
+
+```sh
+mkdir /mnt/data
+mount -r hd1:1 /mnt/data
+ls /mnt/data
+umount /mnt/data
+```
+
+Use `fd1` for a 1.44 MiB diskette in drive B or `hd0:N` or `hd1:N` for a primary MINIX partition. The boot and root drives are reserved. Use `-r` for read-only access. `-w` requests read-write access and is the default. Files can browse the same mount path.
+
+The mount hides the original contents of its directory until it is unmounted. Leave any working directory on the volume and close its open files and nested mounts before running `umount`. You can also unmount by device name, such as `umount fd1`. MINIX commits changes synchronously. Rename and hard links require both paths to be on one volume.
+
+Diskette mounts require a working BIOS media-change signal. On an AMI AT BIOS, unmount the diskette before swapping it. Removing it while mounted makes the old mount inaccessible, including cached files. Unmount the old volume before mounting its replacement. Stock SeaBIOS supports mounting external MINIX hard-disk partitions.
+
 ## Compare full builds
 
 Run `make -j2 distribution` to build the diagnostic, console and desktop images for debug and release, the shared root volume, native programs and the SDK. Each configuration has a `manifest.json` under `out/debug` or `out/release`. File names are relative to `out`. Each entry records the byte length and SHA-256 digest.

@@ -6,7 +6,7 @@
 #ifndef CUPID16_SYSCALL_H
 #define CUPID16_SYSCALL_H
 
-#include "vfs.h"
+#include "Storage/mount.h"
 
 /**
  * @brief Descriptor slots per application, including the standard streams.
@@ -27,7 +27,7 @@ struct app_descriptor {
  */
 struct syscall_state {
     struct app_descriptor descriptors[APP_FD_COUNT]; ///< Bindings indexed by application descriptor.
-    uint16_t cwd;                  ///< Working directory inode.
+    struct mount_location cwd;                       ///< Working directory volume and inode.
     uint16_t data_segment;         ///< Segment allowed for user buffers.
     uint16_t data_extent;          ///< Data allocation size in bytes.
     uint16_t heap_floor;           ///< Lowest permitted program break.
