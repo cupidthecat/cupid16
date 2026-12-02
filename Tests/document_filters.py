@@ -47,6 +47,23 @@ def fixture(rows, bits, top_down):
     return struct.pack("<2sIHHI", b"BM", offset + len(raster), 0, 0, offset) + dib + table + raster
 
 
+def compressed_fixture():
+    """Build a bottom-up RLE8 bitmap, a valid format outside the filter's scope."""
+    data = fixture(ROWS, 8, False)
+    offset = struct.unpack_from("<I", data, 10)[0]
+    header = bytearray(data[:offset])
+    indexes = {15: 0, 2: 1, 4: 2, 1: 3}
+    raster = bytearray()
+    for row in reversed(ROWS):
+        for pixel in row:
+            raster.extend((1, indexes[pixel]))
+        raster.extend((0, 0))
+    raster.extend((0, 1))
+    struct.pack_into("<I", header, 2, offset + len(raster))
+    struct.pack_into("<II", header, 30, 1, len(raster))
+    return header + raster
+
+
 def read_24bit(data):
     """Read each row of a standard 24-bit BMP without using the native code."""
     assert data[:2] == b"BM"
@@ -118,6 +135,13 @@ def check_editor(args, work, image):
         choose(monitor, screen, "Export")
         enter(monitor, screen, "export.bmp")
         dialog(monitor, screen, "Replace existing export?")
+        press_key(monitor, "ret")
+        expect_pixels(monitor, screen, {(142, 182): WHITE})
+        status(monitor, screen, "Exported image")
+        position(monitor, screen, "Pixel 1,0  Hotspot 1,0")
+        choose(monitor, screen, "Export")
+        enter(monitor, screen, "export.bmp")
+        dialog(monitor, screen, "Replace existing export?")
         press_key(monitor, "esc")
         position(monitor, screen, "Pixel 1,0  Hotspot 1,0")
         press_key(monitor, "esc")
@@ -181,9 +205,8 @@ def main():
     with TemporaryDirectory() as location:
         work = Path(location)
         source = fixture(ROWS, 4, True)
-        packed = source[:30] + struct.pack("<I", 2) + source[34:]
         files = []
-        inputs = {"source.dat": source, "trunc.bmp": source[:-1], "packed.bmp": packed,
+        inputs = {"source.dat": source, "trunc.bmp": source[:-1], "packed.bmp": compressed_fixture(),
                   "rgb.bmp": fixture(ROWS, 24, False), "index.bmp": fixture(ROWS, 8, False),
                   "rgba.bmp": fixture(ROWS, 32, True),
                   "mono.bmp": fixture(((0, 15, 0), (15, 0, 15)), 1, False)}
