@@ -32,9 +32,13 @@ static int cursor_visible;
 static const struct {
     const char *label;
     int x, width;
-} toolbar[] = {{"New F5", 24, 66},       {"Open F3", 94, 78},  {"Save F2", 176, 78},
-               {"Save As F6", 258, 102}, {"Size F4", 364, 78}, {"Undo Ctrl+Z", 446, 102},
-               {"Quit Esc", 552, 64}};
+} toolbar[] = {
+    [ACTION_NEW] = {"New F5", 24, 52},        [ACTION_OPEN] = {"Open F3", 80, 57},
+    [ACTION_SAVE] = {"Save F2", 141, 57},     [ACTION_SAVE_AS] = {"Save As F6", 202, 73},
+    [ACTION_IMPORT] = {"Import F7", 279, 68}, [ACTION_EXPORT] = {"Export F8", 351, 68},
+    [ACTION_SIZE] = {"Size F4", 423, 57},     [ACTION_UNDO] = {"Undo ^Z", 484, 64},
+    [ACTION_QUIT] = {"Quit Esc", 552, 64},
+};
 
 /**
  * @brief Fill one rectangle in screen coordinates.
@@ -258,13 +262,22 @@ void editor_draw(const struct editor *editor) {
     editor_draw_controls(editor);
 }
 
-void editor_draw_dialog(const char *title, const struct desktop_text_field *field) {
-    const struct video_rect area = {140, 180, 360, 108};
-    fill(144, 184, 360, 108, GRAY);
+/**
+ * @brief Draw the frame common to all editor dialogs.
+ * @param[in] title NUL-terminated window title.
+ * @param[in] height Window height in screen pixels.
+ */
+static void dialog_frame(const char *title, int height) {
+    const struct video_rect area = {140, 180, 360, height};
+    fill(144, 184, 360, height, GRAY);
     fill(area.x, area.y, area.width, area.height, SILVER);
     frame(area.x, area.y, area.width, area.height, GRAY);
     fill(141, 181, 358, 24, NAVY);
     label(152, 189, title, WHITE);
+}
+
+void editor_draw_dialog(const char *title, const struct desktop_text_field *field) {
+    dialog_frame(title, 108);
     if (field) {
         unsigned first = field->cursor > 40 ? field->cursor - 40 : 0;
         unsigned visible = field->length - first;
@@ -280,6 +293,58 @@ void editor_draw_dialog(const char *title, const struct desktop_text_field *fiel
     }
     button(320, 252, 80, "Enter", 1);
     button(408, 252, 80, "Esc", 0);
+}
+
+/**
+ * @brief Draw a format label or note within the width of the picker.
+ * @param[in] x Starting screen column.
+ * @param[in] y Starting screen row.
+ * @param[in] text NUL-terminated text.
+ * @param[in] color VGA palette index.
+ */
+static void format_label(int x, int y, const char *text, unsigned color) {
+    unsigned count = strlen(text);
+    if (count > 54)
+        count = 54;
+    graphics_text(&screen, &graphics_default_font, (struct graphics_point){x, y}, text, count,
+                  color);
+}
+
+void editor_draw_formats(enum document_format_direction direction, unsigned first,
+                         unsigned current) {
+    dialog_frame(direction == DOCUMENT_IMPORT ? "Import format" : "Export format", 160);
+    fill(152, FORMAT_TOP, 336, FORMAT_ROWS * FORMAT_ROW, WHITE);
+    for (unsigned row = 0; row < FORMAT_ROWS; ++row) {
+        const struct document_filter *filter = editor_format(direction, first + row);
+        if (!filter)
+            break;
+        int y = FORMAT_TOP + row * FORMAT_ROW;
+        int selected = first + row == current;
+        if (selected)
+            fill(152, y, 336, FORMAT_ROW, NAVY);
+        format_label(158, y + 5, filter->label, selected ? WHITE : BLACK);
+    }
+    frame(152, FORMAT_TOP, 336, FORMAT_ROWS * FORMAT_ROW, GRAY);
+    const struct document_filter *filter = editor_format(direction, current);
+    if (filter) {
+        const char *note = direction == DOCUMENT_IMPORT ? filter->import_note : filter->export_note;
+        if (note)
+            format_label(152, 292, note, BLACK);
+    }
+    button(320, FORMAT_BUTTON_Y, 80, "Enter", 1);
+    button(408, FORMAT_BUTTON_Y, 80, "Esc", 0);
+}
+
+void editor_draw_transfer(const char *title, unsigned done, unsigned total) {
+    if (!done) {
+        dialog_frame(title, 92);
+        frame(152, 219, 336, 14, GRAY);
+        label(152, 244, "Esc cancels", BLACK);
+    }
+    unsigned width = total ? 334u * done / total : 0;
+    fill(153, 220, 334, 12, WHITE);
+    if (width)
+        fill(153, 220, width, 12, NAVY);
 }
 
 void editor_hide_cursor(void) {

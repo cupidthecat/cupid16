@@ -23,35 +23,6 @@ static int fail(int code) {
 }
 
 /**
- * @brief Keep the document path usable after the application changes directory.
- *
- * @param[in] path Path to a document.
- * @param[out] result Near buffer of CUPID16_PATH_MAX + 1 bytes.
- * @return Zero on success or -1 with errno set.
- */
-static int absolute_path(const char *path, char *result) {
-    if (!path || !*path)
-        return fail(EINVAL);
-    size_t length = strlen(path), start = 0;
-    if (path[length - 1] == '/')
-        return fail(EINVAL);
-    if (*path != '/') {
-        if (!getcwd(result, CUPID16_PATH_MAX + 1u))
-            return -1;
-        start = strlen(result);
-        if (result[start - 1] != '/') {
-            if (start == CUPID16_PATH_MAX)
-                return fail(ENAMETOOLONG);
-            result[start++] = '/';
-        }
-    }
-    if (length > CUPID16_PATH_MAX - start)
-        return fail(ENAMETOOLONG);
-    memcpy(result + start, path, length + 1);
-    return 0;
-}
-
-/**
  * @brief Read the saved index or reserve state for an unused destination.
  *
  * @param[in] path Existing or new pathname.
@@ -60,7 +31,7 @@ static int absolute_path(const char *path, char *result) {
  */
 static struct document_store *open_store(const char *path, int create) {
     char absolute[CUPID16_PATH_MAX + 1u];
-    if (absolute_path(path, absolute) < 0)
+    if (document_absolute_path(path, absolute) < 0)
         return 0;
 
     struct stat named;

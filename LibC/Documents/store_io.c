@@ -6,13 +6,9 @@
 #include "store_internal.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-
-/** @brief Process-local serial for exclusive temporary files. */
-static uint16_t temporary_serial;
 
 /**
  * @brief Read a little-endian word from serialized bytes.
@@ -57,30 +53,6 @@ static void set_longword(uint8_t *data, uint32_t value) {
 }
 
 /**
- * @brief Transfer all requested bytes, including across short transfers.
- *
- * @param[in] fd Seekable descriptor at the start of the transfer.
- * @param[in,out] buffer Near destination for reads or source for writes.
- * @param[in] bytes Number of bytes to transfer.
- * @param[in] write_data Nonzero to write, zero to read.
- * @return Zero on success or -1 with errno set, including unexpected EOF.
- */
-static int transfer(int fd, void *buffer, uint16_t bytes, int write_data) {
-    uint8_t *next = buffer;
-    while (bytes) {
-        ssize_t count = write_data ? write(fd, next, bytes) : read(fd, next, bytes);
-        if (count <= 0) {
-            if (!count)
-                errno = write_data ? EIO : EINVAL;
-            return -1;
-        }
-        next += count;
-        bytes -= count;
-    }
-    return 0;
-}
-
-/**
  * @brief Serialize an index record for the replacement file.
  *
  * @param[in] entry The working version of a block.
@@ -103,7 +75,7 @@ int store_read_index(struct document_store *store, off_t length) {
         errno = EINVAL;
         return -1;
     }
-    if (transfer(store->source, header, sizeof header, 0) < 0)
+    if (document_read_exact(store->source, header, sizeof header) < 0)
         return -1;
 
     uint16_t count = word(header + 6), previous = 0;
@@ -113,7 +85,7 @@ int store_read_index(struct document_store *store, off_t length) {
         count > DOCUMENT_BLOCK_LIMIT || offset > (uint32_t)length)
         goto invalid;
     for (unsigned i = 0; i < count; ++i) {
-        if (transfer(store->source, record, sizeof record, 0) < 0)
+        if (document_read_exact(store->source, record, sizeof record) < 0)
             return -1;
         uint16_t id = word(record), bytes = word(record + 2);
         if (id <= previous || !bytes || bytes > DOCUMENT_BLOCK_BYTES ||
@@ -134,79 +106,11 @@ invalid:
     return -1;
 }
 
-/**
- * @brief Locate the final component of a normalized absolute pathname.
- *
- * @param[in] path Absolute pathname with a final component.
- * @return Offset of the component from the beginning of path.
- */
-static unsigned leaf_offset(const char *path) {
-    const char *leaf = path, *slash;
-    while ((slash = strchr(leaf, '/')))
-        leaf = slash + 1;
-    return leaf - path;
-}
-
-/**
- * @brief Write four hexadecimal digits for a short filename.
- *
- * @param[out] name Four writable character positions.
- * @param[in] value Word to encode.
- */
-static void hexword(char *name, uint16_t value) {
-    static const char digits[] = "0123456789abcdef";
-    for (unsigned i = 4; i; --i) {
-        name[i - 1u] = digits[value & 15u];
-        value >>= 4;
-    }
-}
-
-/**
- * @brief Open an exclusive sibling file for staging or the replacement.
- *
- * @param[in] store Open store.
- * @param[in] kind Temporary name discriminator.
- * @param[in] mode Permission bits for creation.
- * @param[out] path Buffer with space for CUPID16_PATH_MAX plus the terminator.
- * @return Open read/write descriptor or -1 with errno set.
- */
-static int temporary_file(const struct document_store *store, char kind, mode_t mode, char *path) {
-    unsigned prefix = leaf_offset(store->path);
-    if (prefix + STORE_TEMP_BYTES > CUPID16_PATH_MAX + 1u) {
-        errno = ENAMETOOLONG;
-        return -1;
-    }
-    memcpy(path, store->path, prefix);
-    char *leaf = path + prefix;
-    memcpy(leaf, ".ds00000000", STORE_TEMP_BYTES);
-    leaf[2] = kind;
-    hexword(leaf + 3, (uint16_t)getpid());
-    for (unsigned slot = 0; slot < 256; ++slot) {
-        hexword(leaf + 7, ++temporary_serial);
-        if (!strcmp(path, store->path))
-            continue;
-        int fd = open(path, O_RDWR | O_CREAT | O_EXCL, mode);
-        if (fd >= 0) {
-            if (fcntl(fd, F_SETFD, FD_CLOEXEC) == 0)
-                return fd;
-            int error = errno;
-            close(fd);
-            unlink(path);
-            errno = error;
-            return -1;
-        }
-        if (errno != EEXIST)
-            return -1;
-    }
-    errno = EEXIST;
-    return -1;
-}
-
 int store_clear_stage(struct document_store *store) {
     if (store->stage < 0)
         return 0;
     char path[CUPID16_PATH_MAX + 1u];
-    unsigned prefix = leaf_offset(store->path);
+    unsigned prefix = document_leaf_offset(store->path);
     memcpy(path, store->path, prefix);
     memcpy(path + prefix, store->stage_leaf, sizeof store->stage_leaf);
     int error = unlink(path) < 0 ? errno : 0;
@@ -225,17 +129,17 @@ int store_stage(struct document_store *store, const void *data, uint16_t bytes,
                 struct resource_range *range) {
     if (store->stage < 0) {
         char path[CUPID16_PATH_MAX + 1u];
-        store->stage = temporary_file(store, 's', 0600, path);
+        store->stage = document_temporary(store->path, 's', 0600, path);
         if (store->stage < 0)
             return -1;
-        memcpy(store->stage_leaf, path + leaf_offset(path), sizeof store->stage_leaf);
+        memcpy(store->stage_leaf, path + document_leaf_offset(path), sizeof store->stage_leaf);
     }
     if (store->stage_end > INT32_MAX - (off_t)bytes) {
         errno = EFBIG;
         return -1;
     }
     if (lseek(store->stage, store->stage_end, SEEK_SET) < 0 ||
-        transfer(store->stage, (void *)data, bytes, 1) < 0)
+        document_write_all(store->stage, data, bytes) < 0)
         return -1;
     uint32_t crc = crc32_update(UINT32_MAX, data, bytes) ^ UINT32_MAX;
     *range = (struct resource_range){store->stage_end, crc, bytes | STORE_STAGED};
@@ -272,7 +176,7 @@ static int write_index(const struct document_store *store, int fd) {
     }
     uint32_t crc = crc32_update(UINT32_MAX, index + STORE_HEADER_BYTES, bytes);
     set_longword(index + 8, crc ^ UINT32_MAX);
-    return transfer(fd, index, STORE_HEADER_BYTES + bytes, 1);
+    return document_write_all(fd, index, STORE_HEADER_BYTES + bytes);
 }
 
 /**
@@ -291,7 +195,8 @@ static int copy_view(int fd, const struct resource_view *view, uint32_t position
         unsigned limit = sizeof buffer - ((position + offset) % sizeof buffer);
         if (bytes > limit)
             bytes = limit;
-        if (resource_copy(view, offset, buffer, bytes) < 0 || transfer(fd, buffer, bytes, 1) < 0)
+        if (resource_copy(view, offset, buffer, bytes) < 0 ||
+            document_write_all(fd, buffer, bytes) < 0)
             return -1;
         offset += bytes;
     }
@@ -360,7 +265,7 @@ static int write_snapshot(const struct document_store *store, int fd, document_p
 
 int store_publish(struct document_store *store, document_progress progress, void *context) {
     char temporary[CUPID16_PATH_MAX + 1u];
-    int replacement = temporary_file(store, 'c', store->mode, temporary);
+    int replacement = document_temporary(store->path, 'c', store->mode, temporary);
     if (replacement < 0)
         return -1;
     int result = write_snapshot(store, replacement, progress, context);

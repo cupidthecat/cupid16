@@ -6,13 +6,13 @@
 #define CUPID16_DOCUMENT_STORE_INTERNAL_H
 
 #include "../../Include/resource_wire.h"
+#include "file_io.h"
 #include <document_store.h>
 #include <sys/types.h>
 
 #define STORE_HEADER_BYTES 16u ///< C16D fixed header size.
 #define STORE_RECORD_BYTES 12u ///< C16D serialized index entry size.
 #define STORE_STAGED 0x8000u   ///< A working block resides in the staging file.
-#define STORE_TEMP_BYTES 12u   ///< Temporary leaf bytes including the terminator.
 
 _Static_assert(DOCUMENT_BLOCK_BYTES < STORE_STAGED, "The staging flag must fit outside the length");
 
@@ -41,7 +41,7 @@ struct document_store {
     uint8_t next_slot;                                ///< Next eviction candidate.
     uint8_t changed;                                  ///< Working document is unsaved.
     uint8_t publishing;                               ///< Save or progress callback is active.
-    char stage_leaf[STORE_TEMP_BYTES];                ///< Name of the staging file, if any.
+    char stage_leaf[DOCUMENT_TEMP_BYTES];             ///< Name of the staging file, if any.
     char path[];                                      ///< Absolute destination pathname.
 };
 

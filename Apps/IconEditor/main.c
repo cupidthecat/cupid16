@@ -4,19 +4,26 @@
  */
 #include "editor.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define UNDO_DEPTH 8 ///< Maximum number of image states retained for undo.
 
 /** @brief Active modal prompt, with text entry prompts grouped first. */
 enum dialog_kind {
-    DIALOG_NONE,    ///< The editor accepts normal grid input.
-    DIALOG_OPEN,    ///< Enter a pathname to open.
-    DIALOG_SAVE,    ///< Enter a save destination.
-    DIALOG_SIZE,    ///< Enter new dimensions.
-    DIALOG_DISCARD, ///< Confirm leaving a modified image.
-    DIALOG_REPLACE  ///< Confirm overwriting the selected file.
+    DIALOG_NONE,          ///< The editor accepts normal grid input.
+    DIALOG_OPEN,          ///< Enter a pathname to open.
+    DIALOG_SAVE,          ///< Enter a save destination.
+    DIALOG_SIZE,          ///< Enter new dimensions.
+    DIALOG_IMPORT,        ///< Enter the path to import.
+    DIALOG_EXPORT,        ///< Enter the destination path for the conversion.
+    DIALOG_DISCARD,       ///< Confirm leaving a modified image.
+    DIALOG_REPLACE,       ///< Confirm overwriting a native image.
+    DIALOG_IMPORT_FORMAT, ///< List the registered import formats.
+    DIALOG_EXPORT_FORMAT, ///< List the registered export formats.
+    DIALOG_EXPORT_REPLACE ///< Confirm overwriting a conversion destination.
 };
 
 static struct editor editor;
@@ -26,6 +33,10 @@ static char path[CUPID16_PATH_MAX + 1], input[CUPID16_PATH_MAX + 1];
 static struct desktop_text_field field;
 static enum dialog_kind dialog;
 static enum edit_action pending;
+static unsigned format_first, format_index;
+static const struct document_filter *format;
+static int export_target = -1;
+static int needs_native_save;
 static int running = 1, mouse_x = 320, mouse_y = 240, left_down;
 static int drawing, stroke_saved, stroke_mask;
 
@@ -35,7 +46,7 @@ static int drawing, stroke_saved, stroke_mask;
  * @return Nonzero if the editable document has changed.
  */
 static int modified(void) {
-    return !editor_equal(&editor.image, &saved);
+    return needs_native_save || !editor_equal(&editor.image, &saved);
 }
 
 /**
@@ -76,6 +87,7 @@ static void opened(const char *name) {
     editor.path = *path ? path : "Untitled";
     editor.x = editor.y = 0;
     undo_first = undo_count = 0;
+    needs_native_save = 0;
     saved = editor.image;
     clamp_selection();
     status(NULL);
@@ -254,15 +266,38 @@ static int usable_path(const char *name) {
     return *name && strlen(name) <= CUPID16_PATH_MAX;
 }
 
+/**
+ * @brief Check whether the picker is showing its format list.
+ * @return Nonzero when a format list owns input.
+ */
+static int choosing_format(void) {
+    return dialog == DIALOG_IMPORT_FORMAT || dialog == DIALOG_EXPORT_FORMAT;
+}
+
+/**
+ * @brief Choose the registry direction of the format list currently on screen.
+ * @return DOCUMENT_IMPORT or DOCUMENT_EXPORT.
+ */
+static enum document_format_direction format_direction(void) {
+    return dialog == DIALOG_IMPORT_FORMAT ? DOCUMENT_IMPORT : DOCUMENT_EXPORT;
+}
+
 /** @brief Draw the current modal prompt and its input field when present. */
 static void draw_dialog(void) {
-    static const char *titles[] = {"",
-                                   "Open image",
-                                   "Save image",
-                                   "Image size (width x height)",
-                                   "Discard unsaved changes?",
-                                   "Replace existing file?"};
-    editor_draw_dialog(titles[dialog], dialog <= DIALOG_SIZE ? &field : NULL);
+    static const char *const titles[] = {
+        [DIALOG_OPEN] = "Open image",
+        [DIALOG_SAVE] = "Save image",
+        [DIALOG_SIZE] = "Image size (width x height)",
+        [DIALOG_IMPORT] = "Import image",
+        [DIALOG_EXPORT] = "Export image",
+        [DIALOG_DISCARD] = "Discard unsaved changes?",
+        [DIALOG_REPLACE] = "Replace existing file?",
+        [DIALOG_EXPORT_REPLACE] = "Replace existing export?",
+    };
+    if (choosing_format())
+        editor_draw_formats(format_direction(), format_first, format_index);
+    else
+        editor_draw_dialog(titles[dialog], dialog <= DIALOG_EXPORT ? &field : NULL);
 }
 
 /**
@@ -292,12 +327,182 @@ static void save(const char *name, int replace) {
             memcpy(path, name, strlen(name) + 1);
         editor.path = path;
         saved = editor.image;
+        needs_native_save = 0;
         status("Saved");
     } else if (errno == EEXIST && !replace) {
         prompt(DIALOG_REPLACE, NULL);
     } else {
         status("Could not save image");
     }
+}
+
+/**
+ * @brief Change the selected format, scrolling when it moves beyond the visible rows.
+ * @param[in] index Requested ordinal in the current format list.
+ */
+static void select_format(unsigned index) {
+    if (!editor_format(format_direction(), index))
+        return;
+    format_index = index;
+    if (index < format_first)
+        format_first = index;
+    if (index >= format_first + FORMAT_ROWS)
+        format_first = index - FORMAT_ROWS + 1u;
+    draw_dialog();
+}
+
+/**
+ * @brief Pick a default export name based on the current editable file.
+ * @param[out] name Buffer of CUPID16_PATH_MAX + 1 bytes.
+ */
+static void export_name(char *name) {
+    const char *base = *path ? path : "untitled";
+    const char *suffix = base + strlen(base);
+    for (const char *at = editor_leaf(base); *at; ++at)
+        if (*at == '.')
+            suffix = at;
+    unsigned stem = suffix - base, extension = strlen(format->extension);
+    if (stem == 0 || stem + extension > CUPID16_PATH_MAX) {
+        base = "untitled";
+        stem = strlen(base);
+    }
+    memcpy(name, base, stem);
+    memcpy(name + stem, format->extension, extension + 1u);
+}
+
+/**
+ * @brief Check the export extension without treating case as significant.
+ * @return Nonzero if the entered file name has the selected extension.
+ */
+static int export_extension(void) {
+    const char *leaf = editor_leaf(input);
+    unsigned length = strlen(leaf), suffix = strlen(format->extension);
+    if (length <= suffix)
+        return 0;
+    leaf += length - suffix;
+    for (unsigned i = 0; i < suffix; ++i) {
+        unsigned ch = leaf[i];
+        if (ch >= 'A' && ch <= 'Z')
+            ch += 'a' - 'A';
+        if (ch != (unsigned)format->extension[i])
+            return 0;
+    }
+    return 1;
+}
+
+/**
+ * @brief Show a conversion or destination error in the status bar.
+ * @param[in] writing Nonzero when exporting.
+ */
+static void conversion_error(int writing) {
+    switch (errno) {
+        case ENOSYS:
+            status("Unsupported image format");
+            break;
+        case EINVAL:
+            status(writing ? "Choose a regular file" : "Invalid or truncated image");
+            break;
+        case ERANGE:
+            status("Use dimensions from 1 to 32");
+            break;
+        case ENOSPC:
+            status("Disk is full");
+            break;
+        case ENOENT:
+            status("File or folder not found");
+            break;
+        case EROFS:
+            status("Disk is read-only");
+            break;
+        case EAGAIN:
+            status("Destination changed");
+            break;
+        case EINTR:
+            status("Conversion canceled");
+            break;
+        default:
+            status(writing ? "Could not export image" : "Could not import image");
+            break;
+    }
+}
+
+/** @brief Import the selected image as unsaved native work. */
+static void import_image(void) {
+    if (!usable_path(input)) {
+        status("Enter a file name");
+    } else if (editor_import(format, input, &editor.image) == 0) {
+        opened("");
+        needs_native_save = 1;
+        status("Imported image");
+    } else {
+        conversion_error(0);
+    }
+}
+
+/**
+ * @brief Retain a regular destination without racing the path the user sees.
+ * @return Open target descriptor or -1 with errno set.
+ */
+static int open_export_target(void) {
+    struct stat named, opened, editable;
+    if (lstat(input, &named) < 0)
+        return -1;
+    if (!S_ISREG(named.st_mode)) {
+        errno = EINVAL;
+        return -1;
+    }
+    int fd = open(input, O_RDONLY | O_NONBLOCK);
+    if (fd < 0)
+        return -1;
+    int error = 0;
+    if (fstat(fd, &opened) < 0)
+        error = errno;
+    else if (opened.st_dev != named.st_dev || opened.st_ino != named.st_ino)
+        error = EAGAIN;
+    else if (*path && stat(path, &editable) == 0 && opened.st_dev == editable.st_dev &&
+             opened.st_ino == editable.st_ino)
+        error = EEXIST;
+    if (error) {
+        close(fd);
+        errno = error;
+        return -1;
+    }
+    return fd;
+}
+
+/**
+ * @brief Export to the selected path, offering confirmation for an existing destination.
+ * @param[in] current Approved open destination file, or -1.
+ */
+static void export_image(int current) {
+    if (!usable_path(input)) {
+        status("Enter a file name");
+        return;
+    }
+    if (!export_extension()) {
+        status("Use the selected file extension");
+        return;
+    }
+    if (*path && !strcmp(path, input)) {
+        status("Choose another file name");
+        return;
+    }
+    if (editor_export(format, input, &editor.image, current) == 0) {
+        status("Exported image");
+        return;
+    }
+    if (current < 0 && errno == EEXIST) {
+        export_target = open_export_target();
+        if (export_target >= 0) {
+            prompt(DIALOG_EXPORT_REPLACE, NULL);
+            return;
+        }
+        if (errno == EEXIST) {
+            status("Choose another file name");
+            return;
+        }
+    }
+    conversion_error(1);
 }
 
 /**
@@ -323,7 +528,8 @@ static void size_text(char *value) {
  */
 static void action(enum edit_action command, int discard) {
     if (!discard && modified() &&
-        (command == ACTION_NEW || command == ACTION_OPEN || command == ACTION_QUIT)) {
+        (command == ACTION_NEW || command == ACTION_OPEN || command == ACTION_IMPORT ||
+         command == ACTION_QUIT)) {
         pending = command;
         prompt(DIALOG_DISCARD, NULL);
         return;
@@ -343,6 +549,11 @@ static void action(enum edit_action command, int discard) {
             /* Fall through to the Save As prompt for a new image. */
         case ACTION_SAVE_AS:
             prompt(DIALOG_SAVE, *path ? path : "untitled.c16i");
+            return;
+        case ACTION_IMPORT:
+        case ACTION_EXPORT:
+            format_first = format_index = 0;
+            prompt(command == ACTION_IMPORT ? DIALOG_IMPORT_FORMAT : DIALOG_EXPORT_FORMAT, NULL);
             return;
         case ACTION_SIZE: {
             char value[7];
@@ -393,15 +604,46 @@ static void finish_dialog(int accept) {
             case DIALOG_SIZE:
                 resize();
                 break;
+            case DIALOG_IMPORT:
+                import_image();
+                break;
+            case DIALOG_EXPORT:
+                export_image(-1);
+                break;
+            case DIALOG_IMPORT_FORMAT:
+            case DIALOG_EXPORT_FORMAT: {
+                int importing = previous == DIALOG_IMPORT_FORMAT;
+                format = editor_format(importing ? DOCUMENT_IMPORT : DOCUMENT_EXPORT, format_index);
+                if (!format) {
+                    status("No formats available");
+                    break;
+                }
+                editor_draw(&editor);
+                if (importing) {
+                    prompt(DIALOG_IMPORT, "");
+                } else {
+                    char suggested[CUPID16_PATH_MAX + 1];
+                    export_name(suggested);
+                    prompt(DIALOG_EXPORT, suggested);
+                }
+                return;
+            }
             case DIALOG_DISCARD:
                 action(pending, 1);
                 return;
             case DIALOG_REPLACE:
                 save(input, 1);
                 break;
+            case DIALOG_EXPORT_REPLACE:
+                export_image(export_target);
+                break;
             case DIALOG_NONE:
                 break;
         }
+    }
+    if (previous == DIALOG_EXPORT_REPLACE) {
+        close(export_target);
+        export_target = -1;
     }
     if (!dialog)
         editor_draw(&editor);
@@ -433,13 +675,19 @@ static void keyboard(const struct video_key *key) {
     if (dialog) {
         if (character == 13 || character == 27)
             finish_dialog(character == 13);
-        else if (dialog <= DIALOG_SIZE && desktop_text_edit(&field, key) != TEXT_UNCHANGED)
+        else if (choosing_format() && !character) {
+            if (key->scan == 0x48 && format_index)
+                select_format(format_index - 1u);
+            if (key->scan == 0x50)
+                select_format(format_index + 1u);
+        } else if (dialog <= DIALOG_EXPORT && desktop_text_edit(&field, key) != TEXT_UNCHANGED)
             draw_dialog();
         return;
     }
-    if (!character && key->scan >= 0x3c && key->scan <= 0x40) {
-        static const enum edit_action keys[] = {ACTION_SAVE, ACTION_OPEN, ACTION_SIZE, ACTION_NEW,
-                                                ACTION_SAVE_AS};
+    if (!character && key->scan >= 0x3c && key->scan <= 0x42) {
+        static const enum edit_action keys[] = {ACTION_SAVE,  ACTION_OPEN,    ACTION_SIZE,
+                                                ACTION_NEW,   ACTION_SAVE_AS, ACTION_IMPORT,
+                                                ACTION_EXPORT};
 
         action(keys[key->scan - 0x3c], 0);
         return;
@@ -507,7 +755,13 @@ static void keyboard(const struct video_key *key) {
 static void click(void) {
     int x = mouse_x, y = mouse_y;
     if (dialog) {
-        if (y >= 252 && y < 274 && ((x >= 320 && x < 400) || (x >= 408 && x < 488)))
+        if (choosing_format() && x >= 152 && x < 488 && y >= FORMAT_TOP &&
+            y < FORMAT_TOP + FORMAT_ROWS * FORMAT_ROW) {
+            select_format(format_first + (y - FORMAT_TOP) / FORMAT_ROW);
+            return;
+        }
+        int top = choosing_format() ? FORMAT_BUTTON_Y : 252;
+        if (y >= top && y < top + 22 && ((x >= 320 && x < 400) || (x >= 408 && x < 488)))
             finish_dialog(x < 400);
         return;
     }
