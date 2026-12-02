@@ -1,6 +1,6 @@
 /**
  * @file main.c
- * @brief List and copy files between MINIX and external FAT12 or FAT16 media.
+ * @brief List and copy files between MINIX and external FAT media.
  */
 #include "fat.h"
 
@@ -13,6 +13,12 @@
 
 /** @brief Mount state and sector buffers shared by the command handlers. */
 static struct fat_volume volume;
+
+/** @brief Output descriptor and name preference for a directory listing. */
+struct listing {
+    int fd;         ///< Destination for one line per entry.
+    int short_only; ///< Nonzero to print the short alias even when a long name is valid.
+};
 
 /** @brief Read an absolute sector through the native external media call. */
 static int read_media(void *context, uint32_t sector, uint8_t *buffer) {
@@ -45,18 +51,18 @@ static enum fat_status write_text(int fd, const char *text) {
     return write_span(&fd, (const uint8_t *)text, end - text);
 }
 
-/** @brief Print a short name with a slash for directory entries. */
+/**
+ * @brief Print the long name or its short fallback and mark directories with a slash.
+ *
+ * @param[in] context Pointer to the listing destination and name preference.
+ * @param[in] entry FAT directory entry to print.
+ * @return FAT_OK or an output error.
+ */
 static enum fat_status show_entry(void *context, const struct fat_entry *entry) {
-    char line[FAT_NAME_BYTES + 1u];
-    uint16_t length = 0;
-    while (entry->name[length]) {
-        uint8_t byte = entry->name[length];
-        line[length++] = byte < ' ' || byte >= 0x7f ? '?' : (char)byte;
-    }
-    if (entry->directory)
-        line[length++] = '/';
-    line[length++] = '\n';
-    return write_span(context, (const uint8_t *)line, length);
+    const struct listing *listing = context;
+    const char *name = entry->long_name[0] && !listing->short_only ? entry->long_name : entry->name;
+    enum fat_status status = write_text(listing->fd, name);
+    return status == FAT_OK ? write_text(listing->fd, entry->directory ? "/\n" : "\n") : status;
 }
 
 /** @brief Match a command word in full. */
@@ -91,13 +97,14 @@ static int report(enum fat_status status) {
         "media or output I/O failed",
         "invalid FAT metadata",
         "unsupported FAT volume or partition",
-        "use an absolute FAT short-name path",
+        "use an absolute FAT path and an 8.3 name for export",
         "file or directory not found",
         "expected a FAT directory",
         "expected a FAT regular file",
         "destination already exists",
         "volume or fixed root directory is full",
         "check the FAT volume before writing again",
+        "FAT32 is read-only",
     };
     write_text(STDERR_FILENO, "fat: ");
     write_text(STDERR_FILENO, messages[status]);
@@ -230,13 +237,20 @@ static int export_file(uint16_t drive, uint8_t partition, const char *source, ch
     return status == FAT_OK ? 0 : report(status);
 }
 
-/** @brief Dispatch a list, stream, import or export command for external media. */
+/**
+ * @brief Dispatch a list, stream, import or export command for external media.
+ *
+ * @param[in] argc Argument count including the program name.
+ * @param[in] argv Shell arguments. Export may temporarily split its destination path.
+ * @return Zero on success, one on an operation failure, or two for invalid usage.
+ */
 int main(int argc, char **argv) {
     uint16_t drive;
     uint8_t partition;
     uint32_t sectors;
     struct fat_entry entry;
-    int list, get, put, output = STDOUT_FILENO;
+    struct listing listing = {.fd = STDOUT_FILENO};
+    int list, get, put, device = 2, operands;
     enum fat_status status;
 
     if (argc < 3)
@@ -244,8 +258,14 @@ int main(int argc, char **argv) {
     list = equal(argv[1], "ls");
     get = equal(argv[1], "get");
     put = equal(argv[1], "put");
-    if ((!list && !get && !put && !equal(argv[1], "cat")) || (list && argc != 3 && argc != 4) ||
-        (!list && argc != (get || put ? 5 : 4)) || !parse_device(argv[2], &drive, &partition))
+    if (list && equal(argv[device], "-s")) {
+        listing.short_only = 1;
+        ++device;
+    }
+    operands = argc - device;
+    if ((!list && !get && !put && !equal(argv[1], "cat")) ||
+        (list && operands != 1 && operands != 2) || (!list && operands != (get || put ? 3 : 2)) ||
+        !parse_device(argv[device], &drive, &partition))
         goto usage;
     if (put)
         return export_file(drive, partition, argv[3], argv[4]);
@@ -255,17 +275,17 @@ int main(int argc, char **argv) {
     }
     status = fat_mount(&volume, read_media, &drive, sectors, partition);
     if (status == FAT_OK)
-        status = fat_lookup(&volume, argc > 3 ? argv[3] : "/", &entry);
+        status = fat_lookup(&volume, operands > 1 ? argv[device + 1] : "/", &entry);
     if (status != FAT_OK)
         return report(status);
     if (get)
         return import_file(&entry, argv[4]);
-    status = list ? fat_list(&volume, &entry, show_entry, &output)
-                  : fat_copy(&volume, &entry, write_span, &output);
+    status = list ? fat_list(&volume, &entry, show_entry, &listing)
+                  : fat_copy(&volume, &entry, write_span, &listing.fd);
     return status == FAT_OK ? 0 : report(status);
 
 usage:
-    write_text(STDERR_FILENO, "usage: fat ls device [/directory]\n"
+    write_text(STDERR_FILENO, "usage: fat ls [-s] device [/directory]\n"
                               "       fat cat device /file\n"
                               "       fat get device /file destination\n"
                               "       fat put device source /file\n"

@@ -1,6 +1,6 @@
 /**
  * @file fat.h
- * @brief Sector-backed FAT12 and FAT16 volume operations.
+ * @brief Sector-backed FAT12, FAT16 and FAT32 volume operations.
  */
 #ifndef CUPID16_FAT_H
 #define CUPID16_FAT_H
@@ -8,7 +8,19 @@
 #include <stdint.h>
 
 #define FAT_SECTOR_BYTES 512u
-#define FAT_NAME_BYTES 13u
+/** @brief Storage for an 8.3 alias in UTF-8 including the dot and terminator. */
+#define FAT_SHORT_NAME_BYTES (11u * 3u + 2u)
+/** @brief Maximum VFAT name length in UTF-16 code units. */
+#define FAT_LONG_NAME_UNITS 255u
+/** @brief Storage for the longest possible UTF-8 name and its terminator. */
+#define FAT_LONG_NAME_BYTES (FAT_LONG_NAME_UNITS * 3u + 1u)
+
+/** @brief FAT link encoding determined by the data cluster count. */
+enum fat_format {
+    FAT12,
+    FAT16,
+    FAT32,
+};
 
 /** @brief Results of volume, directory and file operations. */
 enum fat_status {
@@ -17,13 +29,14 @@ enum fat_status {
     FAT_IO,            ///< Sector read or output failed.
     FAT_CORRUPT,       ///< Volume metadata is inconsistent.
     FAT_UNSUPPORTED,   ///< Sector size, partition or FAT type is unsupported.
-    FAT_BAD_PATH,      ///< Path needs an absolute, ASCII short name.
+    FAT_BAD_PATH,      ///< Path is not absolute or has an invalid component.
     FAT_NOT_FOUND,     ///< Component is absent.
     FAT_NOT_DIRECTORY, ///< A pathname component is a regular file.
     FAT_NOT_FILE,      ///< A regular file was required.
     FAT_EXISTS,        ///< Destination already has that short name.
     FAT_FULL,          ///< The data area or fixed root is full.
     FAT_NEEDS_CHECK,   ///< Metadata must be checked before another write.
+    FAT_READ_ONLY,     ///< This format currently supports reads only.
 };
 
 /** @brief Read one absolute 512-byte device sector into the supplied buffer. */
@@ -37,27 +50,29 @@ struct fat_volume {
     void *context;                       ///< Argument passed to the callback.
     uint32_t first;                      ///< Absolute sector of the volume boot record.
     uint32_t sectors;                    ///< Total sectors declared by the BPB.
-    uint32_t table;                      ///< First sector of the first FAT.
-    uint32_t root;                       ///< First sector of the fixed root directory.
+    uint32_t table;                      ///< First sector of the active FAT.
+    uint32_t root;                       ///< First sector of a fixed root directory.
+    uint32_t root_cluster;               ///< First root cluster on FAT32, zero otherwise.
     uint32_t data;                       ///< First sector of cluster 2.
     uint32_t cached_table;               ///< Sector currently in fat_bytes, or zero.
-    uint16_t clusters;                   ///< Number of clusters in the data region.
+    uint32_t clusters;                   ///< Number of clusters in the data region.
     uint16_t root_entries;               ///< Number of 32-byte entries in the root.
-    uint16_t table_sectors;              ///< Sector count in one FAT copy.
+    uint32_t table_sectors;              ///< Sector count in one FAT copy.
     uint8_t shift;                       ///< Base-two logarithm of sectors per cluster.
-    uint8_t fat16;                       ///< Nonzero when each FAT link occupies 16 bits.
+    enum fat_format format;              ///< Link width and root layout.
     uint8_t copies;                      ///< Number of FAT copies.
     uint8_t overlapping;                 ///< Selected partition overlaps another MBR entry.
     uint8_t bytes[FAT_SECTOR_BYTES];     ///< Boot, directory or payload sector.
     uint8_t fat_bytes[FAT_SECTOR_BYTES]; ///< Cached FAT sector.
 };
 
-/** @brief Decoded short-name directory entry. Cluster zero denotes the root. */
+/** @brief Decoded directory entry. A directory with cluster zero denotes a fixed root. */
 struct fat_entry {
-    uint32_t size;             ///< File size in bytes.
-    uint16_t cluster;          ///< First data cluster or zero for an empty file.
-    uint8_t directory;         ///< Nonzero for a directory.
-    char name[FAT_NAME_BYTES]; ///< Display name including any extension.
+    uint32_t size;                       ///< File size in bytes.
+    uint32_t cluster;                    ///< First data cluster or zero for an empty file.
+    uint8_t directory;                   ///< Nonzero for a directory.
+    char name[FAT_SHORT_NAME_BYTES];     ///< DOS code page 437 alias decoded to UTF-8.
+    char long_name[FAT_LONG_NAME_BYTES]; ///< Validated UTF-8 long name, or an empty string.
 };
 
 /** @brief Consume one entry. Return a FAT status to stop on an output error. */
@@ -87,7 +102,7 @@ enum fat_status fat_mount(struct fat_volume *volume, fat_reader read, void *cont
                           uint32_t sectors, uint8_t partition);
 
 /**
- * @brief Find an entry by its absolute, case-insensitive short-name path.
+ * @brief Find an entry by either name, folding ASCII case.
  *
  * @param[in,out] volume Mounted volume.
  * @param[in] path Slash-separated path starting at the volume root.
@@ -97,7 +112,7 @@ enum fat_status fat_mount(struct fat_volume *volume, fat_reader read, void *cont
 enum fat_status fat_lookup(struct fat_volume *volume, const char *path, struct fat_entry *entry);
 
 /**
- * @brief Visit live short-name entries in directory order.
+ * @brief Visit live entries in directory order with any validated long names.
  *
  * @param[in,out] volume Mounted volume.
  * @param[in] directory Entry resolved by fat_lookup.
@@ -121,13 +136,13 @@ enum fat_status fat_copy(struct fat_volume *volume, const struct fat_entry *file
                          void *context);
 
 /**
- * @brief Write a new short-name file while holding exclusive access to the device.
+ * @brief Write a new FAT12 or FAT16 short-name file under an exclusive drive lock.
  *
  * The application uses one allocation workspace for its export.
  *
  * @param[in,out] volume Mounted volume.
  * @param[in] write Synchronous absolute-sector writer using the mount context.
- * @param[in,out] path Mutable absolute destination path, restored before return.
+ * @param[in,out] path Mutable absolute destination path with an ASCII 8.3 leaf, restored on return.
  * @param[in] size Exact number of bytes supplied by source.
  * @param[in] stamp Packed DOS modification time and date.
  * @param[in] source Supplies successive spans of the file.

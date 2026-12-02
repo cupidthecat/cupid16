@@ -218,7 +218,11 @@ out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o: out/apps/sh-%.o: Apps
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o: out/apps/fat-%.o: Apps/Fat/%.c Makefile SDK/target.mk
+out/apps/fat-main.o: Apps/Fat/main.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -I FileSystems/Fat -MMD -MP -c -o $@ $<
+
+out/apps/fat-fat.o out/apps/fat-names.o out/apps/fat-write.o: out/apps/fat-%.o: FileSystems/Fat/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -257,7 +261,7 @@ out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
 sh_objects := out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o
-fat_objects := out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o
+fat_objects := out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-names.o out/apps/fat-write.o
 desktop_objects := $(DESKTOP_OBJECTS)
 
 define link_program
@@ -304,9 +308,9 @@ out/host/rtc-test: Tests/rtc.c Kernel/rtc.c Kernel/rtc.h Include/calendar.h Make
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Kernel -o $@ $(filter %.c,$^)
 
-out/host/fat-write-test: Tests/fat_write.c Apps/Fat/fat.c Apps/Fat/write.c Apps/Fat/fat.h Apps/Fat/fat_internal.h Makefile
+out/host/fat-write-test: Tests/fat_write.c FileSystems/Fat/fat.c FileSystems/Fat/names.c FileSystems/Fat/write.c FileSystems/Fat/fat.h FileSystems/Fat/fat_internal.h Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Apps/Fat -o $@ $(filter %.c,$^)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I FileSystems/Fat -o $@ $(filter %.c,$^)
 
 out/host/graphics-test: Tests/graphics.c LibC/graphics.c LibC/graphics_line.c LibC/graphics_curve.c LibC/graphics_polygon.c LibC/graphics_bitmap.c LibC/graphics_text.c LibC/graphics_internal.h LibC/include/graphics.h LibC/include/sys/video.h Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
