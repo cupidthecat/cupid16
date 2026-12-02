@@ -147,9 +147,11 @@ static void read_disk_page(struct desktop_files *files, DIR *directory) {
  * @param[in,out] directory Open directory stream.
  * @param[in] boundary Last or first entry on the old page. Null for the first page.
  * @param[in] reverse Nonzero for the previous page.
+ * @param[in] include_boundary Nonzero when revealing the boundary itself.
  */
 static void read_sorted_page(struct desktop_files *files, DIR *directory,
-                             const struct desktop_file_entry *boundary, int reverse) {
+                             const struct desktop_file_entry *boundary, int reverse,
+                             int include_boundary) {
     uint32_t eligible = 0, skipped = 0;
     struct dirent *entry;
     struct desktop_file_entry candidate;
@@ -159,7 +161,7 @@ static void read_sorted_page(struct desktop_files *files, DIR *directory,
         read_metadata(&candidate);
         if (boundary)
             side = compare_entries(&candidate, boundary, files->order);
-        if (reverse ? side >= 0 : side <= 0) {
+        if (reverse ? side >= 0 : side < 0 || (!side && !include_boundary)) {
             ++skipped;
             continue;
         }
@@ -182,11 +184,32 @@ static void read_sorted_page(struct desktop_files *files, DIR *directory,
 }
 
 /**
+ * @brief Find the ordinal of a disk-order entry and rewind for loading its page.
+ * @param[in,out] directory Open directory stream.
+ * @param[in] name Entry to look up.
+ * @return First ordinal on its page, or zero if the entry is missing.
+ */
+static uint32_t disk_page_for(DIR *directory, const char *name) {
+    uint32_t page = 0;
+    unsigned row = 0;
+    struct dirent *entry;
+    while ((entry = next_entry(directory)) != 0 && strcmp(entry->d_name, name)) {
+        if (++row == DESKTOP_DIRECTORY_ROWS) {
+            page += DESKTOP_DIRECTORY_ROWS;
+            row = 0;
+        }
+    }
+    rewinddir(directory);
+    return entry ? page : 0;
+}
+
+/**
  * @brief Replace the visible listing and reset the selection.
  * @param[in,out] files Folder state.
  * @param[in] direction For sorted views, positive for next, negative for previous, zero for first.
+ * @param[in] name Name to reveal, or null for normal paging.
  */
-static void load_page(struct desktop_files *files, int direction) {
+static void load_page_around(struct desktop_files *files, int direction, const char *name) {
     DIR *directory = opendir(".");
     struct desktop_file_entry boundary;
     int bounded = direction && files->count;
@@ -200,10 +223,18 @@ static void load_page(struct desktop_files *files, int direction) {
         files->message = "Cannot read directory.";
         return;
     }
-    if (files->order == FILE_ORDER_DISK)
+    if (files->order == FILE_ORDER_DISK) {
+        if (name)
+            files->page = disk_page_for(directory, name);
         read_disk_page(files, directory);
-    else
-        read_sorted_page(files, directory, bounded ? &boundary : 0, bounded && direction < 0);
+    } else {
+        if (name) {
+            memcpy(boundary.name, name, strlen(name) + 1u);
+            read_metadata(&boundary);
+        }
+        read_sorted_page(files, directory, (bounded || name) ? &boundary : 0,
+                         bounded && direction < 0, name != 0);
+    }
     if (errno)
         files->message = "Cannot finish reading directory.";
     closedir(directory);
@@ -212,12 +243,51 @@ static void load_page(struct desktop_files *files, int direction) {
             read_metadata(&files->entries[i]);
 }
 
-/** @brief Start a new listing after changing the working directory. */
-static void list_directory(struct desktop_files *files) {
+/**
+ * @brief Load a page for ordinary browsing.
+ * @param[in,out] files Folder listing to replace.
+ * @param[in] direction Relative paging direction for sorted views.
+ */
+static void load_page(struct desktop_files *files, int direction) {
+    load_page_around(files, direction, 0);
+}
+
+/**
+ * @brief Record the new working directory and reset the page offset.
+ * @param[in,out] files Browser whose process has changed directories.
+ */
+static void update_directory(struct desktop_files *files) {
     files->page = 0;
     if (!getcwd(files->path, sizeof files->path))
         memcpy(files->path, ".", sizeof ".");
+}
+
+/**
+ * @brief Open the first page after a working directory change.
+ * @param[in,out] files Browser to update.
+ */
+static void list_directory(struct desktop_files *files) {
+    update_directory(files);
     load_page(files, 0);
+}
+
+int desktop_files_reveal(struct desktop_files *files, const char *path, uint16_t leaf) {
+    char parent[CUPID16_PATH_MAX + 1u];
+    const char *name = path + leaf;
+    unsigned length = leaf == 1 ? 1 : leaf - 1u;
+    memcpy(parent, path, length);
+    parent[length] = 0;
+    if (chdir(parent) < 0)
+        return 0;
+    files->marked_count = 0;
+    update_directory(files);
+    load_page_around(files, 0, name);
+    for (uint16_t i = 0; i < files->count; ++i)
+        if (!strcmp(name, files->entries[i].name)) {
+            files->selected = i;
+            break;
+        }
+    return 1;
 }
 
 void desktop_files_refresh(struct desktop_files *files) {
