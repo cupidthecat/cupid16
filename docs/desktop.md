@@ -17,6 +17,7 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | F8 | Open the File menu when Files has focus. |
 | Insert | Open Create Folder when Files has focus. |
 | F9 | Rename the selected entry when Files has focus. |
+| Delete | Open a confirmation for the selected file, link or empty folder. |
 | Arrow keys | Move among icons. Up and Down move through lists and scroll the preview. |
 | Page Up or Page Down | Move to the previous or next page in Files. |
 | Enter or Backspace | In Files, open the selection or go to the parent directory. |
@@ -32,6 +33,10 @@ Use Display → Sort By to order the whole folder by name, extension, modificati
 Choose File → Create Folder to make a folder in the current location. Enter a single name, then press Enter or click Create. Tab moves between the name and buttons. Escape or Don't Create dismisses the dialog. After creation, Files refreshes the first page and selects the new folder if it appears there.
 
 Choose File → Rename or press F9 to edit the selected entry's name. The dialog selects the current name so you can type over it or use an arrow key to place the caret. Press Enter to apply the change or Escape to cancel. If another entry already uses the new name, Files keeps the dialog open for editing.
+
+Choose File → Properties to read the entry's name, folder, type, byte count, UTC modification time, mode, numeric owner and group, and hard-link count. For a symbolic link, Properties describes the link itself, even if its target is missing. Enter, Escape or Close returns to the listing.
+
+Choose File → Delete or press Delete. The confirmation shows the entry and its parent folder with Cancel focused. To confirm, click Delete or press Tab and then Enter. Files can remove a regular file, a symbolic link or an empty folder. A nonempty folder stays intact. On success, Files reloads the first page. If the disk is read-only or the operation fails, the dialog shows the reason.
 
 Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
 

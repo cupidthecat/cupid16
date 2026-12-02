@@ -6,6 +6,7 @@
 #define CUPID16_DESKTOP_FILES_H
 
 #include <dirent.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -98,6 +99,16 @@ const char *desktop_files_create_folder(struct desktop_files *files, const char 
  * @return Null on success or for an unchanged name, otherwise a borrowed error message.
  */
 const char *desktop_files_rename(struct desktop_files *files, const char *name);
+/**
+ * @brief Remove a confirmed entry and reload the folder after success.
+ *
+ * @param[in,out] files Browser showing the confirmed entry's parent directory.
+ * @param[in] name Single child name shown in the confirmation.
+ * @param[in] expected Metadata read from the entry when confirmation opened.
+ * @return Null on success, otherwise a borrowed error message.
+ */
+const char *desktop_files_remove(struct desktop_files *files, const char *name,
+                                 const struct stat *expected);
 /** @brief Navigate to the selected directory or return one with a file preview. */
 int desktop_files_open(struct desktop_files *files);
 

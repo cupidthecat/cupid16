@@ -180,7 +180,7 @@ out/%/cupid16.img: out/%/kernel.bin Boot/floppy.asm Include/boot.inc Tools/build
 .DELETE_ON_ERROR:
 -include $(wildcard out/release/*.d out/debug/*.d out/release/$(KERNEL_MOUSE_DIR)/*.d \
                     out/debug/$(KERNEL_MOUSE_DIR)/*.d out/sdk/*.d out/apps/*.d \
-                    out/apps/Desktop/*.d out/apps/Desktop/*/*.d out/host/*.d)
+                    out/apps/desktop-obj/*.d out/apps/desktop-obj/*/*.d out/host/*.d)
 
 out/sdk/crt0.o out/sdk/syscalls.o out/sdk/memory.o: out/sdk/%.o: LibC/%.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -217,11 +217,10 @@ out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o: out/apps/fat-%.o: A
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-DESKTOP_OBJECTS := out/apps/Desktop/main.o out/apps/Desktop/Files/files.o \
-                   out/apps/Desktop/Controls/text_field.o out/apps/Desktop/Clock/dial.o \
-                   out/apps/Desktop/Windows/bounds.o
+DESKTOP_OBJECTS := $(addprefix out/apps/desktop-obj/,main.o Files/files.o Files/dialog.o \
+                    Controls/text_field.o Clock/dial.o Windows/bounds.o)
 
-$(DESKTOP_OBJECTS): out/apps/%.o: Apps/%.c Makefile SDK/target.mk
+$(DESKTOP_OBJECTS): out/apps/desktop-obj/%.o: Apps/Desktop/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -335,6 +334,7 @@ test-desktop-release test-desktop-debug: test-desktop-%: out/%/desktop-system.im
 		--startup-floppy out/$*/desktop-system.img --startup-hard-disk out/$*/desktop-hard-disk.img \
 		out/$*/system.img
 	$(PYTHON) Tests/desktop_interaction.py --qemu "$(QEMU)" out/$*/system.img
+	$(PYTHON) Tests/desktop_file_actions.py --qemu "$(QEMU)" out/$*/system.img
 
 test-fat: out/release/system.img out/debug/system.img out/release/hard-disk.img out/host/fat-write-test
 	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \
