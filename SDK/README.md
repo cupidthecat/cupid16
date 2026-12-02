@@ -40,6 +40,24 @@ Read events with `event_timer_read(&event, 0)` to wait, or pass `EVENT_TIMER_NON
 
 Each process can reserve four timers. Starting another returns `EAGAIN`. Reading a one-shot event frees its slot. `event_timer_cancel(id)` frees the slot and removes any queued event. Cancel the handle before closing or reusing its window. Fork gives the child an empty queue. Exec and exit release the departing image's timers.
 
+## Resource bundles
+
+Build the sample font bundle from the extracted SDK.
+
+```sh
+python tools/build_resources.py examples/resources/font.json console.c16r
+```
+
+Each manifest entry gives a nonzero 16-bit `id`, a `type`, and a `file` relative to the manifest. A bundle holds up to 255 assets. The supported types are `font`, `icon`, `pointer`, `string`, `bitmap` and `layout`. The packer converts a font's `.glyphs` source to seven metric bytes followed by glyph scanlines in byte-code order. The other types carry the file's bytes for their consumers to interpret.
+
+Version 1 begins with the four bytes `C16R`, a 16-bit version and a 16-bit entry count. Each 16-byte directory record contains a 16-bit ID, a 16-bit kind, a 32-bit absolute file offset, a 32-bit size and the payload's CRC-32. Integers are little-endian. Records are sorted by ID, and payloads follow the directory in that same order without gaps. Each payload holds 1 to 65535 bytes.
+
+Include `<sys/resource.h>` and call `resource_open(path, id, &info)` to retain an asset. The returned handle belongs to your process. Open handles to the same file and payload share one conventional-memory block. The kernel loads it at the first `resource_lock`. The borrowed view starts at offset zero in one far segment. Use `resource_copy` for bounded copies to near buffers, or use the segment directly through a far pointer. Treat the view as read-only and keep a lock for every access. Real mode relies on the caller to honor that contract.
+
+Call `resource_unlock` for each successful lock and `resource_close` when you are done. Fork gives the child its own set of handles, initially empty. Exec and exit release the old image's claims and pins. An unlocked block can move during compaction. `resource_discard` releases an unlocked payload and keeps its handle open. The next lock reads and checks the payload from the original open file. The kernel can also discard unlocked payloads to make room for an allocation. The cache holds eight assets and sixteen handles across the foreground group. A full cache reports an error.
+
+Install a changed bundle by replacing the file. Existing handles retain the old file description. Changing bytes in place can make an existing handle's checksum fail when it next reloads.
+
 ## Desktop document handlers
 
 Install the native executable with execute permission. Add a registration with a unique filename of up to 14 bytes under `/usr/share/apps`. Remove the registration to remove the handler from Files and the launcher. Files reads the registrations when opening a document. The launcher also reloads them when its menu opens.

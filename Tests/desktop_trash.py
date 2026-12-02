@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from boot import HARD_DISK_GEOMETRY, boot, listen, read_console, type_keys
 from desktop import BLUE, DESK, PROMPT, WHITE, SerialPointer, expect_file_names
-from desktop import expect_folder_error, expect_labels, expect_pixels
+from desktop import expect_folder_error, expect_labels, expect_pixels, press_key
 from desktop_file_actions import shell
 from desktop_file_transfers import enter_destination
 from desktop_find import modified_key
@@ -20,10 +20,12 @@ def files(serial, monitor, screen, folder):
 
 
 def move_to_trash(monitor, screen, name):
-    type_keys(monitor, "f8")
+    press_key(monitor, "f8")
     expect_pixels(monitor, screen, {(480, 123): BLUE})
-    type_keys(monitor, "down", "down", "down", "down")
-    type_keys(monitor, "ret")
+    for row in range(1, 5):
+        type_keys(monitor, "down")
+        expect_pixels(monitor, screen, {(480, 123 + 18 * row): BLUE})
+    press_key(monitor, "ret")
     expect_labels(monitor, screen, {(145, 176): "Move entry", (235, 176): name})
     type_keys(monitor, "tab", "ret")
     expect_pixels(monitor, screen, {(145, 150): DESK})
@@ -115,7 +117,11 @@ def check_trash(qemu, system, screen):
             expect_file_names(monitor, screen, ["tree"])
 
             def confirm_empty():
-                type_keys(monitor, "f8", "down", "ret")
+                press_key(monitor, "f8")
+                expect_pixels(monitor, screen, {(480, 123): BLUE})
+                type_keys(monitor, "down")
+                expect_pixels(monitor, screen, {(480, 141): BLUE})
+                press_key(monitor, "ret")
                 expect_labels(monitor, screen, {(145, 176): "Permanently delete all items in Trash?"})
 
             confirm_empty()

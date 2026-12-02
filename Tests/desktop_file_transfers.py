@@ -96,6 +96,7 @@ def check_transfer(qemu, session, screen):
             enter_destination(monitor, screen, target)
             type_keys(monitor, "ret")
             # This copies the desktop binary and a nested tree to the boot diskette.
+            expect_folder_error(monitor, screen, "Copying. Press Esc to cancel.")
             expect_file_names(monitor, screen, ["tree", "place"], timeout=45)
             open_transfer(monitor, screen, "tree")
             enter_destination(monitor, screen, target)

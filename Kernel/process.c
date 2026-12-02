@@ -6,6 +6,7 @@
 #include "../LibC/include/errno.h"
 #include "Events/timers.h"
 #include "Input/Mouse/mouse.h"
+#include "Resources/cache.h"
 #include "arena.h"
 #include "rtc.h"
 #include "syscall.h"
@@ -322,6 +323,7 @@ static void release_image(struct process *process) {
     struct process *other;
     uint16_t text = process->image.code_segment;
 
+    resource_release_owner(&process->calls);
     timer_queue_clear(&process->timers);
     process->prefer_timer = 0;
     arena_release(&kernel_arena, process->image.data_segment, EXEC_OWNER);
@@ -382,6 +384,10 @@ int16_t process_fork(uint16_t offset)
         return -EAGAIN;
     }
     data = arena_alloc(&kernel_arena, parent->image.extent / 16u, EXEC_OWNER);
+    if (data == 0) {
+        resource_reclaim();
+        data = arena_alloc(&kernel_arena, parent->image.extent / 16u, EXEC_OWNER);
+    }
     if (data == 0) {
         return -ENOMEM;
     }

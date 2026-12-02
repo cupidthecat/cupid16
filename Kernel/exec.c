@@ -3,6 +3,7 @@
  * @brief Loads real-mode executable segments and builds the initial stack.
  */
 #include "exec.h"
+#include "Resources/cache.h"
 #include "arena.h"
 #include "process.h"
 
@@ -883,7 +884,12 @@ static enum exec_status load_image(struct vfs_table *table, uint16_t descriptor,
         struct image_section *section = &header.sections[i];
         uint32_t bytes = i == DATA ? header.extent : section->size;
         if (bytes != 0) {
-            section->segment = arena_alloc(&kernel_arena, (bytes + 15) / 16, EXEC_OWNER);
+            uint16_t paragraphs = (uint16_t)((bytes + 15u) >> 4);
+            section->segment = arena_alloc(&kernel_arena, paragraphs, EXEC_OWNER);
+            if (!section->segment) {
+                resource_reclaim();
+                section->segment = arena_alloc(&kernel_arena, paragraphs, EXEC_OWNER);
+            }
             if (section->segment == 0) {
                 status = EXEC_NO_MEMORY;
                 break;
