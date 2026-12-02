@@ -100,7 +100,7 @@ out/debug/task_test.o: Tests/task.c Makefile SDK/target.mk
 
 KERNEL_OBJECTS = entry.o arena.o task.o $(1) video.o Video/transfer.o $(KERNEL_MOUSE_DIR)/mouse.o \
                  $(KERNEL_MOUSE_DIR)/mouse_packet.o files.o minix.o minix_disk.o minix_path.o \
-                 vfs.o Storage/mount.o Storage/fat.o Storage/names.o Storage/vfs_fat.o \
+                 vfs.o Storage/mount.o Storage/root_disk.o Storage/fat.o Storage/names.o Storage/vfs_fat.o \
                  exec.o process.o pipe.o syscall.o tty.o power.o rtc.o
 
 define link_kernel
@@ -133,6 +133,10 @@ out/%/vfs.o: FileSystems/vfs.c Makefile SDK/target.mk
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
 out/%/Storage/mount.o: Kernel/Storage/mount.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
+
+out/%/Storage/root_disk.o: Kernel/Storage/root_disk.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -359,10 +363,15 @@ audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUD
 .PHONY: test-host test-video test-desktop-release test-desktop-debug test-fat test-mounts test-boot test-minix test-programs test-sdk
 test: audit test-boot test-minix test-desktop-release test-desktop-debug test-programs test-fat test-mounts test-video test-sdk test-host
 
-test-host: out/host/rtc-test out/host/graphics-test out/host/mouse-test
+out/host/root-disk-test: Tests/root_disk.c Kernel/Storage/root_disk.c Kernel/Storage/root_disk.h Kernel/arena.h Makefile
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Kernel -o $@ $(filter %.c,$^)
+
+test-host: out/host/rtc-test out/host/graphics-test out/host/mouse-test out/host/root-disk-test
 	out/host/rtc-test
 	out/host/graphics-test
 	out/host/mouse-test
+	out/host/root-disk-test
 	$(PYTHON) Tests/font_resource.py
 
 test-video: release debug out/host/video-app.aout

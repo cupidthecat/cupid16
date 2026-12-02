@@ -187,6 +187,15 @@ def check_cross_moves(qemu, system, work, probe):
             type_keys(monitor, "esc")
             read_console(serial, PROMPT)
 
+            command(serial, "echo kept > /tmp/guard/tree/note")
+            start_desktop(serial, monitor, screen, "/tmp/guard")
+            expect_file_names(monitor, screen, ["tree"])
+            try_move(monitor, screen, "/mnt/out/target", "Copy canceled.", cancel=True)
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+            command(serial, "cat /tmp/guard/tree/note", b"kept\r\n")
+            command(serial, "ls -a /mnt/out/target", b".\r\n..\r\n")
+
             start_desktop(serial, monitor, screen, "/mnt/in/from")
             expect_file_names(monitor, screen, ["tree", "item"])
             try_move(monitor, screen, "/mnt/out/target", "The source disk is read-only.")

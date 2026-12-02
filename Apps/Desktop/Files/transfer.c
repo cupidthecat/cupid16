@@ -481,6 +481,8 @@ const char *desktop_transfer(const char *folder, const char *name, const struct 
 
     if (S_ISDIR(info.st_mode) && inside_source(prefix))
         return "Choose a folder outside this entry.";
+    // The source folder is already the working directory.
+    memcpy(work.source, name, strlen(name) + 1u);
     if (append_name(work.target, prefix, name) < 0)
         return transfer_error(errno);
     struct stat existing;

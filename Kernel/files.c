@@ -3,6 +3,7 @@
  * @brief Connects monitor commands to the mounted volume and foreground loader.
  */
 
+#include "Storage/root_disk.h"
 #include "exec.h"
 #include "minix.h"
 #include "power.h"
@@ -17,22 +18,6 @@ extern uint16_t volume_sectors;
  * @brief BIOS drive number of the selected system or data volume.
  */
 extern uint8_t volume_drive;
-/**
- * @brief Read one sector from the selected volume into kernel memory.
- *
- * @param[in] sector Zero-based sector within the selected volume.
- * @param[out] destination Destination with room for 512 bytes.
- * @return One on success, zero on sector I/O failure.
- */
-extern uint16_t disk_read(uint16_t sector, void *destination);
-/**
- * @brief Write one sector from kernel memory to the selected volume.
- *
- * @param[in] sector Zero-based sector within the selected volume.
- * @param[in] source Source containing 512 bytes.
- * @return One on success, zero on sector I/O failure.
- */
-extern uint16_t disk_write(uint16_t sector, const void *source);
 /**
  * @brief Emit one character through the monitor console.
  *
@@ -51,29 +36,6 @@ extern void console_file_number(uint16_t value);
  */
 static struct minix_volume volume;
 
-/**
- * @brief Read a sector on the boot-selected volume.
- * @param[in] device Unused context for the BIOS-selected root.
- * @param[in] sector Sector relative to the volume.
- * @param[out] destination Space for one 512-byte sector.
- * @return Nonzero on a complete transfer.
- */
-static uint16_t read_root_sector(void *device, uint16_t sector, void *destination) {
-    (void)device;
-    return disk_read(sector, destination);
-}
-
-/**
- * @brief Write a sector on the boot-selected volume.
- * @param[in] device Unused context for the BIOS-selected root.
- * @param[in] sector Sector relative to the volume.
- * @param[in] source One 512-byte sector.
- * @return Nonzero on a complete transfer.
- */
-static uint16_t write_root_sector(void *device, uint16_t sector, const void *source) {
-    (void)device;
-    return disk_write(sector, source);
-}
 /**
  * @brief Monitor's open file descriptions on the mounted volume.
  */
@@ -256,12 +218,26 @@ static void report_vfs_status(enum vfs_status status)
 static enum minix_status mount_data(uint16_t writable)
 {
     enum minix_status status =
-        minix_mount(&volume, volume_sectors, 0, read_root_sector, writable ? write_root_sector : 0);
+        minix_mount(&volume, volume_sectors, 0, root_disk_read, writable ? root_disk_write : 0);
     volume.clock = rtc_time;
 
     if (status == MINIX_OK) {
+        if (writable)
+            root_disk_cache_open();
         vfs_mount(&open_files, &minix_vfs_driver, &volume);
     }
+    return status;
+}
+
+/**
+ * @brief Detach the selected volume and release its diskette cache.
+ *
+ * @return VFS_OK when the mount was detached, or the unmount error.
+ */
+static enum vfs_status unmount_data(void) {
+    enum vfs_status status = vfs_unmount(&open_files);
+    if (status == VFS_OK)
+        root_disk_cache_close();
     return status;
 }
 
@@ -303,7 +279,7 @@ void filesystem_command(const char *path, uint16_t list)
         report_vfs_status(print_file(path));
     }
     if (temporary) {
-        vfs_unmount(&open_files);
+        unmount_data();
     }
 }
 
@@ -352,7 +328,7 @@ void filesystem_append(char *arguments)
         return;
     }
     *separator = 0;
-    status = minix_mount(&volume, volume_sectors, 0, read_root_sector, write_root_sector);
+    status = minix_mount(&volume, volume_sectors, 0, root_disk_read, root_disk_write);
     volume.clock = rtc_time;
     if (status == MINIX_OK) {
         status = minix_lookup(&volume, separator == arguments ? "/" : arguments, &directory);
@@ -386,7 +362,7 @@ void filesystem_mount(const char *unused)
 void filesystem_unmount(const char *unused)
 {
     (void)unused;
-    report_vfs_status(vfs_unmount(&open_files));
+    report_vfs_status(unmount_data());
 }
 
 /**
@@ -614,7 +590,7 @@ static void run_program(const char *const *argv, uint16_t argc, enum launch_mode
         report_vfs_status(open_status);
     }
     if (temporary) {
-        vfs_unmount(&open_files);
+        unmount_data();
     }
 }
 
@@ -678,14 +654,14 @@ static enum boot_session configured_session(void) {
     }
     status = vfs_open(&open_files, startup, &descriptor);
     if (status == VFS_NOT_FOUND) {
-        vfs_unmount(&open_files);
+        unmount_data();
         return BOOT_CONSOLE;
     }
     if (status == VFS_OK) {
         status = vfs_read(&open_files, descriptor, file_buffer, sizeof recovery + 2u, &count);
         vfs_close(&open_files, descriptor);
     }
-    vfs_unmount(&open_files);
+    unmount_data();
     if (status != VFS_OK && status != VFS_END) {
         report_vfs_status(status);
         return BOOT_RECOVERY;
@@ -747,6 +723,6 @@ void filesystem_release(void) {
                 vfs_close(&open_files, descriptor);
             }
         }
-        vfs_unmount(&open_files);
+        unmount_data();
     }
 }

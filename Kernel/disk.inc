@@ -3,9 +3,10 @@
 global disk_read, disk_write, bios_media_size, bios_media_transfer, bios_media_unchanged
 
 ; disk_read fills the 512-byte buffer and disk_write writes from it. Both
-; take a volume-relative sector and a near buffer offset in cdecl order.
-; DS must address kernel data and interrupts must be enabled. AX is one on
-; success or zero on failure. CX, DX and flags may change, and DF is clear.
+; take a volume-relative sector, a near buffer offset and a guard flag in
+; cdecl order. DS must address kernel data and interrupts must be enabled.
+; Return one on success, minus one on a guarded diskette change, or zero on
+; another failure. CX, DX and flags may change, and DF is clear.
 disk_read:
     mov ax, 0x0201
     jmp disk_transfer
@@ -49,6 +50,11 @@ disk_transfer:
     mov ax, [bp - 2]
     call disk_bios_transfer
     jnc .loaded
+    cmp word [bp + 8], 0
+    je .retry
+    cmp ah, 6
+    je .changed
+.retry:
     dec si
     jz .failed
     mov dl, [volume_drive]
@@ -60,6 +66,9 @@ disk_transfer:
     jmp .done
 .loaded:
     mov ax, 1
+    jmp .done
+.changed:
+    mov ax, -1
 .done:
     cld
     pop es
@@ -70,7 +79,7 @@ disk_transfer:
     add sp, 2
     pop bp
     ret
-; Keep retry state and segment registers intact across the BIOS call.
+; Keep retry state and segment registers intact. Return BIOS AX and carry.
 disk_bios_transfer:
     pusha
     push ds
@@ -79,6 +88,8 @@ disk_bios_transfer:
     int 0x13
     pop es
     pop ds
+    mov bp, sp
+    mov [bp + 14], ax
     popa
     cld
     ret
