@@ -11,7 +11,7 @@ permissions:
 jobs:
   floppy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install build dependencies
@@ -27,6 +27,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/cupid16-test"
           "$RUNNER_TEMP/cupid16-test/bin/pip" install -r Tests/requirements.txt
           make -j2 test PYTHON="$RUNNER_TEMP/cupid16-test/bin/python"
+      - name: Compare clean debug and release distributions
+        run: |
+          toolchain="$RUNNER_TEMP/cupid16-ia16"
+          export PATH="$toolchain/usr/bin:$PATH"
+          export LD_LIBRARY_PATH="$toolchain/usr/x86_64-linux-gnu/ia16-elf/lib"
+          python3 Tests/reproducible.py
       - name: Build the SDK reference
         run: |
           python3 -m zipfile -e out/sdk/cupid16-sdk.zip "$RUNNER_TEMP/sdk-docs"
