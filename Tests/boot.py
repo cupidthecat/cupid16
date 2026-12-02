@@ -249,12 +249,12 @@ def check_layout(nasm, qemu, image, work):
 
     # Check the entire load range and reject a sector past the reservation.
     padded = work / "large-kernel.bin"
-    padded.write_bytes(kernel.read_bytes().ljust(96 * 512, b"\x01"))
+    padded.write_bytes(kernel.read_bytes().ljust(0x10000, b"\x01"))
     multitrack = work / "multitrack.img"
     build_image(nasm, padded, multitrack)
     check_console(qemu, multitrack)
     with padded.open("ab") as kernel_file:
-        kernel_file.write(bytes(512))
+        kernel_file.write(b"\x01")
     rejected = work / "oversized.img"
     result = build_image(nasm, padded, rejected, check=False)
     assert result.returncode != 0 and b"Kernel does not fit the boot layout" in result.stderr
@@ -913,7 +913,7 @@ def relocate_kernel(data, offsets, last_zone):
 def check_system_layout(qemu, nasm, image, shell, work):
     fixture = work / "fragmented.img"
     core = work / "large-system-kernel.bin"
-    core.write_bytes(image.with_name("kernel.bin").read_bytes().ljust(96 * 512 - 1, b"\x01"))
+    core.write_bytes(image.with_name("kernel.bin").read_bytes().ljust(0xffff, b"\x01"))
     empty = work / "empty"
     empty.touch()
     args = [sys.executable, "Tools/build_minix.py", "--nasm", nasm, "--kernel", str(core),
@@ -930,7 +930,7 @@ def check_system_layout(qemu, nasm, image, shell, work):
     pointers = system_pointers(data, boot_inode)
     assert len(pointers) == 8 and name_offset // 1024 == struct.unpack_from("<H", data, pointers[-1])[0]
     offsets = system_pointers(data, system_inode(data, kernel))
-    assert len(offsets) == 48
+    assert len(offsets) == 64
     relocate_kernel(data, offsets, 1400)
     fixture.write_bytes(data)
     with boot(qemu, fixture) as (serial, _):
@@ -945,7 +945,8 @@ def check_system_layout(qemu, nasm, image, shell, work):
         assert b"xh\r\n" in command(serial, "ls /bin")
         assert b"Free paragraphs:" in command(serial, "arena")
 
-    data[1400 * 1024] ^= 1
+    last_zone = 1400 - 3 * (len(offsets) - 1)
+    data[last_zone * 1024 + 1022] ^= 1
     fixture.write_bytes(data)
     check_boot_message(qemu, fixture, work, b"Cupid16: kernel checksum failed")
     data[name_offset + 2] = ord("x")
@@ -954,6 +955,13 @@ def check_system_layout(qemu, nasm, image, shell, work):
     data[520] ^= 1
     fixture.write_bytes(data)
     check_boot_message(qemu, fixture, work, b"Cupid16: boot block checksum failed")
+
+    with core.open("ab") as oversized:
+        oversized.write(b"\x01\x01")
+    rejected = work / "oversized-minix.img"
+    result = subprocess.run([*args, str(rejected)], capture_output=True)
+    assert result.returncode == 1 and b"exceeds the 65536-byte limit" in result.stderr, result.stderr
+    assert not rejected.exists()
 
 
 def write_partition_fixture(path, master, start, volume, total):
@@ -964,7 +972,15 @@ def write_partition_fixture(path, master, start, volume, total):
         disk.truncate(total * 512)
 
 
-def check_hard_disk_layout(qemu, image, work):
+def check_hard_disk_layout(qemu, nasm, image, shell, work):
+    core = work / "large-hard-disk-kernel.bin"
+    core.write_bytes(image.with_name("kernel.bin").read_bytes().ljust(0x10000, b"\x01"))
+    image = work / "large-hard-disk.img"
+    subprocess.run([sys.executable, "Tools/build_minix.py", "--nasm", nasm, "--hard-disk",
+                    "--kernel", str(core), "--file", "Installed/etc/motd", "/etc/motd",
+                    "--program", str(shell), "/bin/sh", "--program", str(shell.with_name("cat")),
+                    "/bin/cat", "--program", str(shell.with_name("date")), "/bin/date", str(image)],
+                   check=True)
     geometry = (512, 8, 32)
     start = 70000
     total = geometry[0] * geometry[1] * geometry[2]
@@ -978,7 +994,9 @@ def check_hard_disk_layout(qemu, image, work):
         volume = bytearray(disk.read(sectors * 512))
     boot_dir, _ = system_entry(volume, system_inode(volume, 1), b"boot")
     kernel, _ = system_entry(volume, system_inode(volume, boot_dir), b"kernel")
-    relocate_kernel(volume, system_pointers(volume, system_inode(volume, kernel)), 16000)
+    offsets = system_pointers(volume, system_inode(volume, kernel))
+    assert len(offsets) == 64
+    relocate_kernel(volume, offsets, 16000)
     fixture = work / "partition.img"
 
     # Put the only active partition in slot four, above LBA 65535. Zero the
@@ -1162,7 +1180,7 @@ def check_boot(args):
         check_system_boot(args.qemu, args.hard_disk_release, work, disk_geometry=HARD_DISK_GEOMETRY)
         check_system_boot(args.qemu, args.hard_disk_debug, work, debug=True,
                           disk_geometry=HARD_DISK_GEOMETRY)
-        check_hard_disk_layout(args.qemu, args.hard_disk_release, work)
+        check_hard_disk_layout(args.qemu, args.nasm, args.hard_disk_release, args.sh, work)
         print("Hard disk boot, BIOS geometry, partition bounds and reboot persistence passed")
         check_startup_modes(args.qemu, args.nasm, work, args.system_release, args.sh)
         check_startup_modes(args.qemu, args.nasm, work, args.hard_disk_release, args.sh,

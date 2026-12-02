@@ -16,6 +16,7 @@ org 0x7c00
 %if KERNEL_BYTES < 1 || KERNEL_BYTES > MAX_KERNEL_SECTORS * SECTOR_SIZE
     %error Kernel exceeds its real-mode reservation
 %endif
+%define KERNEL_BLOCKS ((KERNEL_BYTES + 1023) / 1024)
 
 ; Segment-zero buffers sit above the two resident boot sectors.
 %define SUPER 0x8000
@@ -248,9 +249,9 @@ second_stage:
     and ax, 0xf000
     cmp ax, 0x8000
     jne .bad
-    cmp word [bp + 4], KERNEL_BYTES
+    cmp word [bp + 4], KERNEL_BYTES & 0xffff
     jne .bad
-    cmp word [bp + 6], 0
+    cmp word [bp + 6], KERNEL_BYTES >> 16
     jne .bad
     mov ax, KERNEL_SEGMENT
     mov es, ax
@@ -261,7 +262,8 @@ second_stage:
     call read_block
     add di, 1024
     inc bx
-    cmp di, KERNEL_BYTES
+    ; DI wraps after the last block of a full segment. Count blocks to stop.
+    cmp bx, KERNEL_BLOCKS
     jb .load
 
     ; Sum the file's bytes as little-endian words, excluding zone padding.

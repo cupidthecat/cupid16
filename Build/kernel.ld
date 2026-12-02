@@ -40,6 +40,6 @@ SECTIONS
     /DISCARD/ : { *(.comment .eh_frame .note.GNU-stack) }
 
     ASSERT(entry == 0, "The BIOS loader jumps to offset zero")
-    ASSERT(__image_end <= 0xC000, "The kernel payload exceeds the loader's 48 KiB limit")
+    ASSERT(__image_end <= 0x10000, "The kernel payload exceeds its 64 KiB load segment")
     ASSERT(. <= __stack_bottom, "Kernel data and BSS overlap the foreground kernel stack")
 }

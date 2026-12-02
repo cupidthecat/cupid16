@@ -19,8 +19,9 @@ endstruc
 %define SECTORS_PER_TRACK 18
 %define HEADS_PER_CYLINDER 2
 %define FLOPPY_SECTORS 2880
-; Both loaders accept a packed code and data payload of at most 48 KiB.
-%define MAX_KERNEL_SECTORS 96
+; The load starts at physical 10000h. Each BIOS read must fit below 20000h,
+; where the kernel begins allocating application segments.
+%define MAX_KERNEL_SECTORS 128
 
 ; Convert the zero-based sector in AX to BIOS coordinates. CH holds the
 ; cylinder, CL the one-based sector and DH the head. The calculation also
