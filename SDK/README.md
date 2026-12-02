@@ -28,6 +28,8 @@ The template compiles for the 80286 small memory model with near cdecl calls. Th
 
 The headers in `include` document the available calls for files, processes, heap allocation, directories and time. To read their contracts offline, run `doxygen Doxyfile` here and open `docs/html/index.html`.
 
+Use `fcntl(fd, F_DUPFD, minimum)` to duplicate an open descriptor at or above a chosen number. The descriptors share the file position. Each has its own close-on-exec flag, which can be read with `F_GETFD` and set with `F_SETFD`. A new duplicate starts with the flag clear. Fork copies the flags into the child.
+
 Include `<sys/video.h>` to acquire a VGA surface with `video_mode(VIDEO_PLANAR)` or `video_mode(VIDEO_INDEXED)`. Use `video_fill` with a signed pixel rectangle and a palette index. The kernel clips the rectangle to the display. Call `video_mode(VIDEO_RESTORE)` when finished. The kernel also restores the text page if the owner exits or starts a different program.
 
 The display owner can call `video_read_key` to wait for a physical key. Other ready processes continue to run. Navigation keys carry a BIOS scan code, and ordinary terminal input from a serial connection remains available to the owner.

@@ -58,10 +58,13 @@ static int check_descriptors(void)
     char bytes[2];
 
     if (open("/etc/welcome", O_RDONLY) != 3 || dup(3) != 4 || dup2(3, 10) != 10 ||
-        dup2(3, 3) != 3 || dup2(3, 4) != 4 || dup2(-1, 4) != -1 || errno != EBADF ||
-        read(3, bytes, 1) != 1 || bytes[0] != 'W' || close(3) != 0 ||
-        read(4, bytes, 1) != 1 || bytes[0] != 'e' || close(4) != 0 ||
-        read(10, bytes, 1) != 1 || bytes[0] != 'l' || close(10) != 0) {
+        fcntl(3, F_SETFD, FD_CLOEXEC) != 0 || dup2(3, 3) != 3 || fcntl(3, F_GETFD) != FD_CLOEXEC ||
+        dup2(3, 4) != 4 || fcntl(4, F_GETFD) != 0 || dup2(-1, 4) != -1 || errno != EBADF ||
+        fcntl(3, F_DUPFD, 10) != -1 || errno != EMFILE || fcntl(3, F_DUPFD, -1) != -1 ||
+        errno != EINVAL || fcntl(3, F_DUPFD, 8) != 8 || fcntl(8, F_GETFD) != 0 || close(8) != 0 ||
+        read(3, bytes, 1) != 1 || bytes[0] != 'W' || close(3) != 0 || read(4, bytes, 1) != 1 ||
+        bytes[0] != 'e' || close(4) != 0 || read(10, bytes, 1) != 1 || bytes[0] != 'l' ||
+        close(10) != 0) {
         return 10;
     }
     if (pipe((int *)(uintptr_t)0xffffu) != -1 || errno != EFAULT || pipe(0) != -1 || errno != EFAULT ||
@@ -247,11 +250,13 @@ static int check_pipeline(void)
     int ends[2];
     pid_t child;
 
-    if (pipe(ends) != 0 || (child = fork()) < 0) {
+    if (pipe(ends) != 0 || fcntl(ends[1], F_SETFD, FD_CLOEXEC) != 0 || (child = fork()) < 0) {
         return 32;
     }
     if (child == 0) {
-        if (dup2(ends[0], STDIN_FILENO) == STDIN_FILENO && close(ends[0]) == 0 && close(ends[1]) == 0) {
+        if (execve("/missing", args, 0) == -1 && errno == ENOENT &&
+            fcntl(ends[1], F_GETFD) == FD_CLOEXEC && dup2(ends[0], STDIN_FILENO) == STDIN_FILENO &&
+            close(ends[0]) == 0) {
             execve("/bin/cat", args, 0);
         }
         _exit(33);

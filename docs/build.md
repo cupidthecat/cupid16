@@ -83,7 +83,7 @@ On a writable mount, `open` accepts `O_WRONLY` or `O_RDWR` with `O_CREAT`, `O_EX
 
 Use `malloc`, `calloc`, `realloc`, and `free` for dynamic memory in the program's data segment. A standard SDK build reserves about 4 KiB for the heap. `free` makes memory available for reuse in the same program, and exit reclaims the entire segment. Programs that manage their own heap can call `brk` and `sbrk` directly. Keep the break under one allocator's control while its allocations are live.
 
-Use `execve(path, argv, envp)` to replace the current program with another split-I/D executable. `execv(path, argv)` carries forward the current environment. Both calls keep the working directory, open descriptors, and their positions. A failed call returns `-1` and sets `errno`.
+Use `execve(path, argv, envp)` to replace the current program with another split-I/D executable. `execv(path, argv)` carries forward the current environment. Both calls keep the working directory and the positions of inherited descriptors. To release a descriptor when the new image starts, use `fcntl(fd, F_SETFD, FD_CLOEXEC)`. A failed exec keeps every descriptor open and returns `-1` with `errno` set.
 
 Use `chdir` and `getcwd` to change and read the working directory. Children inherit that directory when forked. Pass a buffer of `CUPID16_PATH_MAX + 1` bytes to hold the longest path, including its terminator. For directory traversal, use `opendir`, `readdir`, and `closedir` from `<dirent.h>`. Set `errno` to zero before reading if you need to distinguish end of directory from an error. Native streams return up to 30 bytes per name.
 

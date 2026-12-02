@@ -5,8 +5,9 @@
  */
 
 #include "syscall.h"
-#include "exec.h"
+#include "../LibC/include/fcntl.h"
 #include "Input/Mouse/mouse.h"
+#include "exec.h"
 #include "power.h"
 #include "process.h"
 #include "rtc.h"
@@ -429,8 +430,8 @@ static int16_t open_pipe(uint16_t segment, uint16_t offset)
     if (slot < 0) {
         return slot;
     }
-    entries[descriptors[0]] = (struct app_descriptor){FD_PIPE_READ, (uint8_t)slot};
-    entries[descriptors[1]] = (struct app_descriptor){FD_PIPE_WRITE, (uint8_t)slot};
+    entries[descriptors[0]] = (struct app_descriptor){FD_PIPE_READ, (uint8_t)slot, 0};
+    entries[descriptors[1]] = (struct app_descriptor){FD_PIPE_WRITE, (uint8_t)slot, 0};
     exec_copy_to(segment, offset, descriptors, sizeof descriptors);
     return 0;
 }
@@ -440,9 +441,8 @@ static int16_t open_pipe(uint16_t segment, uint16_t offset)
  * destination.
  *
  * @param[in] old Open source descriptor.
- * @param[in] target Requested destination when exact is nonzero.
- * @param[in] exact Nonzero to replace target, zero to choose the lowest free
- *     slot.
+ * @param[in] target Exact destination or first slot to search.
+ * @param[in] exact Nonzero to replace target, zero to find a free slot.
  * @return New descriptor or a negative errno value.
  */
 static int16_t duplicate(uint16_t old, uint16_t target, int exact)
@@ -454,7 +454,9 @@ static int16_t duplicate(uint16_t old, uint16_t target, int exact)
         return -EBADF;
     }
     if (!exact) {
-        target = free_descriptor(0);
+        if (target >= APP_FD_COUNT)
+            return -EINVAL;
+        target = free_descriptor(target);
         if (target >= APP_FD_COUNT) {
             return -EMFILE;
         }
@@ -464,8 +466,34 @@ static int16_t duplicate(uint16_t old, uint16_t target, int exact)
         hold_file(source);
         close_file(destination);
         *destination = *source;
+        destination->flags = 0;
     }
     return (int16_t)target;
+}
+
+/**
+ * @brief Apply a descriptor command to the active process's table.
+ *
+ * @param[in] fd Source descriptor.
+ * @param[in] command Descriptor operation from CX.
+ * @param[in] argument Minimum duplicate number or descriptor flags from DX.
+ * @return The command result or a negative errno value.
+ */
+static int16_t control_descriptor(uint16_t fd, uint16_t command, uint16_t argument) {
+    struct app_descriptor *file = find_file(fd);
+    if (!file)
+        return -EBADF;
+    switch (command) {
+        case F_DUPFD:
+            return duplicate(fd, argument, 0);
+        case F_GETFD:
+            return file->flags;
+        case F_SETFD:
+            file->flags = argument & FD_CLOEXEC;
+            return 0;
+        default:
+            return -EINVAL;
+    }
 }
 
 /**
@@ -652,8 +680,7 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t mode, uint16_
         if (status == VFS_OK) {
             slot += table * VFS_DESCRIPTOR_COUNT;
             file_refs[slot] = 1;
-            entries[descriptor].slot = (uint8_t)slot;
-            entries[descriptor].kind = FD_FILE;
+            entries[descriptor] = (struct app_descriptor){FD_FILE, (uint8_t)slot, 0};
             return (int16_t)descriptor;
         }
         if (status != VFS_TABLE_FULL) {
@@ -699,6 +726,11 @@ static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t len
     vfs_close(&loader, descriptor);
     switch (status) {
     case EXEC_OK:
+        for (unsigned i = 0; i < APP_FD_COUNT; ++i) {
+            struct app_descriptor *file = &syscall_active->descriptors[i];
+            if (file->kind != FD_FREE && (file->flags & FD_CLOEXEC))
+                close_file(file);
+        }
         process_replace(&image);
     case EXEC_BAD_IMAGE:
         return -ENOEXEC;
@@ -1552,6 +1584,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return open_pipe(ds, bx);
     case 45:
         return duplicate(bx, cx, 1);
+    case 50:
+        return control_descriptor(bx, cx, dx);
     case 55:
         return power_request(bx, cx, dx);
     case 57:
