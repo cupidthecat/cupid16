@@ -171,6 +171,7 @@ static enum fat_status read_geometry(struct fat_volume *volume) {
                 return FAT_CORRUPT;
             while (active--)
                 volume->table += volume->table_sectors;
+            volume->copies = 1;
         }
         volume->root_cluster = le32(bpb + 44);
         if (!data_cluster(volume, volume->root_cluster))
@@ -508,10 +509,11 @@ static int packed_name_matches(const uint8_t *raw, const uint8_t *name) {
 }
 
 enum fat_status fat_find_slot(struct fat_volume *volume, const struct fat_entry *directory,
-                              const uint8_t name[11], struct fat_slot *slot) {
+                              const uint8_t name[11], unsigned count, struct fat_slot *slot) {
     struct fat_cursor cursor;
     const uint8_t *raw;
     uint32_t tail = 0;
+    int past_end = 0;
     if (!directory->directory)
         return FAT_NOT_DIRECTORY;
     enum fat_status status = fat_open_directory(volume, directory->cluster, 0, &cursor);
@@ -526,28 +528,30 @@ enum fat_status fat_find_slot(struct fat_volume *volume, const struct fat_entry 
             break;
         tail = cursor.cluster;
         here = (struct fat_location){cursor.sector, cursor.offset - 32u};
-        if (!raw[0]) {
-            if (slot->entry.sector)
+        past_end |= !raw[0];
+        if (past_end || raw[0] == 0xe5u) {
+            if (slot->existing < count) {
+                slot->records[slot->existing++] = here;
+                slot->moves_end |= past_end;
+            } else if (past_end) {
+                if (slot->moves_end)
+                    slot->end = here;
                 return FAT_OK;
-            slot->entry = here;
-            status = raw_entry(volume, &cursor, &raw);
-            if (status == FAT_OK)
-                slot->end = (struct fat_location){cursor.sector, cursor.offset - 32u};
-            return status == FAT_END ? FAT_OK : status;
-        }
-        if (raw[0] == 0xe5) {
-            if (!slot->entry.sector)
-                slot->entry = here;
-        } else if (!(raw[11] & 0x08) && packed_name_matches(raw, name)) {
-            return FAT_EXISTS;
+            }
+        } else {
+            if (!(raw[11] & 0x08) && packed_name_matches(raw, name))
+                return FAT_EXISTS;
+            if (slot->existing < count)
+                slot->existing = 0;
         }
     }
     if (status != FAT_END)
         return status;
-    if (!slot->entry.sector) {
+    if (slot->existing < count) {
         if (!tail)
             return FAT_FULL;
         slot->tail = tail;
+        slot->moves_end = 1;
     }
     return FAT_OK;
 }

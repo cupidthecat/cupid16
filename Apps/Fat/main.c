@@ -97,14 +97,13 @@ static int report(enum fat_status status) {
         "media or output I/O failed",
         "invalid FAT metadata",
         "unsupported FAT volume or partition",
-        "use an absolute FAT path and an 8.3 name for export",
+        "invalid FAT path or filename",
         "file or directory not found",
         "expected a FAT directory",
         "expected a FAT regular file",
         "destination already exists",
         "volume or fixed root directory is full",
         "check the FAT volume before writing again",
-        "FAT32 is read-only",
     };
     write_text(STDERR_FILENO, "fat: ");
     write_text(STDERR_FILENO, messages[status]);

@@ -23,6 +23,7 @@ WIDE_SEED = "W" * 251 + ".TXT"
 WIDE_NAME = "界" * 251 + ".TXT"
 OEM_NAME = "│" * 8 + "." + "│" * 3
 VIEW_NAME = "Q" * 64 + ".TXT"
+EXPORTED_NAME = "Exported café notes.txt"
 LONG_DIR = "Project Archive"
 LONG_FILE = "Planning résumé.txt"
 RECORDED_LONG_FILE = "AAAAAAAAAAAAxy test.txt"
@@ -100,13 +101,16 @@ def prepare_write_fixture(work, volume, fat_bits):
         add_filler(work, volume, 335)  # The next free cluster is 341.
 
 
-def check_export(qemu, system, work, floppy, fat16, contents):
+def check_export(qemu, system, work, floppy, fat16, fat32, contents):
     session = work / "put-session.img"
     shutil.copyfile(system, session)
-    for fixture in (floppy, fat16):
-        disk = make_disk(work, fixture, "writable.img")
+    payload = contents.replace(b"\n", b"\r\n")
+    for fixture in (floppy, fat16, fat32):
+        geometry = FAT32_GEOMETRY if fixture == fat32 else GEOMETRY
+        disk = make_disk(work, fixture, "writable.img", geometry,
+                         b"\x0c" if fixture == fat32 else None)
         with boot(qemu, session, system_writable=True,
-                  external_disk=(disk, GEOMETRY), external_writable=True) as (serial, _):
+                  external_disk=(disk, geometry), external_writable=True) as (serial, _):
             read_console(serial, PROMPT)
             assert command(serial, "fat get hd0:2 /docs/note.txt /tmp/export") == b""
             assert command(serial, "fat put hd0:2 /tmp/export /FULL/NEW.TXT") == b""
@@ -116,6 +120,12 @@ def check_export(qemu, system, work, floppy, fat16, contents):
                     contents.replace(b"\n", b"\r\n")
                 )
             assert command(serial, "fat put hd0:2 /tmp/export /OUT.TXT") == b""
+            assert command(serial, f'fat put hd0:2 /tmp/export "/FULL/{EXPORTED_NAME}"') == b""
+            readback = command(serial, "fat cat hd0:2 /FULL/EXPORT~1.TXT")
+            assert readback == payload, (fixture.name, readback)
+            assert command(serial, "mount -r hd0:2 /mnt") == b""
+            assert command(serial, f'cat "/mnt/FULL/{EXPORTED_NAME}"') == payload
+            assert command(serial, "umount /mnt") == b""
             assert command(serial, "fat put hd0:2 /tmp/export /out.txt") == (
                 b"fat: destination already exists\r\n"
             )
@@ -130,10 +140,22 @@ def check_export(qemu, system, work, floppy, fat16, contents):
             handle.seek(PARTITION_START * 512)
             written.write_bytes(handle.read(fixture.stat().st_size))
         subprocess.run(["fsck.fat", "-n", written], check=True, stdout=subprocess.DEVNULL)
-        for index, name in enumerate(("::/FULL/NEW.TXT", "::/OUT.TXT", "::/DOCS/NOTE.TXT")):
+        if fixture == fat32:
+            with written.open("rb") as handle:
+                bpb = handle.read(512)
+                reserved, = struct.unpack_from("<H", bpb, 14)
+                fat_sectors, = struct.unpack_from("<I", bpb, 36)
+                root, = struct.unpack_from("<I", bpb, 44)
+                records, slots = fat32_records(handle, (reserved + bpb[16] * fat_sectors) * 512,
+                                               reserved * 512, root)
+                handle.seek(records[slots[b"OUT     TXT"]] + 20)
+                assert struct.unpack("<H", handle.read(2))[0] != 0
+        names = ("::/FULL/NEW.TXT", "::/OUT.TXT", "::/DOCS/NOTE.TXT",
+                 f"::/FULL/{EXPORTED_NAME}")
+        for index, name in enumerate(names):
             extracted = work / f"{fixture.stem}-{system.parent.name}-{index}.txt"
             subprocess.run(["mcopy", "-i", written, name, extracted],
-                           stdin=subprocess.DEVNULL, check=True)
+                           stdin=subprocess.DEVNULL, check=True, env=UTF8_LOCALE)
             assert extracted.read_bytes() == contents
 
 
@@ -341,7 +363,8 @@ def check_fat32(qemu, system, work, disk, payload):
         )
         assert command(serial, f'fat get hd0:2 "/{LONG_DIR}/{LONG_FILE}" /tmp/fat32') == b""
         assert command(serial, "cat /tmp/fat32") == payload
-        assert command(serial, "fat put hd0:2 /etc/motd /CUPID.TXT") == b"fat: FAT32 is read-only\r\n"
+        assert command(serial, "fat put hd0:2 /etc/motd /CUPID.TXT") == b""
+        assert command(serial, "fat cat hd0:2 /CUPID.TXT") == b"Welcome to Cupid16.\r\n"
 
 
 def check_mounted_fat(qemu, system, work, disk, geometry, bits, payload):
@@ -450,14 +473,17 @@ def main():
         cycle = make_cycle(work, floppy)
         write12 = make_filesystem(work, "write12.img", 12, 2880, source, "WRITABLE")
         write16 = make_filesystem(work, "write16.img", 16, PARTITION_SECTORS, source, "WRITABLE")
+        write32 = make_filesystem(work, "write32.img", 32, FAT32_SECTORS, source, "WRITABLE")
         prepare_write_fixture(work, write12, 12)
         prepare_write_fixture(work, write16, 16)
+        prepare_write_fixture(work, write32, 32)
+        add_filler(work, write32, 66040)  # The next two clusters span allocation windows.
         subprocess.run(["mmd", "-i", write16, "::/Long Folder"], check=True)
-        subprocess.run([args.fault_check.resolve(), write12, write16], check=True)
+        subprocess.run([args.fault_check.resolve(), write12, write16, write32], check=True)
         for system in args.systems:
             payload = contents.replace(b"\n", b"\r\n")
             check_media(args.qemu, system, work, floppy, disk, cycle, contents.replace(b"\n", b"\r\n"))
-            check_export(args.qemu, system, work, write12, write16, contents)
+            check_export(args.qemu, system, work, write12, write16, write32, contents)
             check_safe_export(args.qemu, system, work, write12)
             check_fat32(args.qemu, system, work, disk32, contents.replace(b"\n", b"\r\n"))
             for image, geometry, bits in ((disk12, GEOMETRY, 12), (disk, GEOMETRY, 16),

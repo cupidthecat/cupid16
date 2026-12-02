@@ -18,7 +18,7 @@ Run `desktop` from the shell to open the VGA file browser and clock. Use a PC ke
 
 Use `make run-hard-disk` to boot the shell from a writable hard disk image. `make hard-disk` builds the base image at `out/release/hard-disk.img`.
 
-Use `fat ls fd1` to list a FAT12 diskette in drive B, or `fat ls hd1:1` to list a FAT16 or FAT32 partition on the second hard disk. `fat get` copies files to MINIX by their long names or short aliases. `fat put` creates files on writable FAT12 and FAT16 media. See the [FAT data exchange guide](docs/fat.md) for commands and hardware requirements.
+Use `fat ls fd1` to list a FAT12 diskette in drive B, or `fat ls hd1:1` to list a FAT16 or FAT32 partition on the second hard disk. `fat get` copies files to MINIX by their long names or short aliases. `fat put` creates files with short or long names on writable FAT12, FAT16 and FAT32 media. See the [FAT data exchange guide](docs/fat.md) for commands and hardware requirements.
 
 - [Build and test instructions](docs/build.md)
 - [Console SDK](SDK/README.md)
