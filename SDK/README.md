@@ -70,6 +70,24 @@ A C16I payload starts with the magic `C16I` and eight one-byte fields in order: 
 
 Include `<graphics_sprite.h>` and call `graphics_sprite_load` with the bundle path and resource ID. Draw the result using `graphics_sprite_draw` and a planar canvas. The supplied position is the icon's top-left corner or the pointer's hotspot. Transparent pixels leave the destination intact. The same header exposes encode and decode functions for editable files.
 
+## Large documents
+
+Include `<document_store.h>` to create or open a block store. Assign a nonzero 16-bit ID to each page, row group or other record you want to load on its own. An open store reserves its near-memory index for up to 128 live IDs. Each block can hold 1 through 4,096 bytes, for up to 512 KiB of payload in one file. Use `document_store_entry` to walk the IDs and see their sizes and dirty flags.
+
+Call `document_store_lock` with an ID, copy the needed bytes with `resource_copy`, then unlock the ID. The view lasts through the matching unlock. The store keeps at most three resource handles, and unlocked blocks can be evicted. A bad block reports `EIO` when requested. Other intact blocks can still be read. Open a fresh store in a child process after fork.
+
+Use `document_store_put` to stage bytes under a new or existing ID. Changing a block's length leaves its ID intact. Unlock a block before replacing, removing or evicting it. Eviction frees the cached copy while keeping the working version on disk. Appending the staged data must succeed before the in-memory index changes. Closing the store discards pending edits.
+
+Save builds a complete sibling file. It writes the header and directory, streams every block through a bounded buffer, then publishes the completed file with a rename. A callback can update progress or cancel before publication. Save requires room for the staged edits and the replacement while the last saved version still exists. Cancellation and write errors leave pending edits available for retry. A save from an older open snapshot returns `EAGAIN` if another writer replaced or removed the destination. A newly created store uses an unused destination name and reports `EEXIST` if it was taken before Save.
+
+A process or power failure can leave temporary names beginning with `.ds` or `.dc` beside the document. Once the editor has exited, those files can be removed. If the filesystem reports an error during the final rename, reopen the document to determine which complete version is visible.
+
+### C16D version 1
+
+The little-endian header is 16 bytes. Its fields are the four-byte magic `C16D`, the 16-bit version (1), the 16-bit entry count, the 32-bit CRC-32 of the complete directory, and a reserved 32-bit zero. The directory starts immediately after the header. Each 12-byte record contains a 16-bit ID, a 16-bit length, a 32-bit absolute file offset and a 32-bit CRC-32 of the block.
+
+IDs are strictly increasing, and payloads immediately follow the directory in that order. The last payload ends at EOF. An empty document has zero entries and an empty-directory CRC of zero. The open call rejects invalid lengths, gaps, duplicate IDs and truncated or damaged directories. The resource cache checks each payload's CRC on load.
+
 ## Desktop document handlers
 
 Install the native executable with execute permission. Add a registration with a unique filename of up to 14 bytes under `/usr/share/apps`. Remove the registration to remove the handler from Files and the launcher. Files reads the registrations when opening a document. The launcher also reloads them when its menu opens.

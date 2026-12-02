@@ -50,6 +50,8 @@
  * @brief The descriptor is closed or lacks the required access.
  */
 #define EBADF 9
+/** @brief The destination changed since it was opened. */
+#define EAGAIN 11
 /**
  * @brief The requested memory cannot be allocated.
  */
@@ -925,6 +927,7 @@ enum name_operation {
     NAME_LINK,             ///< Create a hard link.
     NAME_RENAME,           ///< Move and allow compatible replacement.
     NAME_RENAME_NOREPLACE, ///< Move to an unused name.
+    NAME_RENAME_CURRENT,   ///< Replace only the inode held by a descriptor.
 };
 
 /**
@@ -934,10 +937,11 @@ enum name_operation {
  * @param[in] destination Near offset of the new pathname.
  * @param[in] segment Caller's data segment.
  * @param[in] operation Link or move behavior.
+ * @param[in] current Expected destination descriptor for NAME_RENAME_CURRENT.
  * @return Zero on success or a negative errno value.
  */
 static int16_t move_or_link(uint16_t source, uint16_t destination, uint16_t segment,
-                            enum name_operation operation) {
+                            enum name_operation operation, uint16_t current) {
     char existing[PATH_BYTES];
     const char *name;
     struct mount_location cwd = syscall_active->cwd;
@@ -960,11 +964,26 @@ static int16_t move_or_link(uint16_t source, uint16_t destination, uint16_t segm
         return -EBUSY;
     if (old.start.volume != next.start.volume)
         return -EXDEV;
+    if (operation == NAME_RENAME_CURRENT) {
+        const struct app_descriptor *file = find_file(current);
+        if (!file || file->kind != FD_FILE)
+            return -EBADF;
+        struct vfs_metadata target;
+        status = vfs_lstat(next.table, next.start.inode, next.path, &target);
+        if (status == VFS_NOT_FOUND ||
+            (status == VFS_OK && (file_volume(file) != next.start.volume ||
+                                 resource_file(file->slot)->number != target.inode)))
+            return -EAGAIN;
+        if (status != VFS_OK)
+            return vfs_error(status);
+        if ((target.mode & 0170000u) != 0100000u)
+            return -EINVAL;
+    }
     if (operation == NAME_LINK)
         status = vfs_link_at(old.table, old.start.inode, old.path, next.start.inode, next.path);
     else
         status = vfs_rename_at(old.table, old.start.inode, old.path, next.start.inode, next.path,
-                               operation == NAME_RENAME, directory_busy);
+                               operation != NAME_RENAME_NOREPLACE, directory_busy);
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -1819,7 +1838,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         }
         return process_wait((int16_t)bx, cx, dx, frame);
     case 9:
-        return move_or_link(bx, cx, ds, NAME_LINK);
+        return move_or_link(bx, cx, ds, NAME_LINK, 0);
     case 10:
         return unlink_file(bx, ds);
     case 11:
@@ -1847,7 +1866,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         // Filesystem sector writes complete synchronously.
         return 0;
     case 38:
-        return move_or_link(bx, cx, ds, NAME_RENAME);
+        return move_or_link(bx, cx, ds, NAME_RENAME, 0);
     case 39:
         return mutate_directory(bx, cx, ds, 0);
     case 40:
@@ -1900,7 +1919,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return process_read_input(bx, frame, mixed, number == 267 ? cx : 0, number == 272);
     }
     case 266:
-        return move_or_link(bx, cx, ds, NAME_RENAME_NOREPLACE);
+        return move_or_link(bx, cx, ds, NAME_RENAME_NOREPLACE, 0);
     case 268: {
         struct video_transfer area;
         if (display_owner != syscall_active)
@@ -1971,6 +1990,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
             exec_copy_to(ds, dx, &view, sizeof view);
         return result;
     }
+    case 285:
+        return move_or_link(bx, cx, ds, NAME_RENAME_CURRENT, dx);
     default:
         break;
     }
