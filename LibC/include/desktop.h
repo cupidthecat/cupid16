@@ -28,15 +28,19 @@ enum desktop_event_type {
 struct desktop_event {
     uint16_t type;           ///< One desktop_event_type value.
     desktop_window_t window; ///< Target window.
-    int16_t x, y;            ///< Pointer relative to the body, possibly outside during capture.
-    uint16_t w, h;           ///< Body width and height for an exposure.
-    uint16_t a, b;           ///< Button levels, focus state or key information.
+    int16_t x;               ///< Pointer column relative to the body, possibly outside it.
+    int16_t y;               ///< Pointer row relative to the body, possibly outside it.
+    uint16_t w;              ///< Body width for an exposure.
+    uint16_t h;              ///< Body height for an exposure.
+    uint16_t a;              ///< Active buttons, activation flag, or BIOS character.
+    uint16_t b;              ///< Changed buttons or BIOS scan code.
 };
 
 /** @brief Initial window size and optional owner for an application-modal window. */
 struct desktop_window_spec {
-    desktop_window_t owner;          ///< Zero for the main window, its handle for a modal child.
-    uint16_t width, height;          ///< Requested body size in pixels. The desktop may clamp it.
+    desktop_window_t owner; ///< Zero for the main window, its handle for a modal child.
+    uint16_t width;         ///< Requested body width in pixels, subject to desktop bounds.
+    uint16_t height;        ///< Requested body height in pixels, subject to desktop bounds.
     char title[DESKTOP_TITLE_BYTES]; ///< Printable ASCII window title.
 };
 
@@ -45,8 +49,10 @@ enum desktop_primitive { DESKTOP_FILL = 1, DESKTOP_LABEL };
 
 /** @brief One rectangle or one run of system-font glyphs in body coordinates. */
 struct desktop_draw {
-    uint16_t x, y;  ///< Origin in the window body.
-    uint16_t w, h;  ///< Fill size. Ignored for a label.
+    uint16_t x;     ///< Left edge in body pixels.
+    uint16_t y;     ///< Top edge in body pixels.
+    uint16_t w;     ///< Fill width in pixels. Ignored for a label.
+    uint16_t h;     ///< Fill height in pixels. Ignored for a label.
     uint8_t kind;   ///< One desktop_primitive value.
     uint8_t color;  ///< Index in the default 16-color palette.
     uint8_t offset; ///< First label byte in desktop_frame.text.
