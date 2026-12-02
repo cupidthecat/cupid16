@@ -6,7 +6,7 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | --- | --- |
 | F10 | Open the Cupid16 menu. Use the arrow keys to select and Enter to launch. |
 | F1 or F2 | Open or raise Files or Clock. |
-| Tab | Bring the next open window to the front. |
+| Tab | Bring the next open window to the front. In Find Files, switch between the query and results. |
 | W, A, S, D | Move the focused window. |
 | Z or X | Shrink or enlarge the focused window. |
 | F3 | Close the focused window. |
@@ -15,6 +15,7 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | F6 | Open the focused window's system menu. |
 | F7 | Open the Files Display menu when Files has focus. |
 | F8 | Open the File menu when Files has focus. |
+| Ctrl+F | Open Find Files or select its query for editing. |
 | Insert | Open Create Folder when Files has focus. |
 | F9 | Rename the selected entry when Files has focus. |
 | Delete | Open a confirmation for the selected file, link or empty folder. |
@@ -45,6 +46,10 @@ Copy To includes nested folders and preserves symbolic links. Press Escape while
 Press Space over the focused entry or right-click an entry to mark it. Files keeps up to 32 marks in one folder as you change pages, views or sort order. Escape clears marks when Files has focus. Opening another folder clears them as well.
 
 Copy To, Move To and Delete use the marked entries when any are present. Files still asks before deleting. If an operation encounters a conflict or other failure, the dialog shows the completed count and the entry that stopped it. Completed entries lose their marks. The rest stay marked for another attempt. Clear the marks before renaming one entry.
+
+Open File → Find Files or press Ctrl+F. Type part of a filename, then press Enter or click Find Here to search the current folder and its subfolders. Click Find Disk or press Ctrl+D to search from `/`. Name matching ignores ASCII case. Use `*` for any number of characters or `?` for one character. When a query contains either wildcard, it matches the full name. Search lists symbolic links by name and skips their targets.
+
+Results show the entry and its containing folder. Page Up and Page Down or the Previous and Next buttons change pages. Choose a match with the arrow keys or the mouse. Enter, Show in Files, or a double-click opens its folder and selects the match in the current display and sort mode. Tab switches between the query and the results. Escape or Stop ends a scan and keeps the matches already shown. Escape closes the window when the scan is idle.
 
 Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
 

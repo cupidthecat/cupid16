@@ -144,6 +144,15 @@ void desktop_files_toggle_mark(struct desktop_files *files, unsigned row);
  * @param[in,out] files Folder listing to refresh.
  */
 void desktop_files_refresh(struct desktop_files *files);
+/**
+ * @brief Open the containing folder and focus the named entry.
+ * @param[in,out] files Browser retaining its display mode and sort order.
+ * @param[in] path Absolute path of the entry to reveal.
+ * @param[in] leaf Offset of the final component, immediately after a slash.
+ * @return Nonzero if the containing folder opened.
+ */
+int desktop_files_reveal(struct desktop_files *files, const char *path, uint16_t leaf);
+
 /** @brief Navigate to the selected directory or return one with a file preview. */
 int desktop_files_open(struct desktop_files *files);
 

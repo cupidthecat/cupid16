@@ -25,7 +25,7 @@ def start_desktop(serial, monitor, screen, folder):
 
 
 def open_transfer(monitor, screen, name, move=False):
-    type_keys(monitor, "f8", "up", *(("ret",) if move else ("up", "ret")))
+    type_keys(monitor, "f8", "up", "up", *(("ret",) if move else ("up", "ret")))
     expect_labels(monitor, screen, {(235, 176): name})
 
 
@@ -196,7 +196,7 @@ def check_marks(qemu, session, screen):
             pointer.move(500, 320)
             type_keys(monitor, "pgup")
             expect_file_names(monitor, screen, tails[:12])
-            type_keys(monitor, "f8", "up", "up", "ret")
+            type_keys(monitor, "f8", "up", "up", "up", "ret")
             expect_labels(monitor, screen, {(145, 176): "Marked entries", (235, 176): "2"})
             enter_destination(monitor, screen, "/tmp/batch")
             type_keys(monitor, "ret")
@@ -207,7 +207,7 @@ def check_marks(qemu, session, screen):
             expect_labels(monitor, screen, {(164, 316): "1 marked"})
             expect_file_names(monitor, screen, tails[:12])
 
-            type_keys(monitor, "spc", "f8", "up", "ret")
+            type_keys(monitor, "spc", "f8", "up", "up", "ret")
             expect_labels(monitor, screen, {(235, 176): "2"})
             enter_destination(monitor, screen, "/tmp/batch-moved")
             type_keys(monitor, "ret")

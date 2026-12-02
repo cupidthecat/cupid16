@@ -5,6 +5,7 @@
 #include "Clock/dial.h"
 #include "Files/dialog.h"
 #include "Files/files.h"
+#include "Files/search.h"
 #include "Windows/bounds.h"
 
 #include <graphics.h>
@@ -48,6 +49,11 @@ enum desk_bounds {
     FILE_DIALOG_WIDTH = 346,
     FILE_DIALOG_HEIGHT = 122,
     PROPERTIES_HEIGHT = 172,
+    FIND_RESULT_TOP = 82,
+    FIND_RESULT_HEIGHT = 16,
+    FIND_NAME_WIDTH = 192,
+    FIND_STATUS_Y = 190,
+    FIND_BUTTON_Y = 210,
     LAUNCH_X = 13,
     LAUNCH_Y = 9,
     LAUNCH_WIDTH = 150,
@@ -60,12 +66,13 @@ enum desk_bounds {
 };
 
 /** @brief Native windows in the desktop's stacking list. */
-enum window_id { WINDOW_FILES, WINDOW_CLOCK, WINDOW_PREVIEW, WINDOW_COUNT };
+enum window_id { WINDOW_FILES, WINDOW_CLOCK, WINDOW_PREVIEW, WINDOW_FIND, WINDOW_COUNT };
 
 /** @brief Double-click targets following the file rows in the pointer history. */
 enum pointer_target {
     ICON_TARGET = DESKTOP_DIRECTORY_ROWS,
     TITLE_TARGET = ICON_TARGET + WINDOW_COUNT,
+    FIND_TARGET = TITLE_TARGET + WINDOW_COUNT,
 };
 
 /** @brief Launch menu actions in display order. */
@@ -92,6 +99,9 @@ enum menu_kind {
     MENU_FILE_DISPLAY,
     MENU_FILE_SORT
 };
+
+/** @brief The Find window follows the modal commands in the File menu. */
+enum file_menu_row { FILE_FIND = FILE_ACTION_COUNT, FILE_MENU_ROWS };
 
 /** @brief The sort submenu follows the three display modes. */
 enum file_display_row { DISPLAY_SORT = FILES_VIEW_COUNT, DISPLAY_ROWS };
@@ -141,6 +151,7 @@ static struct desktop_window windows[WINDOW_COUNT] = {
     {.area = {156, 80, 300, 250}},
     {.area = {392, 51, 228, 118}},
     {.area = {244, 164, 342, 228}},
+    {.area = {174, 134, 444, 244}},
 };
 /** @brief Open windows, bottom to top. The last window has keyboard focus. */
 static uint8_t stacking[WINDOW_COUNT];
@@ -148,6 +159,27 @@ static uint8_t shown;
 static uint16_t preview_row;
 static uint16_t failed;
 static struct desktop_files files;
+
+/** @brief Controls for the search form and result navigation. */
+enum find_control {
+    FIND_FIELD,
+    FIND_HERE,
+    FIND_DISK,
+    FIND_STOP,
+    FIND_PREV,
+    FIND_NEXT,
+    FIND_SHOW,
+    FIND_CONTROL_COUNT
+};
+
+/** @brief Live search cursor and input field of the Find Files window. */
+static struct {
+    struct file_search search;
+    struct desktop_text_field field;
+    char text[SEARCH_QUERY_BYTES];
+    const char *notice;
+    int editing;
+} find;
 
 /** @brief A zero-width dialog leaves the window stack in control of input. */
 static struct video_rect dialog_area;
@@ -243,7 +275,12 @@ static void filename(const struct graphics_canvas *canvas, int16_t x, int16_t y,
 
 /** @brief Return the caption for a window or a minimized icon. */
 static const char *window_title(uint8_t id) {
-    return id == WINDOW_FILES ? "Files" : (id == WINDOW_CLOCK ? "Clock" : files.title);
+    static const char *const titles[WINDOW_COUNT] = {
+        [WINDOW_FILES] = "Files",
+        [WINDOW_CLOCK] = "Clock",
+        [WINDOW_FIND] = "Find Files",
+    };
+    return id == WINDOW_PREVIEW ? files.title : titles[id];
 }
 
 /** @brief Return the desktop icon bounds for a minimized window. */
@@ -353,7 +390,7 @@ static struct video_rect launcher_rows(void) {
  * @return Nonzero when the command can run.
  */
 static int menu_enabled(enum menu_kind kind, unsigned row) {
-    if (kind == MENU_FILE_ACTIONS && row != FILE_CREATE_FOLDER) {
+    if (kind == MENU_FILE_ACTIONS && row != FILE_CREATE_FOLDER && row != FILE_FIND) {
         if (row == FILE_COPY || row == FILE_MOVE || row == FILE_DELETE)
             return files.count || files.marked_count;
         return files.count && (row != FILE_RENAME || !files.marked_count);
@@ -394,13 +431,14 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
         [WIN_SIZE] = {"Size", ""},           [WIN_MINIMIZE] = {"Minimize", "F4"},
         [WIN_MAXIMIZE] = {"Maximize", "F5"}, [WIN_CLOSE] = {"Close", "F3"},
     };
-    static const struct menu_label actions[FILE_ACTION_COUNT] = {
+    static const struct menu_label actions[FILE_MENU_ROWS] = {
         [FILE_CREATE_FOLDER] = {"Create Folder", "Ins"},
         [FILE_RENAME] = {"Rename", "F9"},
         [FILE_PROPERTIES] = {"Properties", ""},
         [FILE_DELETE] = {"Delete", "Del"},
         [FILE_COPY] = {"Copy To...", ""},
         [FILE_MOVE] = {"Move To...", ""},
+        [FILE_FIND] = {"Find Files...", "^F"},
     };
     static const char *const views[FILES_VIEW_COUNT] = {"Names Only", "Names and Details", "Icons"};
     static const char *const orders[FILE_ORDER_COUNT] = {
@@ -957,6 +995,146 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
         dialog_row(&canvas, 86, "Stopped at", dialog.name);
 }
 
+/**
+ * @brief Locate a search control in window coordinates for drawing and hit testing.
+ * @param[in] window Find Files bounds.
+ * @param[in] control Control to locate.
+ * @return Window-relative bounds.
+ */
+static struct video_rect find_control_area(const struct video_rect *window,
+                                           enum find_control control) {
+    switch (control) {
+        case FIND_FIELD:
+            return (struct video_rect){64, 28, window->width - 76, 18};
+        case FIND_HERE:
+            return (struct video_rect){10, 53, 92, 18};
+        case FIND_DISK:
+            return (struct video_rect){108, 53, 92, 18};
+        case FIND_STOP:
+            return (struct video_rect){window->width - 72, 53, 60, 18};
+        case FIND_PREV:
+            return (struct video_rect){10, FIND_BUTTON_Y, 70, 18};
+        case FIND_NEXT:
+            return (struct video_rect){86, FIND_BUTTON_Y, 70, 18};
+        default:
+            return (struct video_rect){window->width - 110, FIND_BUTTON_Y, 98, 18};
+    }
+}
+
+/**
+ * @brief Check whether a search control can be used.
+ * @param[in] control Button or field to check.
+ * @return Nonzero if the control accepts input.
+ */
+static int find_enabled(enum find_control control) {
+    switch (control) {
+        case FIND_HERE:
+        case FIND_DISK:
+            return find.text[0] && find.search.state != SEARCH_RUNNING;
+        case FIND_STOP:
+            return find.search.state == SEARCH_RUNNING;
+        case FIND_NEXT:
+            return find.search.state == SEARCH_MORE;
+        case FIND_PREV:
+            return find.search.page && find.search.state != SEARCH_RUNNING;
+        case FIND_SHOW:
+            return find.search.count != 0;
+        default:
+            return 1;
+    }
+}
+
+/**
+ * @brief Draw a path with an ellipsis before the visible tail if needed.
+ * @param[in] canvas Window canvas.
+ * @param[in] x Left edge of the caption.
+ * @param[in] y Top of the caption.
+ * @param[in] path Start of the path.
+ * @param[in] length Path bytes to draw, excluding the matched name if present.
+ * @param[in] cells Available text cells, at least three.
+ * @param[in] ink Text palette index.
+ */
+static void paint_path_tail(const struct graphics_canvas *canvas, int16_t x, int16_t y,
+                            const char *path, unsigned length, unsigned cells, uint16_t ink) {
+    if (length > cells) {
+        label(canvas, x, y, "...", ink);
+        x += 3 * FONT_CELL;
+        path += length - cells + 3;
+        length = cells - 3;
+    }
+    filename(canvas, x, y, path, length, ink);
+}
+
+/**
+ * @brief Draw the search form within the visible part of its window.
+ * @param[in] canvas Window canvas clipped to the current damage.
+ * @param[in] window Find Files bounds.
+ */
+static void paint_search(const struct graphics_canvas *canvas, const struct video_rect *window) {
+    static const char *const buttons[FIND_CONTROL_COUNT] = {
+        [FIND_HERE] = "Find Here", [FIND_DISK] = "Find Disk", [FIND_STOP] = "Stop",
+        [FIND_PREV] = "Previous",  [FIND_NEXT] = "Next",      [FIND_SHOW] = "Show in Files",
+    };
+    static const char *const status[] = {
+        [SEARCH_IDLE] = "Enter part of a name or use * and ?.",
+        [SEARCH_RUNNING] = "Searching...",
+        [SEARCH_MORE] = "More matches available.",
+        [SEARCH_STOPPED] = "Search stopped.",
+    };
+    struct video_rect field = find_control_area(window, FIND_FIELD);
+    const struct file_search *search = &find.search;
+    label(canvas, 12, field.y + 5, "Name", INK);
+    fill(canvas, field.x, field.y, field.width, field.height, LIGHT);
+    bevel(canvas, field.x, field.y, field.width, field.height, SHADOW, LIGHT);
+    if (find.field.selected)
+        fill(canvas, field.x + 4, field.y + 4, find.field.length * FONT_CELL, 9, SELECT);
+    filename(canvas, field.x + 4, field.y + 5, find.text, SEARCH_QUERY_BYTES - 1u,
+             find.field.selected ? LIGHT : INK);
+    if (find.editing && !find.field.selected)
+        fill(canvas, field.x + 3 + find.field.cursor * FONT_CELL, field.y + 4, 1, 9, INK);
+    for (enum find_control id = FIND_HERE; id < FIND_CONTROL_COUNT; ++id) {
+        struct video_rect box = find_control_area(window, id);
+        int16_t x = box.x + (box.width - (int16_t)strlen(buttons[id]) * FONT_CELL) / 2;
+        bevel(canvas, box.x, box.y, box.width, box.height, LIGHT, SHADOW);
+        label(canvas, x, box.y + 5, buttons[id], find_enabled(id) ? INK : SHADOW);
+    }
+
+    const char *root = search->state == SEARCH_IDLE ? files.path : search->root;
+    label(canvas, 208, 58, "In", INK);
+    paint_path_tail(canvas, 226, 58, root, strlen(root), (window->width - 306) / FONT_CELL, INK);
+
+    int16_t list_height = SEARCH_ROWS * FIND_RESULT_HEIGHT;
+    fill(canvas, 10, FIND_RESULT_TOP, window->width - 20, list_height, LIGHT);
+    bevel(canvas, 10, FIND_RESULT_TOP, window->width - 20, list_height, SHADOW, LIGHT);
+    for (uint16_t row = 0; row < search->count; ++row) {
+        const struct file_match *match = &search->rows[row];
+        int16_t y = FIND_RESULT_TOP + row * FIND_RESULT_HEIGHT;
+        int selected = row == search->selected;
+        uint16_t ink = selected ? LIGHT : INK;
+        if (selected)
+            fill(canvas, 12, y + 2, window->width - 24, FIND_RESULT_HEIGHT - 3, SELECT);
+        filename(canvas, 15, y + 5, match->path + match->leaf, CUPID16_NAME_MAX, ink);
+        paint_path_tail(canvas, 15 + FIND_NAME_WIDTH, y + 5, match->path,
+                        match->leaf > 1u ? match->leaf - 1u : 1u,
+                        (window->width - FIND_NAME_WIDTH - 30) / FONT_CELL, ink);
+    }
+
+    const char *message = find.notice;
+    if (!message && search->incomplete)
+        message = "Some paths could not be searched.";
+    if (!message)
+        message = status[search->state];
+    if (!message)
+        message = search->count ? "End of results." : "No matches.";
+    label(canvas, 10, FIND_STATUS_Y, message, find.notice || search->incomplete ? 4 : INK);
+    if (search->state != SEARCH_IDLE) {
+        char number[11];
+        decimal(number, search->page + 1u);
+        label(canvas, window->width - 100, FIND_STATUS_Y, "Page", INK);
+        label(canvas, window->width - 68, FIND_STATUS_Y, number, INK);
+    }
+}
+
 /** @brief Hardware time shared by all clipped paints of the clock. */
 static time_t clock_stamp;
 
@@ -1098,6 +1276,9 @@ static void paint_window(struct graphics_canvas canvas, uint8_t id, int focused)
         case WINDOW_PREVIEW:
             paint_preview(&canvas, window);
             break;
+        case WINDOW_FIND:
+            paint_search(&canvas, window);
+            break;
     }
 }
 
@@ -1238,6 +1419,10 @@ static void hide_window(uint8_t minimize) {
         redraw(&icon);
     } else {
         window->open = 0;
+        if (id == WINDOW_FIND) {
+            file_search_stop(&find.search);
+            find.search.state = SEARCH_IDLE;
+        }
         if (window->maximized) {
             window->area = window->normal;
             window->maximized = 0;
@@ -1256,6 +1441,7 @@ static const struct video_rect minimum_size[WINDOW_COUNT] = {
     {.width = 292, .height = 234},
     {.width = 172, .height = 100},
     {.width = 224, .height = 100},
+    {.width = 408, .height = 234},
 };
 
 /**
@@ -1410,6 +1596,121 @@ static void open_parent(void) {
     redraw(&windows[WINDOW_FILES].area);
 }
 
+/** @brief Open or raise Find Files and focus the query editor. */
+static void open_search(void) {
+    if (!windows[WINDOW_FIND].open) {
+        find.text[0] = 0;
+        find.search.count = 0;
+        find.notice = 0;
+    }
+    desktop_text_begin(&find.field, find.text, sizeof find.text, 1);
+    find.editing = 1;
+    if (shown && stacking[shown - 1u] == WINDOW_FIND)
+        redraw(&windows[WINDOW_FIND].area);
+    else
+        show_window(WINDOW_FIND);
+}
+
+/**
+ * @brief Change search state in response to a keyboard or pointer command.
+ * @param[in] control Requested operation.
+ */
+static void search_command(enum find_control control) {
+    struct file_search *search = &find.search;
+    if (!find_enabled(control))
+        return;
+    find.notice = 0;
+    switch (control) {
+        case FIND_HERE:
+        case FIND_DISK:
+            if (strchr(find.text, '/')) {
+                find.notice = "Enter a name without a folder path.";
+                break;
+            }
+            file_search_begin(search, control == FIND_DISK ? "/" : files.path, find.text);
+            find.editing = 0;
+            find.field.selected = 0;
+            break;
+        case FIND_PREV:
+        case FIND_NEXT:
+            file_search_page(search, control == FIND_NEXT ? 1 : -1);
+            find.editing = 0;
+            find.field.selected = 0;
+            break;
+        case FIND_STOP:
+            file_search_stop(search);
+            break;
+        case FIND_SHOW: {
+            const struct file_match *match = &search->rows[search->selected];
+            struct stat info;
+            if (lstat(match->path, &info) < 0 || info.st_ino != match->inode ||
+                info.st_dev != match->device || (info.st_mode & S_IFMT) != match->type) {
+                find.notice = "This entry changed. Search again.";
+            } else if (desktop_files_reveal(&files, match->path, match->leaf)) {
+                show_window(WINDOW_FILES);
+                return;
+            } else {
+                find.notice = "Cannot open the containing folder.";
+            }
+            break;
+        }
+        default:
+            return;
+    }
+    redraw(&windows[WINDOW_FIND].area);
+}
+
+/**
+ * @brief Route a key to Find Files before desktop shortcuts.
+ * @param[in] key Character and BIOS scan code.
+ * @return Nonzero if the window handled the key.
+ */
+static int search_key(const struct video_key *key) {
+    struct file_search *search = &find.search;
+    if (key->character == 27) {
+        if (search->state == SEARCH_RUNNING)
+            search_command(FIND_STOP);
+        else
+            hide_window(0);
+    } else if (key->character == '\r') {
+        search_command(find.editing ? FIND_HERE : FIND_SHOW);
+    } else if (key->character == 4) {
+        search_command(FIND_DISK);
+    } else if (key->character == '\t') {
+        find.editing = !find.editing;
+        find.field.selected = 0;
+        redraw(&windows[WINDOW_FIND].area);
+    } else if (!key->character && (key->scan == 0x49 || key->scan == 0x51)) {
+        search_command(key->scan == 0x49 ? FIND_PREV : FIND_NEXT);
+    } else if (!key->character && (key->scan == 0x48 || key->scan == 0x50)) {
+        if (search->count) {
+            if (key->scan == 0x48 && search->selected)
+                --search->selected;
+            if (key->scan == 0x50 && search->selected + 1u < search->count)
+                ++search->selected;
+            find.editing = 0;
+            find.field.selected = 0;
+            redraw(&windows[WINDOW_FIND].area);
+        }
+    } else if (find.editing &&
+               (key->character == '\b' || (key->character >= ' ' && key->character < 127) ||
+                (!key->character && key->scan && strchr("\x47\x4b\x4d\x4f\x53", key->scan)))) {
+        enum desktop_text_change change = desktop_text_edit(&find.field, key);
+        if (change != TEXT_UNCHANGED) {
+            struct video_rect damage = windows[WINDOW_FIND].area;
+            if (!find.notice) {
+                damage.y += 27;
+                damage.height = 46;
+            }
+            find.notice = 0;
+            redraw(&damage);
+        }
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
 /** @brief Route navigation to the file browser or the preview with focus. */
 static void navigate(uint8_t id, const struct video_key *key) {
     if (id == WINDOW_FILES) {
@@ -1483,12 +1784,12 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
     } else if (kind == MENU_FILE_ACTIONS) {
         const struct video_rect *window = &windows[WINDOW_FILES].area;
         struct video_rect button = file_action_button(window);
-        popup.count = FILE_ACTION_COUNT;
+        popup.count = FILE_MENU_ROWS;
         popup.area =
             (struct video_rect){clamp(window->x + button.x, 0, SCREEN_WIDTH - LAUNCH_WIDTH),
                                 clamp(window->y + button.y + button.height, 0,
-                                      SCREEN_HEIGHT - FILE_ACTION_COUNT * LAUNCH_ROW - 2),
-                                LAUNCH_WIDTH, FILE_ACTION_COUNT * LAUNCH_ROW + 2};
+                                      SCREEN_HEIGHT - FILE_MENU_ROWS * LAUNCH_ROW - 2),
+                                LAUNCH_WIDTH, FILE_MENU_ROWS * LAUNCH_ROW + 2};
     } else if (kind == MENU_FILE_DISPLAY) {
         popup.count = DISPLAY_ROWS;
         popup.selected = from == MENU_FILE_SORT ? DISPLAY_SORT : files.view;
@@ -1603,7 +1904,12 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
         } else
             hide_window(row == WIN_MINIMIZE);
     } else if (kind == MENU_FILE_ACTIONS) {
-        open_file_dialog(row);
+        if (row == FILE_FIND) {
+            set_menu(MENU_NONE, 0);
+            open_search();
+        } else {
+            open_file_dialog(row);
+        }
     } else if (kind == MENU_FILE_DISPLAY) {
         if (row == DISPLAY_SORT) {
             set_menu(MENU_FILE_SORT, WINDOW_FILES);
@@ -1681,6 +1987,10 @@ static void dispatch(const struct video_key *key) {
     select_icon(-1);
     if (popup.kind != MENU_NONE) {
         menu_key(key);
+    } else if (key->character == 6) {
+        open_search();
+    } else if (shown && stacking[shown - 1u] == WINDOW_FIND && search_key(key)) {
+        return;
     } else if (key->character == 27) {
         if (files.marked_count && shown && stacking[shown - 1u] == WINDOW_FILES) {
             files.marked_count = 0;
@@ -2026,6 +2336,46 @@ static void click_file_dialog(void) {
 }
 
 /**
+ * @brief Handle a click in Find Files.
+ * @param[in] window Find Files screen bounds.
+ * @param[in] x Horizontal position relative to the window.
+ * @param[in] y Vertical position relative to the window.
+ * @param[in] tick Current input tick for double-click detection.
+ */
+static void click_search(const struct video_rect *window, int16_t x, int16_t y, uint16_t tick) {
+    for (enum find_control id = FIND_FIELD; id < FIND_CONTROL_COUNT; ++id) {
+        struct video_rect box = find_control_area(window, id);
+        if (x < box.x || x >= box.x + box.width || y < box.y || y >= box.y + box.height)
+            continue;
+        pointer.click_ready = 0;
+        if (id == FIND_FIELD) {
+            find.field.cursor =
+                clamp((x - box.x - 4 + FONT_CELL / 2) / FONT_CELL, 0, find.field.length);
+            find.field.selected = 0;
+            find.editing = 1;
+            redraw(window);
+        } else {
+            search_command(id);
+        }
+        return;
+    }
+    if (x >= 10 && x < window->width - 10 && y >= FIND_RESULT_TOP) {
+        unsigned row = (y - FIND_RESULT_TOP) / FIND_RESULT_HEIGHT;
+        if (row < find.search.count) {
+            find.search.selected = row;
+            find.editing = 0;
+            find.field.selected = 0;
+            if (double_press(tick, FIND_TARGET + row))
+                search_command(FIND_SHOW);
+            else
+                redraw(window);
+            return;
+        }
+    }
+    pointer.click_ready = 0;
+}
+
+/**
  * @brief Apply a primary-button press to the desktop or a window.
  * @param[in] tick BIOS tick of the press.
  */
@@ -2073,6 +2423,10 @@ static void click_pointer(uint16_t tick) {
     edges = windows[id].maximized ? 0 : resize_edges(*area, x, y);
     if (y < TITLE_HEIGHT || edges) {
         click_frame(id, x, y, edges, tick);
+        return;
+    }
+    if (id == WINDOW_FIND) {
+        click_search(area, x, y, tick);
         return;
     }
     if (id != WINDOW_FILES || click_file_controls(area, x, y)) {
@@ -2156,7 +2510,7 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
  */
 int main(int argc, char **argv) {
     struct video_event event;
-    uint16_t last_check = 0;
+    uint16_t last_check = 0, last_search = 0;
     int first_frame = 1;
     if (argc > 2) {
         static const char usage[] = "usage: desktop [directory]\n";
@@ -2180,7 +2534,8 @@ int main(int argc, char **argv) {
         enum { CLOCK_CHECK_TICKS = 9 };
 
         int ticking = windows[WINDOW_CLOCK].open && !windows[WINDOW_CLOCK].minimized;
-        uint16_t ticks = ticking ? CLOCK_CHECK_TICKS : 0;
+        int searching = find.search.state == SEARCH_RUNNING;
+        uint16_t ticks = searching ? 1 : (ticking ? CLOCK_CHECK_TICKS : 0);
         // The first mixed wait initializes the shared keyboard and mouse controller.
         if (video_wait_event(&event, first_frame ? 1 : ticks) < 0) {
             failed = 1;
@@ -2191,24 +2546,32 @@ int main(int argc, char **argv) {
             last_check = event.tick;
             clock_stamp = time(0);
             redraw(0);
-        } else if (ticking && (event.type == VIDEO_EVENT_TIMEOUT ||
-                               (uint16_t)(event.tick - last_check) >= CLOCK_CHECK_TICKS)) {
+        } else if (ticking && (uint16_t)(event.tick - last_check) >= CLOCK_CHECK_TICKS) {
             last_check = event.tick;
             refresh_clock();
         }
-        if (event.type == VIDEO_EVENT_TIMEOUT)
-            continue;
         if (event.type == VIDEO_EVENT_POINTER) {
             move_pointer(&event.data.pointer, event.tick);
-            continue;
+        } else if (event.type == VIDEO_EVENT_KEY) {
+            key = event.data.key;
+            if (!dialog_area.width && key.character >= 'A' && key.character <= 'Z')
+                key.character += 'a' - 'A';
+            if (key.character == 0xe0)
+                key.character = 0;
+            dispatch(&key);
         }
-        key = event.data.key;
-        if (!dialog_area.width && key.character >= 'A' && key.character <= 'Z')
-            key.character += 'a' - 'A';
-        if (key.character == 0xe0)
-            key.character = 0;
-        dispatch(&key);
+        if (searching && find.search.state == SEARCH_RUNNING && last_search != event.tick &&
+            !exit_requested) {
+            last_search = event.tick;
+            if (file_search_step(&find.search) && !windows[WINDOW_FIND].minimized) {
+                struct video_rect damage = windows[WINDOW_FIND].area;
+                damage.y += 52;
+                damage.height -= 52;
+                redraw(&damage);
+            }
+        }
     }
+    file_search_stop(&find.search);
     video_mode(VIDEO_RESTORE);
     return failed ? 1 : 0;
 }
