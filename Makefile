@@ -8,6 +8,7 @@ DATA_FLOPPY_DRIVE = -drive "file=$(DATA_FLOPPY),if=floppy,index=1,format=raw,rea
 CC16 ?= ia16-elf-gcc
 LD16 ?= ia16-elf-ld
 OBJCOPY16 ?= ia16-elf-objcopy
+READELF16 ?= ia16-elf-readelf
 AR16 ?= ia16-elf-ar
 HOST_CC ?= cc
 NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch fat desktop
@@ -34,7 +35,8 @@ sdk: $(SDK_ARCHIVE)
 
 $(SDK_ARCHIVE): out/sdk/crt0.o out/sdk/libc.a $(SDK_HEADERS) LibC/include LibC/include/sys \
                 .clang-format Tools/build_sdk.py Tools/build_aout.py Tools/build_font.py Resources/Fonts/console.glyphs Build/app.ld SDK/README.md \
-                SDK/target.mk SDK/Doxyfile SDK/examples/hello/hello.c SDK/examples/hello/Makefile Makefile
+                SDK/VERSION SDK/target.mk SDK/Doxyfile SDK/examples/hello/hello.c SDK/examples/hello/Makefile \
+                Tools/install-ia16.sh Makefile
 	$(PYTHON) Tools/build_sdk.py $@ $(SDK_HEADERS)
 
 apps: $(NATIVE_BINARIES)
@@ -96,16 +98,18 @@ out/debug/task_test.o: Tests/task.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/debug/kernel.elf: out/debug/arena_test.o out/debug/task_test.o
-out/release/kernel.elf: out/release/video.o
-out/debug/kernel.elf: out/debug/video.o
-out/release/kernel.elf: $(addprefix out/release/$(KERNEL_MOUSE_DIR)/,mouse.o mouse_packet.o)
-out/debug/kernel.elf: $(addprefix out/debug/$(KERNEL_MOUSE_DIR)/,mouse.o mouse_packet.o)
-out/%/kernel.elf: out/%/entry.o out/%/arena.o out/%/task.o Build/kernel.ld
-	$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=$(@D)/kernel.map -o $@ $(filter %.o,$^)
+KERNEL_OBJECTS = entry.o arena.o task.o $(1) video.o $(KERNEL_MOUSE_DIR)/mouse.o \
+                 $(KERNEL_MOUSE_DIR)/mouse_packet.o files.o minix.o minix_disk.o minix_path.o \
+                 vfs.o exec.o process.o pipe.o syscall.o tty.o power.o rtc.o
 
-out/release/kernel.elf: out/release/files.o out/release/minix.o out/release/minix_disk.o out/release/minix_path.o out/release/vfs.o out/release/exec.o out/release/process.o out/release/pipe.o out/release/syscall.o out/release/tty.o out/release/power.o out/release/rtc.o
-out/debug/kernel.elf: out/debug/files.o out/debug/minix.o out/debug/minix_disk.o out/debug/minix_path.o out/debug/vfs.o out/debug/exec.o out/debug/process.o out/debug/pipe.o out/debug/syscall.o out/debug/tty.o out/debug/power.o out/debug/rtc.o
+define link_kernel
+out/$(1)/kernel.elf out/$(1)/kernel.map &: $(addprefix out/$(1)/,$(call KERNEL_OBJECTS,$(2))) Build/kernel.ld
+	$$(LD16) -m elf_i386 -z noexecstack -T Build/kernel.ld -Map=out/$(1)/kernel.map \
+		-o out/$(1)/kernel.elf $$(filter %.o,$$^)
+endef
+
+$(eval $(call link_kernel,release))
+$(eval $(call link_kernel,debug,arena_test.o task_test.o))
 
 out/%/files.o: Kernel/files.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -181,8 +185,7 @@ out/%/cupid16.img: out/%/kernel.bin Boot/floppy.asm Include/boot.inc Tools/build
 out/sdk/crt0.o out/sdk/syscalls.o out/sdk/memory.o: out/sdk/%.o: LibC/%.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(NASM) -I Include/ -f elf32 -o $@ $<
-
-out/sdk/memory.o: Include/near_memory.inc
+	$(NASM) -I Include/ -f elf32 -M -MP -MF $(@:.o=.d) -MT $@ $<
 
 out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_polygon.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o: out/sdk/%.o: LibC/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -242,23 +245,37 @@ out/host/video-app.o: Tests/video_app.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/apps/cat.elf out/apps/ls.elf out/apps/mkdir.elf out/apps/rmdir.elf out/apps/rm.elf out/apps/ln.elf out/apps/mv.elf out/apps/touch.elf out/apps/date.elf out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf out/host/video-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
-out/apps/sh.elf: out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
-	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
+sh_objects := out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o
+fat_objects := out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o
+desktop_objects := $(DESKTOP_OBJECTS)
 
-out/apps/fat.elf: out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-write.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
-	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
-
-out/apps/desktop.elf: $(DESKTOP_OBJECTS) out/sdk/crt0.o out/sdk/libc.a Build/app.ld
-	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
-
-out/host/video-app.elf: out/host/video-app.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
-	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
+define link_program
+out/apps/$(1).elf out/apps/$(1).map &: $(or $($(1)_objects),out/apps/$(1).o) out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+	$$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -Map=out/apps/$(1).map \
+		-o out/apps/$(1).elf $$(filter %.o %.a,$$^)
+endef
+$(foreach app,$(NATIVE_PROGRAMS),$(eval $(call link_program,$(app))))
 
 $(NATIVE_BINARIES): %: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
+
+IMAGE_NAMES := cupid16.img system.img hard-disk.img desktop-system.img desktop-hard-disk.img
+APP_ELFS := $(addsuffix .elf,$(NATIVE_BINARIES))
+APP_MAPS := $(addsuffix .map,$(NATIVE_BINARIES))
+
+.PHONY: distribution
+distribution: out/debug/manifest.json out/release/manifest.json
+
+out/%/segments.txt: out/%/kernel.elf $(APP_ELFS)
+	$(READELF16) --wide --program-headers $^ > $@
+
+out/%/manifest.json: $(addprefix out/%/,$(IMAGE_NAMES)) out/%/kernel.bin out/%/kernel.elf \
+                     out/%/kernel.map out/%/segments.txt out/system/root.img $(SDK_ARCHIVE) \
+                     $(NATIVE_BINARIES) $(APP_ELFS) $(APP_MAPS) Tools/build_manifest.py
+	$(PYTHON) Tools/build_manifest.py $@ $(filter-out %.py,$^)
 
 out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout out/host/video-app.aout: %.aout: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@

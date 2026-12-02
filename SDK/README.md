@@ -8,6 +8,16 @@ make -C examples/hello
 
 The guest executable is `examples/hello/hello`. Copy it to a Cupid16 MINIX image as an executable and run it from the native shell. It writes `Hello from Cupid16.` to standard output and exits with status zero. Set `CC16`, `LD16` or `PYTHON` when the tools have different names on your host.
 
+`VERSION` identifies the SDK release. To use the same compiler and linker as CI on Ubuntu 24.04 x86-64, run these commands from the extracted kit. The installer checks the package digests before extracting the tools.
+
+```sh
+toolchain="$HOME/cupid16-ia16"
+sh tools/install-ia16.sh "$toolchain"
+export PATH="$toolchain/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$toolchain/usr/x86_64-linux-gnu/ia16-elf/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+make -C examples/hello
+```
+
 To start an application, copy the example directory, rename `hello.c` and pass the new program name in `APP`. Set `SDK_ROOT` to the extracted SDK directory when building outside the kit.
 
 ```sh

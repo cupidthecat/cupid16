@@ -15,7 +15,7 @@ concurrency:
 jobs:
   floppy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -52,14 +52,14 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/cupid16-test"
           "$RUNNER_TEMP/cupid16-test/bin/pip" install -r Tests/requirements.txt
           wait "$toolchain_pid"
+          printf '%s\n' "$toolchain/usr/bin" >> "$GITHUB_PATH"
+          printf 'LD_LIBRARY_PATH=%s\n' "$toolchain/usr/x86_64-linux-gnu/ia16-elf/lib" >> "$GITHUB_ENV"
       - name: Test both configurations
         env:
           PYTHONUNBUFFERED: '1'
-        run: |
-          toolchain="$RUNNER_TEMP/cupid16-ia16"
-          export PATH="$toolchain/usr/bin:$PATH"
-          export LD_LIBRARY_PATH="$toolchain/usr/x86_64-linux-gnu/ia16-elf/lib"
-          make -j"$(nproc)" --output-sync=target test PYTHON="$RUNNER_TEMP/cupid16-test/bin/python"
+        run: make -j"$(nproc)" --output-sync=target test PYTHON="$RUNNER_TEMP/cupid16-test/bin/python"
+      - name: Compare clean debug and release distributions
+        run: python3 Tests/reproducible.py
       - name: Build the SDK reference
         run: |
           python3 -m zipfile -e out/sdk/cupid16-sdk.zip "$RUNNER_TEMP/sdk-docs"

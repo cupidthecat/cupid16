@@ -9,6 +9,7 @@ from zipfile import ZipFile, ZipInfo
 def build(output, headers):
     inputs = {
         "README.md": Path("SDK/README.md"),
+        "VERSION": Path("SDK/VERSION"),
         "Doxyfile": Path("SDK/Doxyfile"),
         ".clang-format": Path(".clang-format"),
         "target.mk": Path("SDK/target.mk"),
@@ -19,6 +20,7 @@ def build(output, headers):
         "lib/libc.a": Path("out/sdk/libc.a"),
         "tools/build_aout.py": Path("Tools/build_aout.py"),
         "tools/build_font.py": Path("Tools/build_font.py"),
+        "tools/install-ia16.sh": Path("Tools/install-ia16.sh"),
         "fonts/console.glyphs": Path("Resources/Fonts/console.glyphs"),
     }
     for header in headers:

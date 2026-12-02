@@ -1,6 +1,6 @@
 # Build and test Cupid16
 
-Use GNU Make 4, NASM 2.16 or later, Python 3.9 or later, GCC-IA16, and IA16 binutils. Add QEMU with `qemu-system-i386` on your path for the automated tests and interactive session.
+Use GNU Make 4.3 or later, NASM 2.16 or later, Python 3.9 or later, GCC-IA16, and IA16 binutils. Add QEMU with `qemu-system-i386` on your path for the automated tests and interactive session.
 
 The test target also uses a host C compiler. Set `HOST_CC=gcc` if your compiler is installed as `gcc` rather than `cc`.
 
@@ -58,6 +58,14 @@ make run DATA_FLOPPY=out/minix-app.img
 Programs can open regular files and use `read`, `write`, `lseek`, and `close`. The volume root is the initial working directory. Programs start with descriptors 0 through 2 reserved for standard streams and can open eight files or directories. Standard output and error go to the console until the program redirects them.
 
 Run `date` in the native shell to print the hardware clock in UTC. Set the AT clock to UTC in firmware. Native programs can read it with `gettimeofday` or `time`, and use `gmtime` to split a timestamp into calendar fields. The RTC supplies whole seconds. The signed seconds field in `gettimeofday` reaches its limit on January 19, 2038 at 03:14:07 UTC.
+
+## Compare full builds
+
+Run `make -j2 distribution` to build the diagnostic, console and desktop images for debug and release, the shared root volume, native programs and the SDK. Each configuration has a `manifest.json` under `out/debug` or `out/release`. File names are relative to `out`. Each entry records the byte length and SHA-256 digest.
+
+The linker writes a map beside each kernel and installed program ELF. Each configuration's `segments.txt` lists the ELF program headers. For a LOAD segment, `FileSiz` counts bytes in the executable and `MemSiz` includes zero-filled storage. The loader reserves application stack and heap space separately. Set `READELF16` to use another compatible readelf executable.
+
+With the build tools on your path, run `python3 Tests/reproducible.py` to build the committed revision in two temporary directories with two and four make jobs. The test verifies both sets of manifests, compares the files byte for byte, and checks which objects recompile after two component headers change. Pass a Git revision to compare another version that supports the distribution target. CI also builds an application outside the source tree using the extracted SDK and runs it in both guests.
 
 ## Check the instruction set
 
