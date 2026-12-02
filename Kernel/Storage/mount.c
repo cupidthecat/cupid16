@@ -3,6 +3,7 @@
  * @brief Attach external MINIX volumes and resolve paths across mount points.
  */
 #include "mount.h"
+#include "Fat/vfs_fat.h"
 #include "minix.h"
 #include "rtc.h"
 
@@ -16,13 +17,17 @@
 
 /** @brief External device reservation and filesystem state for one mount slot. */
 struct mounted_volume {
-    struct vfs_table table;      ///< Attached driver and volume.
-    struct minix_volume minix;   ///< Fixed sector caches and open inode references.
+    struct vfs_table table; ///< Attached driver and volume.
+
+    union {
+        struct minix_volume minix; ///< Writable or read-only MINIX state.
+        struct fat_vfs_volume fat; ///< Read-only FAT state.
+    } fs;                          ///< Exactly one driver's fixed caches are active.
     struct mount_location point; ///< Covered directory in the parent volume.
     uint32_t first;              ///< First sector on the device.
     uint16_t drive;              ///< BIOS drive number.
     uint16_t partition;          ///< Selected MBR slot, or zero for raw floppy media.
-    uint16_t root;               ///< Root inode number within this volume.
+    vfs_ino_t root;              ///< Root inode number within this volume.
     uint16_t lost;               ///< Nonzero after a diskette change or transfer failure.
 };
 
@@ -131,19 +136,34 @@ int mount_has_child(struct mount_location location) {
 }
 
 /**
- * @brief Transfer one filesystem-relative sector through the BIOS DMA buffer.
+ * @brief Transfer one sector through the BIOS kernel DMA buffer.
  * @param[in,out] volume External mount and its sticky media status.
- * @param[in] sector Sector relative to the selected volume.
+ * @param[in] sector Absolute device sector.
  * @param[in] write Nonzero to store the prepared DMA buffer.
  * @return Nonzero after a complete transfer.
  */
-static uint16_t transfer_sector(struct mounted_volume *volume, uint16_t sector, uint16_t write) {
+static uint16_t transfer_sector(struct mounted_volume *volume, uint32_t sector, uint16_t write) {
     if (medium_ready(volume) != VFS_OK || !bios_media_size(volume->drive))
         return 0;
-    if (bios_media_transfer(volume->drive, volume->first + sector, sector_buffer, write) == 1)
+    if (bios_media_transfer(volume->drive, sector, sector_buffer, write) == 1)
         return 1;
     if (volume->drive == 1)
         volume->lost = 1;
+    return 0;
+}
+
+/**
+ * @brief Read an absolute device sector into a filesystem's cache.
+ * @param[in,out] device External mount owning the drive.
+ * @param[in] sector Absolute device sector.
+ * @param[out] bytes Buffer of at least 512 bytes.
+ * @return Zero on a complete read or nonzero on media failure.
+ */
+static int read_fat_sector(void *device, uint32_t sector, uint8_t *bytes) {
+    if (!transfer_sector(device, sector, 0))
+        return 1;
+    for (unsigned index = 0; index < SECTOR_BYTES; ++index)
+        bytes[index] = sector_buffer[index];
     return 0;
 }
 
@@ -155,12 +175,8 @@ static uint16_t transfer_sector(struct mounted_volume *volume, uint16_t sector, 
  * @return Nonzero after a complete read.
  */
 static uint16_t read_sector(void *device, uint16_t sector, void *destination) {
-    uint8_t *bytes = destination;
-    if (!transfer_sector(device, sector, 0))
-        return 0;
-    for (unsigned index = 0; index < SECTOR_BYTES; ++index)
-        bytes[index] = sector_buffer[index];
-    return 1;
+    struct mounted_volume *volume = device;
+    return !read_fat_sector(volume, volume->first + sector, destination);
 }
 
 /**
@@ -171,10 +187,11 @@ static uint16_t read_sector(void *device, uint16_t sector, void *destination) {
  * @return Nonzero after a complete write.
  */
 static uint16_t write_sector(void *device, uint16_t sector, const void *source) {
+    struct mounted_volume *volume = device;
     const uint8_t *bytes = source;
     for (unsigned index = 0; index < SECTOR_BYTES; ++index)
         sector_buffer[index] = bytes[index];
-    return transfer_sector(device, sector, 1);
+    return transfer_sector(volume, volume->first + sector, 1);
 }
 
 /**
@@ -189,27 +206,31 @@ static uint32_t read_long(const uint8_t *bytes) {
 }
 
 /**
- * @brief Validate the chosen MINIX partition and reserve its absolute extent.
+ * @brief Identify the filesystem type and reserve the selected primary partition.
  * @param[in,out] volume External volume receiving its start sector.
  * @param[in] slot Primary MBR entry number from 1 to 4.
  * @param[in,out] sectors Device capacity on entry and partition length on success.
  * @param[in] read_only Nonzero when an overlapping partition cannot be modified.
+ * @param[out] has_minix Nonzero for a MINIX type, zero for a FAT type.
  * @return VFS_OK or an invalid partition or media error.
  */
 static enum vfs_status read_partition(struct mounted_volume *volume, uint16_t slot,
-                                      uint32_t *sectors, int read_only) {
+                                      uint32_t *sectors, int read_only, int *has_minix) {
     const uint8_t *entries = sector_buffer + 446u;
     const uint8_t *entry = entries + (slot - 1u) * 16u;
     uint32_t first, length;
     if (bios_media_transfer(volume->drive, 0, sector_buffer, 0) != 1)
         return VFS_IO;
-    if (sector_buffer[510] != 0x55u || sector_buffer[511] != 0xaau || entry[4] != 0x81u)
+    if (sector_buffer[510] != 0x55u || sector_buffer[511] != 0xaau)
+        return VFS_INVALID;
+    *has_minix = entry[4] == 0x81u;
+    if (!*has_minix && !fat_partition_type(entry[4]))
         return VFS_INVALID;
     first = read_long(entry + 8);
     length = read_long(entry + 12);
     if (!first || first >= *sectors || !length || length > *sectors - first)
         return VFS_CORRUPT;
-    if (!read_only) {
+    if (*has_minix && !read_only) {
         for (unsigned index = 0; index < 4; ++index) {
             const uint8_t *other = entries + index * 16u;
             if (other != entry && other[4]) {
@@ -228,7 +249,8 @@ enum vfs_status mount_attach(uint16_t drive, uint16_t partition, struct mount_lo
                              int read_only) {
     struct mounted_volume *volume = 0;
     struct vfs_metadata root;
-    uint32_t sectors;
+    uint32_t capacity, sectors;
+    int has_minix = 1;
     enum vfs_status status;
     if (!point.inode || covering_mount(point) || mount_has_drive(drive))
         return VFS_BUSY;
@@ -243,15 +265,16 @@ enum vfs_status mount_attach(uint16_t drive, uint16_t partition, struct mount_lo
     }
     if (!volume)
         return VFS_TABLE_FULL;
-    sectors = bios_media_size(drive);
-    if (!sectors)
+    capacity = bios_media_size(drive);
+    if (!capacity)
         return VFS_IO;
+    sectors = capacity;
     volume->drive = drive;
     volume->partition = partition;
     volume->lost = 0;
     volume->first = 0;
     if (partition) {
-        status = read_partition(volume, partition, &sectors, read_only);
+        status = read_partition(volume, partition, &sectors, read_only, &has_minix);
         if (status != VFS_OK)
             return status;
     } else {
@@ -261,14 +284,28 @@ enum vfs_status mount_attach(uint16_t drive, uint16_t partition, struct mount_lo
         if (initial != 1 || medium_ready(volume) != VFS_OK)
             return VFS_IO;
     }
-    if (sectors > UINT16_MAX)
-        sectors = UINT16_MAX;
-    status = vfs_status_from_minix(minix_mount(&volume->minix, (uint16_t)sectors, volume,
-                                               read_sector, read_only ? 0 : write_sector));
-    if (status != VFS_OK)
-        return status;
-    volume->minix.clock = rtc_time;
-    vfs_mount(&volume->table, &minix_vfs_driver, &volume->minix);
+    if (has_minix) {
+        uint16_t limit = sectors < UINT16_MAX ? (uint16_t)sectors : UINT16_MAX;
+        enum minix_status result = minix_mount(&volume->fs.minix, limit, volume, read_sector,
+                                               read_only ? 0 : write_sector);
+        if (result == MINIX_OK) {
+            volume->fs.minix.clock = rtc_time;
+            vfs_mount(&volume->table, &minix_vfs_driver, &volume->fs.minix);
+        } else if (partition || result != MINIX_FORMAT) {
+            return vfs_status_from_minix(result);
+        } else {
+            has_minix = 0;
+        }
+    }
+    if (!has_minix) {
+        status =
+            fat_vfs_mount(&volume->fs.fat, read_fat_sector, volume, capacity, (uint8_t)partition);
+        if (status != VFS_OK)
+            return status;
+        if (!read_only)
+            return VFS_READ_ONLY;
+        vfs_mount(&volume->table, &fat_vfs_driver, &volume->fs.fat);
+    }
     status = vfs_stat(&volume->table, 0, "/", &root);
     if (status != VFS_OK || (root.mode & MODE_TYPE) != MODE_DIRECTORY) {
         vfs_unmount(&volume->table);
@@ -363,7 +400,7 @@ enum vfs_status mount_resolve(struct mount_location start, const char *path,
             break;
         }
         while (path[length] && path[length] != '/') {
-            if (length == VFS_NAME_MAX)
+            if (length == VFS_PATH_MAX)
                 return VFS_BAD_PATH;
             result->leaf[length] = path[length];
             ++length;
@@ -464,31 +501,28 @@ static uint16_t path_length(const char *path) {
 }
 
 enum vfs_status mount_getcwd(struct mount_location start, char *path, uint16_t size) {
-    char prefix[PATH_BYTES];
-    enum vfs_status status = mount_ready(start.volume);
-    if (status == VFS_OK)
-        status = vfs_getcwd(mount_table(start.volume), start.inode, path, size);
-    while (status == VFS_OK && start.volume) {
-        uint16_t tail = path_length(path);
-        uint16_t length;
+    struct mount_location ancestors[EXTERNAL_VOLUMES + 1u];
+    char *end = path;
+    uint16_t depth = 0;
+    while (start.volume) {
+        ancestors[depth++] = start;
         start = volumes[start.volume - 1u].point;
-        status = mount_ready(start.volume);
-        if (status != VFS_OK)
-            break;
-        status = vfs_getcwd(mount_table(start.volume), start.inode, prefix, sizeof prefix);
-        if (status != VFS_OK)
-            break;
-        if (tail == 1u) {
-            path[0] = 0;
-            tail = 0;
-        }
-        length = path_length(prefix);
-        if (length + tail >= size)
-            return VFS_SHORT_BUFFER;
-        for (uint16_t index = tail + 1u; index != 0; --index)
-            path[length + index - 1u] = path[index - 1u];
-        for (uint16_t index = 0; index < length; ++index)
-            path[index] = prefix[index];
     }
-    return status;
+    ancestors[depth++] = start;
+    while (depth) {
+        struct mount_location directory = ancestors[--depth];
+        enum vfs_status status = mount_ready(directory.volume);
+        if (status == VFS_OK)
+            status = vfs_getcwd(mount_table(directory.volume), directory.inode, end, size);
+        if (status != VFS_OK)
+            return status;
+        uint16_t length = path_length(end);
+        if (length == 1u && end != path) {
+            *end = 0;
+        } else {
+            end += length;
+            size -= length;
+        }
+    }
+    return VFS_OK;
 }

@@ -141,10 +141,10 @@ static int read_child(const char *path, off_t *position, char *name) {
     errno = 0;
     if (*position)
         seekdir(directory, *position);
-    struct dirent *entry = 0;
+    struct dirent_long record, *entry = 0;
     if (!errno) {
         do {
-            entry = readdir(directory);
+            entry = readdir_long(directory, &record);
         } while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
     }
     int result = errno ? -1 : 0;
@@ -174,7 +174,7 @@ static int walk_tree(int cleanup, int (*canceled)(void)) {
     unsigned depth = 0;
     off_t position = 0;
     for (;;) {
-        char name[CUPID16_NAME_MAX + 1u];
+        char name[CUPID16_LONG_NAME_MAX + 1u];
         struct stat info;
         if (!cleanup && canceled()) {
             errno = EINTR;

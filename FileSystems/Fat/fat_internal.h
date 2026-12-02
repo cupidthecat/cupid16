@@ -13,6 +13,24 @@ struct fat_location {
     uint16_t offset; ///< Byte offset within the sector.
 };
 
+/** @brief Position within the fixed root or a cluster-backed directory. */
+struct fat_cursor {
+    uint32_t position;         ///< Logical byte offset of the next raw record.
+    uint32_t sector;           ///< Volume-relative sector containing the next record.
+    uint32_t cluster;          ///< Cluster containing sector, or zero for a fixed root.
+    uint32_t clusters_left;    ///< Number of validated clusters including this one.
+    uint16_t remaining;        ///< Remaining entries in a fixed root.
+    uint16_t offset;           ///< Offset within the current sector, possibly 512 at its end.
+    uint8_t sector_in_cluster; ///< Sector index within the current cluster.
+};
+
+/** @brief Last cluster visited during a positional file read. */
+struct fat_read_cursor {
+    uint32_t first;   ///< First cluster of the file being read.
+    uint32_t cluster; ///< Most recently reached cluster.
+    uint32_t index;   ///< Zero-based index of cluster within the chain.
+};
+
 /** @brief Location of a new short-name record and its following end marker. */
 struct fat_slot {
     struct fat_location entry; ///< Reusable directory record.
@@ -70,6 +88,72 @@ enum fat_status fat_find_slot(struct fat_volume *volume, const struct fat_entry 
                               const uint8_t name[11], struct fat_slot *slot);
 
 /**
+ * @brief Initialize a position within a validated directory.
+ * @param[in,out] volume Mounted volume and sector buffers.
+ * @param[in] cluster First cluster of the directory, or zero for a fixed root.
+ * @param[in] position Byte offset of a raw 32-byte directory record.
+ * @param[out] cursor Initialized iterator on success.
+ * @return FAT_OK, FAT_END after the directory, or a validation or media error.
+ */
+enum fat_status fat_open_directory(struct fat_volume *volume, uint32_t cluster, uint32_t position,
+                                   struct fat_cursor *cursor);
+
+/**
+ * @brief Read one occupied short record and any preceding validated long name.
+ * @param[in,out] volume Mounted volume and sector buffers.
+ * @param[in,out] cursor Directory position advanced past the returned entry.
+ * @param[out] entry Decoded record on success.
+ * @return FAT_OK, FAT_END, or a media or metadata error.
+ */
+enum fat_status fat_next_entry(struct fat_volume *volume, struct fat_cursor *cursor,
+                               struct fat_entry *entry);
+
+/**
+ * @brief Resolve a pathname starting from a mounted FAT directory.
+ * @param[in,out] volume Mounted volume.
+ * @param[in] cluster Starting directory cluster for relative paths.
+ * @param[in] path NUL-terminated absolute or relative pathname.
+ * @param[out] entry Lookup result on success.
+ * @return FAT_OK or a lookup or media error.
+ */
+enum fat_status fat_lookup_at(struct fat_volume *volume, uint32_t cluster, const char *path,
+                              struct fat_entry *entry);
+
+/**
+ * @brief Decode a live short record at a previously resolved disk location.
+ * @param[in,out] volume Mounted filesystem and sector buffers.
+ * @param[in] sector Volume-relative sector of the record.
+ * @param[in] offset Aligned byte offset within the sector.
+ * @param[out] entry Entry metadata. Long names require a directory scan.
+ * @return FAT_OK or a validation or media error.
+ */
+enum fat_status fat_entry_at(struct fat_volume *volume, uint32_t sector, uint16_t offset,
+                             struct fat_entry *entry);
+
+/**
+ * @brief Validate a regular file's complete allocation chain.
+ * @param[in,out] volume Mounted filesystem and sector buffers.
+ * @param[in] file Decoded directory entry for the file.
+ * @return FAT_OK if the chain covers exactly its file length, or an error.
+ */
+enum fat_status fat_validate_file(struct fat_volume *volume, const struct fat_entry *file);
+
+/**
+ * @brief Borrow bytes at an offset in a validated file.
+ * @param[in,out] volume Mounted filesystem and sector buffers.
+ * @param[in,out] cursor Chain position. Initialize its first field to zero before use.
+ * @param[in] cluster First data cluster of the file.
+ * @param[in] size File length in bytes.
+ * @param[in] position Starting byte offset.
+ * @param[out] bytes Borrowed sector span valid until the next driver call.
+ * @param[out] count Number of available bytes.
+ * @return FAT_OK, FAT_END at EOF, or a media or chain error.
+ */
+enum fat_status fat_file_span(struct fat_volume *volume, struct fat_read_cursor *cursor,
+                              uint32_t cluster, uint32_t size, uint32_t position,
+                              const uint8_t **bytes, uint16_t *count);
+
+/**
  * @brief Add one VFAT record or invalidate a broken sequence.
  *
  * @param[in,out] name Pending sequence initialized with a count of zero.
@@ -91,7 +175,8 @@ void fat_decode_long_name(const struct fat_long_name *name, const uint8_t *raw, 
  *
  * @param[in] raw The 32-byte short-name directory record including display-case flags.
  * @param[out] path Storage for FAT_SHORT_NAME_BYTES bytes.
+ * @param[out] oem Storage for FAT_OEM_NAME_BYTES legacy alias bytes.
  */
-void fat_decode_short_name(const uint8_t *raw, char *path);
+void fat_decode_short_name(const uint8_t *raw, char *path, char *oem);
 
 #endif

@@ -108,25 +108,31 @@ static char *emit_utf8(char *out, uint32_t point) {
     return out;
 }
 
-void fat_decode_short_name(const uint8_t *raw, char *path) {
+void fat_decode_short_name(const uint8_t *raw, char *path, char *oem) {
     for (unsigned part = 0; part < 2; ++part) {
         unsigned cursor = part ? 8u : 0u;
         unsigned limit = part ? 11u : 8u;
-        if (part && raw[cursor] != ' ')
+        if (part && raw[cursor] != ' ') {
             *path++ = '.';
+            *oem++ = '.';
+        }
         for (; cursor < limit && raw[cursor] != ' '; ++cursor) {
             uint8_t byte = raw[cursor];
             if (!cursor && byte == 5)
                 byte = 0xe5;
             if ((raw[12] & (part ? 0x10u : 0x08u)) && byte >= 'A' && byte <= 'Z')
                 byte += 'a' - 'A';
+            if (byte < ' ' || byte == 0x7fu)
+                byte = '?';
+            *oem++ = (char)byte;
             if (byte >= 0x80u)
                 path = emit_utf8(path, cp437[byte - 0x80u]);
             else
-                *path++ = byte < ' ' || byte == 0x7fu ? '?' : (char)byte;
+                *path++ = (char)byte;
         }
     }
     *path = 0;
+    *oem = 0;
 }
 
 void fat_decode_long_name(const struct fat_long_name *name, const uint8_t *raw, char *path) {

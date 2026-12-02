@@ -10,7 +10,7 @@
 /** @brief A directory or inode in the native mount table. */
 struct mount_location {
     uint16_t volume; ///< Mount slot. Zero denotes the boot volume.
-    uint16_t inode;  ///< Inode within the volume, or zero for its root.
+    vfs_ino_t inode; ///< Inode within the volume, or zero for its root.
 };
 
 /** @brief How to resolve the last component of a path. */
@@ -26,7 +26,7 @@ struct mount_path {
     struct mount_location start;  ///< Anchor for the remaining pathname.
     const char *path;             ///< Borrows the input path or the local component buffer.
     uint16_t covered;             ///< Nonzero if an entry lookup ended on a live mount point.
-    char leaf[VFS_NAME_MAX + 2u]; ///< Single component with room for a final slash.
+    char leaf[VFS_PATH_MAX + 2u]; ///< Single component with room for a final slash.
 };
 
 /**

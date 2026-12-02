@@ -8,6 +8,7 @@ global fork, wait4, _getpid
 global utime, gettimeofday
 global dup, dup2, pipe, fcntl
 global chdir, _getcwd, _read_directory, _open_directory_at, _lstat_directory_at
+global _read_directory_long
 global mkdir, rmdir, rename, rename_noreplace, link, unlink, symlink, readlink
 global stat, lstat, fstat, reboot
 global __cupid16_syscall_result
@@ -56,6 +57,7 @@ native_call _open_directory_at, 273, 2
 native_call _lstat_directory_at, 274, 3
 native_call mount, 275, 3
 native_call umount, 276, 1
+native_call _read_directory_long, 277, 2
 
 ; F_DUPFD and F_SETFD take a third word. F_GETFD accepts just fd and command.
 fcntl:

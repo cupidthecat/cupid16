@@ -29,7 +29,7 @@ enum desktop_file_order {
 
 /** @brief Directory entry and the metadata used in the icon and detail views. */
 struct desktop_file_entry {
-    char name[CUPID16_NAME_MAX + 1u]; ///< Name in the current working directory.
+    char name[CUPID16_LONG_NAME_MAX + 1u]; ///< Name in the current working directory.
     mode_t mode;                      ///< File mode, or zero if metadata was unavailable.
     off_t size;                       ///< Logical size in bytes.
     time_t modified;                  ///< UTC modification time.
@@ -37,7 +37,7 @@ struct desktop_file_entry {
 
 /** @brief An entry marked for a later operation in the same directory. */
 struct desktop_file_mark {
-    char name[CUPID16_NAME_MAX + 1u]; ///< Name before sorting or paging.
+    char name[CUPID16_LONG_NAME_MAX + 1u]; ///< Name before sorting or paging.
     struct stat info;                 ///< Identity when the entry was marked.
 };
 
@@ -54,7 +54,7 @@ struct desktop_files {
     uint16_t selected;                   ///< Selected entry when the page is nonempty.
     uint16_t more;                       ///< Nonzero when another page is available.
     const char *message;                 ///< Optional browser error.
-    char title[CUPID16_NAME_MAX + 1u];   ///< Name of the previewed file.
+    char title[CUPID16_LONG_NAME_MAX + 1u]; ///< Name of the previewed file.
     char preview[DESKTOP_PREVIEW_BYTES]; ///< Sanitized bytes from the open file.
     uint16_t preview_length;             ///< Number of bytes in the preview.
     uint16_t truncated;                  ///< Nonzero when the preview omitted bytes.
@@ -97,14 +97,14 @@ void desktop_files_parent(struct desktop_files *files);
 /**
  * @brief Create a child directory and refresh the current listing at its first page.
  * @param[in,out] files Browser whose working directory will contain the new folder.
- * @param[in] name Null-terminated single path component of up to CUPID16_NAME_MAX bytes.
+ * @param[in] name Null-terminated single path component of up to CUPID16_LONG_NAME_MAX bytes.
  * @return Null on success, otherwise a borrowed message that can be shown in the dialog.
  */
 const char *desktop_files_create_folder(struct desktop_files *files, const char *name);
 /**
  * @brief Rename the selected entry and refresh the listing from its first page.
  * @param[in,out] files Browser with an entry selected in the current working directory.
- * @param[in] name NUL-terminated single path component of up to CUPID16_NAME_MAX bytes.
+ * @param[in] name NUL-terminated single path component of up to CUPID16_LONG_NAME_MAX bytes.
  * @return Null on success or for an unchanged name, otherwise a borrowed error message.
  */
 const char *desktop_files_rename(struct desktop_files *files, const char *name);

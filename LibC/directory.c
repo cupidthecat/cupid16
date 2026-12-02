@@ -36,6 +36,14 @@ extern int _getcwd(char *buffer, size_t size);
 extern int _read_directory(int fd, struct dirent *entry);
 
 /**
+ * @brief Fetch the next native directory record with extended name storage.
+ * @param[in] fd Directory descriptor.
+ * @param[out] entry Space for an extended directory record.
+ * @return One for a record, zero at EOF, or -1 with errno set.
+ */
+extern int _read_directory_long(int fd, struct dirent_long *entry);
+
+/**
  * @brief Open a read-only directory relative to an existing directory descriptor.
  * @param[in] fd Descriptor anchoring a relative path.
  * @param[in] path NUL-terminated pathname.
@@ -54,6 +62,8 @@ extern int _lstat_directory_at(int fd, const char *path, struct stat *info);
 
 _Static_assert(offsetof(struct dirent, d_name) == 10 && sizeof(struct dirent) == 42,
                "Native directory record layout");
+_Static_assert(offsetof(struct dirent_long, d_name) == 10 && sizeof(struct dirent_long) == 522,
+               "Extended directory record layout");
 
 char *getcwd(char *buffer, size_t size)
 {
@@ -101,6 +111,10 @@ int dirfd(DIR *directory) {
 struct dirent *readdir(DIR *directory)
 {
     return _read_directory(directory->fd, &directory->entry) > 0 ? &directory->entry : 0;
+}
+
+struct dirent_long *readdir_long(DIR *directory, struct dirent_long *entry) {
+    return _read_directory_long(directory->fd, entry) > 0 ? entry : 0;
 }
 
 off_t telldir(DIR *directory)

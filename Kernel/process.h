@@ -82,7 +82,7 @@ int16_t process_power_status(void);
  * @param[in] inode Directory inode, or zero to check the entire volume.
  * @return Nonzero if a live process has a matching working directory.
  */
-int process_uses_directory(uint16_t volume, uint16_t inode);
+int process_uses_directory(uint16_t volume, vfs_ino_t inode);
 
 /**
  * @brief Reap a matching child, parking the caller when required.

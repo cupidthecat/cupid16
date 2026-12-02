@@ -265,7 +265,8 @@ int file_search_step(struct file_search *search) {
             continue;
         }
         errno = 0;
-        struct dirent *entry = readdir(search->directory);
+        struct dirent_long record;
+        struct dirent_long *entry = readdir_long(search->directory, &record);
         if (!entry) {
             if (errno)
                 search->incomplete = 1;

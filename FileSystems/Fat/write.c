@@ -33,6 +33,7 @@ static uint8_t allocation[(FAT_CLUSTER_SLOTS + 7u) / 8u];
 static enum fat_status save_sector(struct export_file *file, uint32_t sector,
                                    const uint8_t *bytes) {
     struct fat_volume *volume = file->volume;
+    volume->cached_data = UINT32_MAX;
     if (sector >= volume->sectors)
         return FAT_CORRUPT;
     return file->write(volume->context, volume->first + sector, bytes) ? FAT_IO : FAT_OK;

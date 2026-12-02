@@ -1,6 +1,6 @@
 /**
  * @file dirent.h
- * @brief Defines directory streams and the native 30-byte filename record.
+ * @brief Defines directory streams and short and extended directory records.
  */
 
 #ifndef CUPID16_DIRENT_H
@@ -9,10 +9,12 @@
 #include <sys/types.h>
 
 /**
- * @brief Maximum directory component length in bytes, excluding its
- * terminator.
+ * @brief Maximum component length returned by readdir in bytes, excluding its terminator.
  */
 #define CUPID16_NAME_MAX 30u
+
+/** @brief Maximum UTF-8 component bytes returned through the extended directory interface. */
+#define CUPID16_LONG_NAME_MAX 511u
 
 /**
  * @brief Directory record copied through the native syscall interface.
@@ -22,6 +24,14 @@ struct dirent {
     off_t d_offset;                     ///< Byte offset of the entry in the directory.
     uint16_t d_namlen;                  ///< Name length excluding the terminator.
     char d_name[CUPID16_NAME_MAX + 1u]; ///< Null-terminated component name.
+};
+
+/** @brief Directory record with room for a native long filename. */
+struct dirent_long {
+    uint32_t d_ino;                          ///< Inode number.
+    off_t d_offset;                          ///< Position of the directory record.
+    uint16_t d_namlen;                       ///< Byte length of the name excluding its terminator.
+    char d_name[CUPID16_LONG_NAME_MAX + 1u]; ///< Null-terminated UTF-8 component.
 };
 
 /**
@@ -71,6 +81,15 @@ int dirfd(DIR *directory);
  *     error.
  */
 struct dirent *readdir(DIR *directory);
+
+/**
+ * @brief Read the next directory record using the volume's long name when it fits.
+ *
+ * @param[in,out] directory Open stream whose position advances on success.
+ * @param[out] entry Caller-owned record.
+ * @return Entry on success, or null at end or on error.
+ */
+struct dirent_long *readdir_long(DIR *directory, struct dirent_long *entry);
 
 /**
  * @brief Read the position of the next directory entry.

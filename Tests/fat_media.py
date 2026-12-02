@@ -8,7 +8,9 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 
-from boot import HARD_DISK_GEOMETRY, boot, read_console
+from boot import HARD_DISK_GEOMETRY, boot, read_console, type_keys
+from desktop import ACTIVE, BLUE, PAPER, WHITE, expect_labels, expect_pixels
+from desktop_find import open_find
 
 PROMPT = b"sh$ "
 GEOMETRY = (615, 8, 17)
@@ -17,6 +19,10 @@ PARTITION_START = 65536
 PARTITION_SECTORS = 16384
 FAT32_SECTORS = 73728
 MAX_NAME = "N" * 251 + ".TXT"
+WIDE_SEED = "W" * 251 + ".TXT"
+WIDE_NAME = "界" * 251 + ".TXT"
+OEM_NAME = "│" * 8 + "." + "│" * 3
+VIEW_NAME = "Q" * 64 + ".TXT"
 LONG_DIR = "Project Archive"
 LONG_FILE = "Planning résumé.txt"
 RECORDED_LONG_FILE = "AAAAAAAAAAAAxy test.txt"
@@ -222,15 +228,35 @@ def check_media(qemu, system, work, floppy, disk, bad_floppy, payload):
         assert command(serial, "fat cat fd1 /docs/note.txt/") == b"fat: expected a FAT directory\r\n"
 
 
-def make_fat32(work, source):
+def make_fat32(work, source, probe):
     volume = make_filesystem(work, "fat32.img", 32, FAT32_SECTORS, source, "FAT32")
     add_filler(work, volume, 65536)
     subprocess.run(["mmd", "-i", volume, f"::/{LONG_DIR}"], check=True)
-    for name in (f"{LONG_DIR}/{LONG_FILE}", MAX_NAME, RECORDED_LONG_FILE,
-                 "Broken checksum.txt", "Unpaired surrogate.txt", "Broken ordinal.txt", "OEM.TXT"):
+    subprocess.run(["mmd", "-i", volume, "::/WIDE"], check=True)
+    for name in (f"{LONG_DIR}/{LONG_FILE}", MAX_NAME, f"WIDE/{WIDE_SEED}", RECORDED_LONG_FILE,
+                 "Broken checksum.txt", "Unpaired surrogate.txt", "Broken ordinal.txt", "OEM.TXT",
+                 "OEM2.TXT"):
         subprocess.run(["mcopy", "-i", volume, source, f"::/{name}"], check=True, env=UTF8_LOCALE)
+    subprocess.run(["mcopy", "-i", volume, probe, "::/PROBE.BIN"], check=True)
     subprocess.run(["fsck.fat", "-n", volume], check=True, stdout=subprocess.DEVNULL)
     return volume
+
+
+def fat32_records(handle, data, fat, cluster):
+    records, short_slots = [], {}
+    while cluster < 0x0ffffff8:
+        sector = data + (cluster - 2) * 512
+        handle.seek(sector)
+        directory = handle.read(512)
+        for offset in range(0, len(directory), 32):
+            if directory[offset] == 0:
+                return records, short_slots
+            if directory[offset + 11] != 0x0f:
+                short_slots[directory[offset:offset + 11]] = len(records)
+            records.append(sector + offset)
+        handle.seek(fat + cluster * 4)
+        cluster, = struct.unpack("<I", handle.read(4))
+    return records, short_slots
 
 
 def patch_fat32(disk, bad_chain=False):
@@ -242,28 +268,14 @@ def patch_fat32(disk, bad_chain=False):
         copies = bpb[16]
         fat_sectors, = struct.unpack_from("<I", bpb, 36)
         root_cluster, = struct.unpack_from("<I", bpb, 44)
-        data = reserved + copies * fat_sectors
+        data = base + (reserved + copies * fat_sectors) * 512
         # Select the second FAT and disfigure the inactive header.
         handle.seek(base + 40)
         handle.write(b"\x81\x00")
         handle.seek(base + reserved * 512)
         handle.write(b"\0")
         fat = base + (reserved + fat_sectors) * 512
-        records = []
-        short_slots = {}
-        cluster = root_cluster
-        while cluster < 0x0ffffff8:
-            sector = base + (data + cluster - 2) * 512
-            handle.seek(sector)
-            directory = handle.read(512)
-            for offset in range(0, len(directory), 32):
-                if directory[offset] == 0:
-                    break
-                if directory[offset + 11] != 0x0f:
-                    short_slots[directory[offset:offset + 11]] = len(records)
-                records.append(sector + offset)
-            handle.seek(fat + cluster * 4)
-            cluster, = struct.unpack("<I", handle.read(4))
+        records, short_slots = fat32_records(handle, data, fat, root_cluster)
         handle.seek(records[short_slots[b"PROJEC~1   "]] + 20)
         assert struct.unpack("<H", handle.read(2))[0] > 0
         # The two halves of the UTF-16 surrogate pair cross a VFAT record boundary.
@@ -282,6 +294,20 @@ def patch_fat32(disk, bad_chain=False):
         handle.write(b"\x02")
         handle.seek(records[short_slots[b"OEM     TXT"]])
         handle.write(b"\x90")  # DOS code page 437 encodes É as 0x90.
+        handle.seek(records[short_slots[b"OEM2    TXT"]])
+        handle.write(b"\xb3" * 11)  # The decoded alias exceeds the old 30-byte record.
+        handle.seek(records[short_slots[b"WIDE       "]])
+        wide_dir = handle.read(32)
+        high, = struct.unpack_from("<H", wide_dir, 20)
+        low, = struct.unpack_from("<H", wide_dir, 26)
+        records, short_slots = fat32_records(handle, data, fat, high << 16 | low)
+        # Keep the valid 255-unit name and its alias, but make its UTF-8 form exceed PATH_MAX.
+        wide = short_slots[b"WWWWWW~1TXT"]
+        offsets = (1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30)
+        for unit in range(251):
+            record, slot = divmod(unit, len(offsets))
+            handle.seek(records[wide - record - 1] + offsets[slot])
+            handle.write("界".encode("utf-16le"))
         if bad_chain:
             handle.seek(fat + root_cluster * 4)
             handle.write(struct.pack("<I", root_cluster))
@@ -294,9 +320,10 @@ def check_fat32(qemu, system, work, disk, payload):
               external_disk=(disk, FAT32_GEOMETRY)) as (serial, _):
         read_console(serial, PROMPT)
         listed = command(serial, "fat ls hd0:2").decode("utf-8").splitlines()
-        assert listed == ["DOCS/", "EMPTY.TXT", "FILL.BIN", f"{LONG_DIR}/", MAX_NAME,
+        assert listed == ["DOCS/", "EMPTY.TXT", "FILL.BIN", f"{LONG_DIR}/", "WIDE/", MAX_NAME,
                           SURROGATE_NAME, "BROKEN~1.TXT", "UNPAIR~1.TXT", "BROKEN~2.TXT",
-                          "ÉEM.TXT"], listed
+                          "ÉEM.TXT", OEM_NAME, "PROBE.BIN"], listed
+        assert command(serial, "fat ls hd0:2 /WIDE") == WIDE_NAME.encode("utf-8") + b"\r\n"
         assert command(serial, f'fat ls hd0:2 "/{LONG_DIR}"') == (
             LONG_FILE.encode("utf-8") + b"\r\n"
         )
@@ -317,6 +344,66 @@ def check_fat32(qemu, system, work, disk, payload):
         assert command(serial, "fat put hd0:2 /etc/motd /CUPID.TXT") == b"fat: FAT32 is read-only\r\n"
 
 
+def check_mounted_fat(qemu, system, work, disk, geometry, bits, payload):
+    session = work / "mounted-fat.img"
+    shutil.copyfile(system, session)
+    with boot(qemu, session, system_writable=True, external_disk=(disk, geometry)) as (serial, _):
+        read_console(serial, PROMPT)
+        assert command(serial, "mount hd0:2 /mnt") == b"mount: /mnt: read-only operation required\r\n"
+        assert command(serial, "mount -r hd0:2 /mnt") == b""
+        assert command(serial, "cat /mnt/docs/note.txt") == payload
+        assert command(serial, "cat /mnt/docs/../../etc/motd") == b"Welcome to Cupid16.\r\n"
+        assert command(serial, "ln -s /mnt/DOCS /tmp/there") == b""
+        assert command(serial, "cat /tmp/there/note.txt") == payload
+        assert command(serial, "mkdir /mnt/NEW") == b"mkdir: /mnt/NEW: read-only filesystem\r\n"
+        assert command(serial, "umount /mnt < /mnt/EMPTY.TXT") == (
+            b"umount: /mnt: device or directory in use\r\n"
+        )
+        if bits == 12:
+            assert command(serial, 'cat "/mnt/DOCS/Backup Notes.txt"') == payload
+            assert command(serial, "cat /mnt/CROSS.TXT") == payload
+        if bits == 16:
+            assert command(serial, "ls /mnt/VIEW") == VIEW_NAME.encode("ascii") + b"\r\n"
+        if bits == 32:
+            listing = command(serial, "ls /mnt").decode("utf-8").splitlines()
+            assert MAX_NAME in listing and OEM_NAME in listing
+            assert command(serial, "ls /mnt/WIDE") == b"WWWWWW~1.TXT\r\n"
+            for alias in ("BROKEN~1.TXT", "UNPAIR~1.TXT", "BROKEN~2.TXT"):
+                assert alias in listing
+                assert command(serial, f"cat /mnt/{alias}") == payload
+            assert command(serial, "cat /mnt/WIDE/WWWWWW~1.TXT") == payload
+            assert command(serial, f'cat "/mnt/{LONG_DIR}/{LONG_FILE}"') == payload
+            assert command(serial, f'cd "/mnt/{LONG_DIR}"; pwd') == b"/mnt/Project Archive\r\n"
+            assert command(serial, "cd ..; cd ..; pwd") == b"/\r\n"
+            assert command(serial, "/mnt/PROBE.BIN; echo $?") == b"0\r\n"
+        assert command(serial, "umount /mnt") == b""
+        assert command(serial, "ls /mnt") == b""
+
+
+def check_mounted_desktop(qemu, system, work, disk):
+    screen = work / "fat-preview.ppm"
+    with boot(qemu, system, external_disk=(disk, GEOMETRY), memory="1") as (serial, monitor):
+        read_console(serial, PROMPT)
+        assert command(serial, "mount -r hd0:2 /mnt") == b""
+        serial.sendall(b"desktop /mnt/VIEW\r")
+        expect_pixels(monitor, screen, {(200, 86): ACTIVE})
+        type_keys(monitor, "ret")
+        expect_labels(monitor, screen, {(256, 198): "Readable on two filesystems."})
+        type_keys(monitor, "f4")
+        type_keys(monitor, "f9")
+        expect_labels(monitor, screen, {(249, 199): VIEW_NAME[-35:]}, ink=WHITE, paper=BLUE)
+        expect_pixels(monitor, screen, {(469, 198): PAPER})
+        type_keys(monitor, "esc")
+        open_find(monitor, screen)
+        query = VIEW_NAME.lower()
+        for end in range(5, len(query) + 5, 5):
+            type_keys(monitor, *["dot" if ch == "." else ch for ch in query[end - 5:end]])
+            expect_labels(monitor, screen, {(242, 167): query[:end][-59:]}, paper=WHITE)
+        type_keys(monitor, "ret")
+        expect_labels(monitor, screen, {(189, 221): VIEW_NAME[:32], (381, 221): "/mnt/VIEW"},
+                      ink=WHITE, paper=BLUE)
+
+
 def check_fat32_geometry(qemu, system, work, volume):
     disk = make_disk(work, volume, "fat32-invalid.img", FAT32_GEOMETRY, b"\x0b")
     with boot(qemu, system, external_disk=(disk, FAT32_GEOMETRY)) as (serial, _):
@@ -326,6 +413,7 @@ def check_fat32_geometry(qemu, system, work, volume):
     with boot(qemu, system, external_disk=(disk, FAT32_GEOMETRY)) as (serial, _):
         read_console(serial, PROMPT)
         assert command(serial, "fat ls hd0:2") == b"fat: invalid FAT metadata\r\n"
+        assert command(serial, "mount -r hd0:2 /mnt") == b"mount: /mnt: cannot read or verify the volume\r\n"
 
     with disk.open("r+b") as handle:
         handle.seek(PARTITION_START * 512 + 36)
@@ -340,6 +428,7 @@ def main():
     parser.add_argument("--qemu", default="qemu-system-i386")
     parser.add_argument("--hard-disk", type=Path, required=True)
     parser.add_argument("--fault-check", type=Path, required=True)
+    parser.add_argument("--mount-probe", type=Path, required=True)
     parser.add_argument("systems", type=Path, nargs="+")
     args = parser.parse_args()
     with TemporaryDirectory() as temporary:
@@ -351,8 +440,11 @@ def main():
         add_straddling_chain(work, floppy, source)
         subprocess.run(["mcopy", "-i", floppy, source, "::/DOCS/Backup Notes.txt"], check=True)
         fat16 = make_filesystem(work, "fat16.img", 16, PARTITION_SECTORS, source, "PARTITION")
+        subprocess.run(["mmd", "-i", fat16, "::/VIEW"], check=True)
+        subprocess.run(["mcopy", "-i", fat16, source, f"::/VIEW/{VIEW_NAME}"], check=True)
         disk = make_disk(work, fat16)
-        fat32 = make_fat32(work, source)
+        fat32 = make_fat32(work, source, args.mount_probe)
+        disk12 = make_disk(work, floppy, "fat12-external.img")
         disk32 = make_disk(work, fat32, "fat32-external.img", FAT32_GEOMETRY, b"\x0c")
         patch_fat32(disk32)
         cycle = make_cycle(work, floppy)
@@ -363,10 +455,15 @@ def main():
         subprocess.run(["mmd", "-i", write16, "::/Long Folder"], check=True)
         subprocess.run([args.fault_check.resolve(), write12, write16], check=True)
         for system in args.systems:
+            payload = contents.replace(b"\n", b"\r\n")
             check_media(args.qemu, system, work, floppy, disk, cycle, contents.replace(b"\n", b"\r\n"))
             check_export(args.qemu, system, work, write12, write16, contents)
             check_safe_export(args.qemu, system, work, write12)
             check_fat32(args.qemu, system, work, disk32, contents.replace(b"\n", b"\r\n"))
+            for image, geometry, bits in ((disk12, GEOMETRY, 12), (disk, GEOMETRY, 16),
+                                          (disk32, FAT32_GEOMETRY, 32)):
+                check_mounted_fat(args.qemu, system, work, image, geometry, bits, payload)
+            check_mounted_desktop(args.qemu, system, work, disk)
         check_fat32_geometry(args.qemu, args.systems[0], work, fat32)
         check_overlapping_partition(args.qemu, args.systems[0], work, write16)
         with boot(args.qemu, args.hard_disk, disk_geometry=HARD_DISK_GEOMETRY,
@@ -379,7 +476,7 @@ def main():
             assert command(serial, "fat put hd0:1 /etc/motd /OUT.TXT") == (
                 b"fat: cannot lock the external drive for writing\r\n"
             )
-    print("FAT12, FAT16 and FAT32 data exchange passed.")
+    print("FAT12, FAT16 and FAT32 data exchange and mounted reads passed.")
 
 
 if __name__ == "__main__":

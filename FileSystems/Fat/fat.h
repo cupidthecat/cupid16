@@ -10,6 +10,8 @@
 #define FAT_SECTOR_BYTES 512u
 /** @brief Storage for an 8.3 alias in UTF-8 including the dot and terminator. */
 #define FAT_SHORT_NAME_BYTES (11u * 3u + 2u)
+/** @brief Storage for a short alias in the disk's OEM encoding. */
+#define FAT_OEM_NAME_BYTES 13u
 /** @brief Maximum VFAT name length in UTF-16 code units. */
 #define FAT_LONG_NAME_UNITS 255u
 /** @brief Storage for the longest possible UTF-8 name and its terminator. */
@@ -55,6 +57,7 @@ struct fat_volume {
     uint32_t root_cluster;               ///< First root cluster on FAT32, zero otherwise.
     uint32_t data;                       ///< First sector of cluster 2.
     uint32_t cached_table;               ///< Sector currently in fat_bytes, or zero.
+    uint32_t cached_data;                ///< Sector currently in bytes, or UINT32_MAX if empty.
     uint32_t clusters;                   ///< Number of clusters in the data region.
     uint16_t root_entries;               ///< Number of 32-byte entries in the root.
     uint32_t table_sectors;              ///< Sector count in one FAT copy.
@@ -70,8 +73,13 @@ struct fat_volume {
 struct fat_entry {
     uint32_t size;                       ///< File size in bytes.
     uint32_t cluster;                    ///< First data cluster or zero for an empty file.
+    uint32_t sector;                     ///< Volume-relative sector of the short record.
+    uint16_t offset;                     ///< Byte offset of that record within its sector.
+    uint16_t date;                       ///< Packed DOS modification date.
+    uint16_t time;                       ///< Packed DOS modification time.
     uint8_t directory;                   ///< Nonzero for a directory.
     char name[FAT_SHORT_NAME_BYTES];     ///< DOS code page 437 alias decoded to UTF-8.
+    char oem_name[FAT_OEM_NAME_BYTES];   ///< Alias bytes for legacy directory records.
     char long_name[FAT_LONG_NAME_BYTES]; ///< Validated UTF-8 long name, or an empty string.
 };
 
@@ -100,6 +108,13 @@ struct fat_stamp {
  */
 enum fat_status fat_mount(struct fat_volume *volume, fat_reader read, void *context,
                           uint32_t sectors, uint8_t partition);
+
+/**
+ * @brief Identify a primary MBR partition type handled by the FAT reader.
+ * @param[in] type One MBR partition type byte.
+ * @return Nonzero for a supported FAT partition type.
+ */
+int fat_partition_type(uint8_t type);
 
 /**
  * @brief Find an entry by either name, folding ASCII case.
