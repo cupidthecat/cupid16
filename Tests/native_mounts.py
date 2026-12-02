@@ -7,7 +7,7 @@ import struct
 from tempfile import TemporaryDirectory
 
 from boot import boot, listen, read_console, type_keys
-from desktop import ACTIVE, PAPER, PROMPT, WHITE, SerialPointer, expect_file_names
+from desktop import ACTIVE, BLUE, PAPER, PROMPT, WHITE, SerialPointer, expect_file_names
 from desktop import expect_folder_error, expect_labels, expect_pixels
 from build_minix import build
 from desktop_file_actions import shell
@@ -138,6 +138,7 @@ def check_mounts(qemu, system, work, probe):
             type_keys(monitor, "ret")
             expect_file_names(monitor, screenshot, ["nested", "note", "out", "saved"])
             type_keys(monitor, "down")
+            expect_labels(monitor, screenshot, {(170, 138): "note"}, ink=WHITE, paper=BLUE)
             open_transfer(monitor, screenshot, "note")
             enter_destination(monitor, screenshot, "/tmp")
             type_keys(monitor, "ret")
@@ -178,6 +179,15 @@ def check_external_trash(qemu, system, work, probe):
         command(serial, f"mount -r hd1:2 {old}/docs/lock")
         command(serial, f"{old}/probe trash-put {old}/docs; echo $?", b"16\r\n")
         command(serial, "umount hd1:2")
+        command(serial, f"mkdir {old}/.cupid-trash")
+        command(serial, f"echo keep > {old}/.cupid-trash/owner")
+        command(serial, f"{old}/probe trash-list")
+        command(serial, f"{old}/probe trash-put {old}/docs/letter; echo $?", b"17\r\n")
+        command(serial, f"cat {old}/.cupid-trash/owner", b"keep\r\n")
+        command(serial, f"cat {old}/docs/letter", SOURCE)
+        command(serial, f"rm {old}/.cupid-trash/owner")
+        command(serial, f"{old}/probe trash-put {old}/.cupid-trash; echo $?", b"22\r\n")
+        command(serial, f"ls {old}/.cupid-trash")
         command(serial, f"{old}/probe trash-put-cancel {old}/docs/letter; echo $?", b"4\r\n")
         command(serial, f"cat {old}/docs/letter", SOURCE)
         command(serial, f"ls {old}/.cupid-trash", b"format\r\n")
