@@ -40,6 +40,16 @@ Read events with `event_timer_read(&event, 0)` to wait, or pass `EVENT_TIMER_NON
 
 Each process can reserve four timers. Starting another returns `EAGAIN`. Reading a one-shot event frees its slot. `event_timer_cancel(id)` frees the slot and removes any queued event. Cancel the handle before closing or reusing its window. Fork gives the child an empty queue. Exec and exit release the departing image's timers.
 
+## Clipboard and drop targets
+
+Include `<sys/clipboard.h>` to publish or read one item of up to 2,048 bytes. Publish with `clipboard_write` and a zero revision to replace the previous snapshot. The kernel keeps its own copy in movable conventional memory. The publishing process can reuse its buffer or exit. The data persists until the next replacement, an explicit clear, or reboot.
+
+Read with `clipboard_read`. A zero capacity requests only the format, length and revision. A sufficient buffer receives the metadata and payload from the same snapshot, and a short buffer returns `ERANGE` before writing either. For a conditional replacement or clear, pass the revision from that read to `clipboard_write`. It returns `EAGAIN` if another client already changed the item. A clear uses the empty format with zero bytes.
+
+The built-in text format uses printable ASCII, tabs and LF line breaks. The file-list format starts with a four-byte `clipboard_file_list` header, followed by a 20-byte `clipboard_file` and NUL-terminated absolute path for each item. Record lengths include that terminator and all integer fields use little endian. The identity fields let the recipient detect changes before acting. Applications can agree on opaque formats using IDs starting at `CLIPBOARD_PRIVATE`.
+
+Use `clipboard_negotiate` with the formats and actions supported by a drop site. It returns an agreed copy or move, or zero for refusal. A move authorizes removal only after the target publishes its result. Files leaves refused entries in a pending move list and consumes completed ones using a conditional update. The desktop tracks pointer drags separately from the system clipboard so a drop can be rejected or canceled while the earlier item stays available.
+
 ## Resource bundles
 
 Build the sample font bundle from the extracted SDK.

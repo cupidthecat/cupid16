@@ -23,6 +23,8 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | Page Up or Page Down | Move to the previous or next page in Files. |
 | Enter or Backspace | In Files, open the selection or go to the parent directory. |
 | Ctrl+P | In Files, preview the selected file. |
+| Ctrl+A | Select all text in the current document. |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, or paste in an editable document or in Files. |
 | Ctrl+S | Save changes in Text Editor. |
 | Ctrl+W | Discard unsaved changes and close the document window. |
 | R | Read the hardware clock immediately when Clock has focus. |
@@ -60,6 +62,10 @@ A cross-volume move stops if a source folder contains another mounted drive. Onc
 
 Press Space over the focused entry or right-click an entry to mark it. Files keeps up to 32 marks in one folder as you change pages, views or sort order. Escape clears marks when Files has focus. Opening another folder clears them as well.
 
+Press Ctrl+C or Ctrl+X to copy or cut the marked entries. With no marks, these shortcuts act on the focused entry. Open a destination folder and press Ctrl+V. Files keeps any entry already at the destination. A cut leaves the originals in place until a paste moves them. If a move stops at a conflict, resolve it or choose a different folder and paste the pending entries again.
+
+Drag a file or folder onto a visible folder in Files to make a copy. Drag a regular file onto a compatible document window to open it there. The plus beside the pointer shows that the target accepts the drop. A red minus marks a refusal. Escape cancels the drag, and releasing the button after cancellation leaves the source in place.
+
 Copy To, Move To, Move to Trash and Delete use the marked entries when any are present. Files still asks before moving items to Trash or deleting them. If an operation encounters a conflict or other failure, the dialog shows the completed count and the entry that stopped it. Completed entries lose their marks. The rest stay marked for another attempt. Clear the marks before renaming one entry.
 
 Open File → Find Files or press Ctrl+F. Type part of a filename, then press Enter or click Find Here to search the current folder and its subfolders. Click Find Disk or press Ctrl+D to search from `/`. Name matching ignores ASCII case. Use `*` for any number of characters or `?` for one character. When a query contains either wildcard, it matches the full name. Search lists symbolic links by name and skips their targets.
@@ -71,6 +77,8 @@ Click Up beside the path to open the parent folder. The scrollbar arrows move th
 Press Enter or double-click a file to open it in its installed application. When several applications accept the extension, Files lets you choose one. Use Ctrl+P for the read-only preview at any time. Files also opens that preview for types without a handler. The preview shows the first 1,024 bytes.
 
 Text Editor opens `.txt`, `.md`, and `.log` files in one window. Use the arrow keys or click a line to move the insertion point. Press Ctrl+S to save. The editor preserves Unix and DOS line endings. It can edit up to 2,048 characters of ASCII text. Files with mixed line endings, binary data, or multiple hard links open for reading. Hex Viewer opens `.bin`, `.hex`, and `.log` files in separate windows and displays the first 512 bytes in hex.
+
+Drag across text or press Ctrl+A to select it. Use Ctrl+C to copy, Ctrl+X to cut editable text, and Ctrl+V to insert text or replace the selected range. Clipboard data stays available after a document window or an application closes.
 
 Open an installed application from **Cupid16 → Applications**. The Text Editor shortcut opens the same window as the launcher. Choose **Running Applications** to switch between open document windows.
 
