@@ -47,6 +47,28 @@
  */
 #define O_DIRECTORY 020000
 
+/** @brief Duplicate a descriptor into the lowest free slot at or above the argument. */
+#define F_DUPFD 0
+/** @brief Read the flags on this descriptor. */
+#define F_GETFD 1
+/** @brief Set the flags on this descriptor. */
+#define F_SETFD 2
+/** @brief Release the descriptor when its owner successfully replaces its image. */
+#define FD_CLOEXEC 1
+
+/**
+ * @brief Duplicate a descriptor or read or set its close-on-exec flag.
+ *
+ * Fork copies the flag. A new duplicate starts with the flag clear.
+ *
+ * @param[in] fd Open descriptor.
+ * @param[in] command F_DUPFD, F_GETFD or F_SETFD.
+ * @param[in] ... Minimum descriptor for F_DUPFD or flag word for F_SETFD.
+ * @return Descriptor number for F_DUPFD, flag word for F_GETFD, zero for
+ *     F_SETFD, or -1 with errno set on failure.
+ */
+int fcntl(int fd, int command, ...);
+
 /**
  * @brief Open a file or directory in the current process.
  *

@@ -6,7 +6,7 @@ cpu 286
 global open, read, write, close, _execve, brk, _sbrk, _lseek, sync, exit, _exit, errno
 global fork, wait4, _getpid
 global utime, gettimeofday
-global dup, dup2, pipe
+global dup, dup2, pipe, fcntl
 global chdir, _getcwd, _read_directory
 global mkdir, rmdir, rename, rename_noreplace, link, unlink, symlink, readlink
 global stat, lstat, fstat, reboot
@@ -79,6 +79,24 @@ file_call video_read_key, 264, 1
 file_call video_read_event, 265, 1
 file_call video_wait_event, 267, 2
 file_call rename_noreplace, 266, 2
+
+; F_DUPFD and F_SETFD take a third word. F_GETFD accepts just fd and command.
+fcntl:
+    push bp
+    mov bp, sp
+    push bx
+    mov bx, [bp + 4]
+    mov cx, [bp + 6]
+    xor dx, dx
+    cmp cx, 2
+    ja .invoke
+    cmp cx, 1
+    je .invoke
+    mov dx, [bp + 8]
+.invoke:
+    mov ax, 50
+    int 0x80
+    jmp syscall_result
 
 ; Open the path at the near offset in the first cdecl argument. The second
 ; word holds the flags. Read the third word for the creation mode only if

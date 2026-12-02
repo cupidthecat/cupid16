@@ -19,6 +19,7 @@
 struct app_descriptor {
     uint8_t kind; ///< Resource kind.
     uint8_t slot; ///< Shared table index for files and pipes.
+    uint8_t flags; ///< Per-descriptor flags copied on fork.
 };
 
 /**

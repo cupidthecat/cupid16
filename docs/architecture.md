@@ -62,7 +62,7 @@ The small-model C startup calls `main` with the loader's argument and environmen
 
 The program break starts at an even offset after data and BSS. The kernel keeps it below the reserved stack area and the live interrupt frame. The C allocator takes blocks from that near heap, splits oversized free blocks, and merges adjacent ones on release. Program exit returns the entire data segment to the arena.
 
-`execve` stages a second image while the foreground program is suspended. It loads code and data through a temporary file handle, checks the packed startup block, and rebases its argument and environment pointers in the new data segment. A failed load releases the staged image and resumes the caller. A successful load replaces its segments and heap while keeping its descriptor table, terminal state, and return point to the console.
+`execve` stages a second image while the foreground program is suspended. It loads code and data through a temporary file handle, checks the packed startup block, and rebases its argument and environment pointers in the new data segment. A failed load releases the staged image and resumes the caller. A successful load closes descriptors marked with `FD_CLOEXEC` and replaces the segments and heap. Other descriptors retain their positions. The process keeps its terminal state and return point to the console.
 
 The native shell parses console and script input in user space. It runs external commands through `fork`, `execve`, and `waitpid`, and connects pipeline stages through ordinary file descriptors. A builtin that changes shell state runs in the shell process when used as a standalone command. Pipeline stages run in separate processes and close unused descriptors before executing.
 
