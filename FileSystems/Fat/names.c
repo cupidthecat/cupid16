@@ -1,11 +1,12 @@
 /**
  * @file names.c
- * @brief Decode VFAT long names and DOS short aliases to UTF-8.
+ * @brief Convert between UTF-8, VFAT long names and DOS short aliases.
  */
 #include "fat_internal.h"
 
-/** @brief Number of UTF-16 code units stored in one VFAT record. */
-#define UNITS_PER_RECORD 13u
+/** @brief Offsets of the little-endian UTF-16 units in a VFAT record. */
+static const uint8_t unit_offsets[FAT_NAME_RECORD_UNITS] = {1,  3,  5,  7,  9,  14, 16,
+                                                            18, 20, 22, 24, 28, 30};
 
 /** @brief Unicode code points for the upper half of DOS code page 437. */
 static const uint16_t cp437[128] = {
@@ -23,8 +24,6 @@ static const uint16_t cp437[128] = {
 };
 
 void fat_collect_name(struct fat_long_name *name, const uint8_t *raw) {
-    static const uint8_t offsets[UNITS_PER_RECORD] = {1,  3,  5,  7,  9,  14, 16,
-                                                      18, 20, 22, 24, 28, 30};
     uint8_t ordinal = raw[0] & 0x1fu;
     uint16_t start;
 
@@ -33,7 +32,7 @@ void fat_collect_name(struct fat_long_name *name, const uint8_t *raw) {
         return;
     }
     if (raw[0] & 0x40u) {
-        name->count = ordinal * UNITS_PER_RECORD;
+        name->count = ordinal * FAT_NAME_RECORD_UNITS;
         name->expected = ordinal;
         name->checksum = raw[13];
     }
@@ -41,9 +40,9 @@ void fat_collect_name(struct fat_long_name *name, const uint8_t *raw) {
         name->count = 0;
         return;
     }
-    start = (ordinal - 1u) * UNITS_PER_RECORD;
-    for (unsigned i = 0; i < UNITS_PER_RECORD; ++i) {
-        const uint8_t *unit = raw + offsets[i];
+    start = (ordinal - 1u) * FAT_NAME_RECORD_UNITS;
+    for (unsigned i = 0; i < FAT_NAME_RECORD_UNITS; ++i) {
+        const uint8_t *unit = raw + unit_offsets[i];
         name->units[start + i] = (uint16_t)unit[0] | (uint16_t)unit[1] << 8;
     }
     --name->expected;
@@ -80,6 +79,63 @@ static int name_character(uint32_t point) {
             return 0;
     }
     return 1;
+}
+
+unsigned fat_encode_long_name(const char *path, uint16_t *units) {
+    static const uint32_t minimum[] = {0, 0x80u, 0x800u, 0x10000ul};
+    unsigned count = 0;
+    while (*path) {
+        uint32_t point = (uint8_t)*path++;
+        unsigned trailing = 0;
+        if (point >= 0xf0u && point <= 0xf4u) {
+            point &= 7u;
+            trailing = 3;
+        } else if (point >= 0xe0u && point <= 0xefu) {
+            point &= 0xfu;
+            trailing = 2;
+        } else if (point >= 0xc2u && point <= 0xdfu) {
+            point &= 0x1fu;
+            trailing = 1;
+        } else if (point >= 0x80u) {
+            return 0;
+        }
+        unsigned width = trailing;
+        while (trailing--) {
+            uint8_t byte = (uint8_t)*path++;
+            if ((byte & 0xc0u) != 0x80u)
+                return 0;
+            point = (point << 6) | (byte & 0x3fu);
+        }
+        if (point < minimum[width] || point > 0x10fffful || !name_character(point) ||
+            (point >= 0xd800u && point <= 0xdfffu) || count == FAT_LONG_NAME_UNITS)
+            return 0;
+        if (point > 0xffffu) {
+            if (count + 1u == FAT_LONG_NAME_UNITS)
+                return 0;
+            point -= 0x10000ul;
+            units[count++] = 0xd800u | (uint16_t)(point >> 10);
+            point = 0xdc00u | ((uint16_t)point & 0x3ffu);
+        }
+        units[count++] = (uint16_t)point;
+    }
+    return count && units[count - 1u] != '.' && units[count - 1u] != ' ' ? count : 0;
+}
+
+void fat_write_name_record(uint8_t *raw, const uint16_t *units, unsigned count, unsigned ordinal,
+                           const uint8_t *short_record) {
+    unsigned position = (ordinal - 1u) * FAT_NAME_RECORD_UNITS;
+    raw[0] = ordinal;
+    if (position + FAT_NAME_RECORD_UNITS >= count)
+        raw[0] |= 0x40u;
+    raw[11] = 0x0fu;
+    raw[12] = 0;
+    raw[13] = short_checksum(short_record);
+    raw[26] = raw[27] = 0;
+    for (unsigned i = 0; i < FAT_NAME_RECORD_UNITS; ++i, ++position) {
+        uint16_t unit = position < count ? units[position] : position == count ? 0 : 0xffffu;
+        raw[unit_offsets[i]] = (uint8_t)unit;
+        raw[unit_offsets[i] + 1u] = (uint8_t)(unit >> 8);
+    }
 }
 
 /**

@@ -31,11 +31,16 @@ struct fat_read_cursor {
     uint32_t index;   ///< Zero-based index of cluster within the chain.
 };
 
-/** @brief Location of a new short-name record and its following end marker. */
+#define FAT_NAME_RECORD_UNITS 13u
+#define FAT_NAME_RECORDS 21u
+
+/** @brief Directory locations for a short record and any preceding VFAT records. */
 struct fat_slot {
-    struct fat_location entry; ///< Reusable directory record.
-    struct fat_location end;   ///< Next record if the old end marker will move.
-    uint32_t tail;             ///< Existing last directory cluster if growth is needed.
+    struct fat_location records[FAT_NAME_RECORDS]; ///< Free slots in logical directory order.
+    struct fat_location end; ///< New end marker when it lies in the old chain.
+    uint32_t tail;           ///< Last cluster if these slots need growth.
+    unsigned existing;       ///< Slots available in the existing directory.
+    int moves_end;           ///< Selection takes up part of the unused tail.
 };
 
 /** @brief One pending VFAT sequence preceding a short directory entry. */
@@ -76,16 +81,17 @@ uint32_t fat_link_offset(const struct fat_volume *volume, uint32_t cluster);
  */
 enum fat_status fat_link_value(struct fat_volume *volume, uint32_t cluster, uint32_t *value);
 /**
- * @brief Find a free record or a tail to extend and reject an existing short name.
+ * @brief Find consecutive free records or a tail to extend and reject an existing short name.
  *
  * @param[in,out] volume Mounted geometry and sector buffers.
  * @param[in] directory Parent directory entry.
  * @param[in] name Eleven-byte uppercased and space-padded short name to check.
+ * @param[in] count Total records needed, up to FAT_NAME_RECORDS.
  * @param[out] slot Insertion location or existing tail cluster on success.
  * @return FAT_OK, FAT_EXISTS, FAT_FULL for a fixed root, or a traversal error.
  */
 enum fat_status fat_find_slot(struct fat_volume *volume, const struct fat_entry *directory,
-                              const uint8_t name[11], struct fat_slot *slot);
+                              const uint8_t name[11], unsigned count, struct fat_slot *slot);
 
 /**
  * @brief Initialize a position within a validated directory.
@@ -178,5 +184,24 @@ void fat_decode_long_name(const struct fat_long_name *name, const uint8_t *raw, 
  * @param[out] oem Storage for FAT_OEM_NAME_BYTES legacy alias bytes.
  */
 void fat_decode_short_name(const uint8_t *raw, char *path, char *oem);
+
+/**
+ * @brief Convert a legal UTF-8 destination leaf to UTF-16.
+ * @param[in] path NUL-terminated name on its own.
+ * @param[out] units Storage for FAT_LONG_NAME_UNITS UTF-16 code units.
+ * @return Unit count, or zero for an invalid name.
+ */
+unsigned fat_encode_long_name(const char *path, uint16_t *units);
+
+/**
+ * @brief Encode one VFAT entry immediately before a short entry.
+ * @param[out] raw Destination for the 32-byte entry.
+ * @param[in] units UTF-16 code units without a terminator.
+ * @param[in] count Number of units in the name.
+ * @param[in] ordinal One-based VFAT record number, highest on disk first.
+ * @param[in] short_record Entry whose alias is bound by the checksum.
+ */
+void fat_write_name_record(uint8_t *raw, const uint16_t *units, unsigned count, unsigned ordinal,
+                           const uint8_t *short_record);
 
 #endif

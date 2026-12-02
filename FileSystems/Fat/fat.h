@@ -35,10 +35,9 @@ enum fat_status {
     FAT_NOT_FOUND,     ///< Component is absent.
     FAT_NOT_DIRECTORY, ///< A pathname component is a regular file.
     FAT_NOT_FILE,      ///< A regular file was required.
-    FAT_EXISTS,        ///< Destination already has that short name.
+    FAT_EXISTS,        ///< Destination already has that name or alias.
     FAT_FULL,          ///< The data area or fixed root is full.
     FAT_NEEDS_CHECK,   ///< Metadata must be checked before another write.
-    FAT_READ_ONLY,     ///< This format currently supports reads only.
 };
 
 /** @brief Read one absolute 512-byte device sector into the supplied buffer. */
@@ -63,7 +62,7 @@ struct fat_volume {
     uint32_t table_sectors;              ///< Sector count in one FAT copy.
     uint8_t shift;                       ///< Base-two logarithm of sectors per cluster.
     enum fat_format format;              ///< Link width and root layout.
-    uint8_t copies;                      ///< Number of FAT copies.
+    uint8_t copies;                      ///< Number of active or mirrored FAT copies.
     uint8_t overlapping;                 ///< Selected partition overlaps another MBR entry.
     uint8_t bytes[FAT_SECTOR_BYTES];     ///< Boot, directory or payload sector.
     uint8_t fat_bytes[FAT_SECTOR_BYTES]; ///< Cached FAT sector.
@@ -151,13 +150,11 @@ enum fat_status fat_copy(struct fat_volume *volume, const struct fat_entry *file
                          void *context);
 
 /**
- * @brief Write a new FAT12 or FAT16 short-name file under an exclusive drive lock.
- *
- * The application uses one allocation workspace for its export.
+ * @brief Write a new FAT file under an exclusive drive lock.
  *
  * @param[in,out] volume Mounted volume.
  * @param[in] write Synchronous absolute-sector writer using the mount context.
- * @param[in,out] path Mutable absolute destination path with an ASCII 8.3 leaf, restored on return.
+ * @param[in,out] path Mutable absolute destination path with a UTF-8 leaf, restored on return.
  * @param[in] size Exact number of bytes supplied by source.
  * @param[in] stamp Packed DOS modification time and date.
  * @param[in] source Supplies successive spans of the file.
