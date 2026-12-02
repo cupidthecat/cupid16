@@ -349,7 +349,7 @@ def expect_file_names(monitor, screenshot, names, *, timeout=15):
     expect_pixels(monitor, screenshot, expected, timeout=timeout)
 
 
-def expect_labels(monitor, screenshot, labels, ink=BLACK, paper=PAPER):
+def expect_labels(monitor, screenshot, labels, ink=BLACK, paper=PAPER, *, timeout=15):
     metrics, glyphs = load_font(Path("Resources/Fonts/console.glyphs"))
     width, _, advance = metrics[:3]
     expected = {}
@@ -358,7 +358,7 @@ def expect_labels(monitor, screenshot, labels, ink=BLACK, paper=PAPER):
             for dy, bits in enumerate(glyphs[ord(character)]):
                 for dx in range(width):
                     expected[x + advance * column + dx, y + dy] = ink if bits & (0x80 >> dx) else paper
-    expect_pixels(monitor, screenshot, expected)
+    expect_pixels(monitor, screenshot, expected, timeout=timeout)
 
 
 def expect_folder_error(monitor, screenshot, message):

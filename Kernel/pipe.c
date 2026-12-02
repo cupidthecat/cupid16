@@ -31,6 +31,7 @@ struct pipe {
     length;                ///< Number of bytes queued.
     uint8_t readers,           ///< Live references to the read end.
     writers;               ///< Live references to the write end.
+    uint8_t nonblocking;   ///< One flag per end, shared by its descriptors.
 };
 
 /**
@@ -67,6 +68,7 @@ int16_t pipe_create(void)
             pipes[slot].length = 0;
             pipes[slot].readers = 1;
             pipes[slot].writers = 1;
+            pipes[slot].nonblocking = 0;
             return (int16_t)slot;
         }
     }
@@ -93,6 +95,17 @@ void pipe_hold(uint8_t slot, enum pipe_direction direction)
 void pipe_drop(uint8_t slot, enum pipe_direction direction)
 {
     --*refcount(slot, direction);
+}
+
+uint8_t pipe_nonblocking(uint8_t slot, enum pipe_direction direction) {
+    return (pipes[slot].nonblocking >> direction) & 1u;
+}
+
+void pipe_set_nonblocking(uint8_t slot, enum pipe_direction direction, uint16_t enabled) {
+    uint8_t mask = 1u << direction;
+    pipes[slot].nonblocking &= (uint8_t)~mask;
+    if (enabled)
+        pipes[slot].nonblocking |= mask;
 }
 
 /**

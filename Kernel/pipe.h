@@ -57,6 +57,22 @@ void pipe_hold(uint8_t slot, enum pipe_direction direction);
 void pipe_drop(uint8_t slot, enum pipe_direction direction);
 
 /**
+ * @brief Read the shared nonblocking setting for a live pipe end.
+ * @param[in] slot Live pipe slot.
+ * @param[in] direction End whose setting is requested.
+ * @return One when a new operation on that end should return without waiting.
+ */
+uint8_t pipe_nonblocking(uint8_t slot, enum pipe_direction direction);
+
+/**
+ * @brief Set nonblocking mode on a pipe end and all its descriptors.
+ * @param[in] slot Live pipe slot.
+ * @param[in] direction End receiving the setting.
+ * @param[in] enabled Nonzero to make new operations return without waiting.
+ */
+void pipe_set_nonblocking(uint8_t slot, enum pipe_direction direction, uint16_t enabled);
+
+/**
  * @brief Transfer bytes through a validated user buffer.
  *
  * @param[in,out] io Request with segment, offset, length and direction. A

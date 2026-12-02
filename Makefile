@@ -11,11 +11,13 @@ OBJCOPY16 ?= ia16-elf-objcopy
 READELF16 ?= ia16-elf-readelf
 AR16 ?= ia16-elf-ar
 HOST_CC ?= cc
-NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch mount umount fat desktop
+NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch mount umount fat textedit hexview desktop
 NATIVE_BINARIES := $(addprefix out/apps/,$(NATIVE_PROGRAMS))
 SYSTEM_PROGRAMS := $(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app))
+APP_MANIFESTS := $(wildcard Installed/usr/share/apps/*)
+SYSTEM_MANIFESTS := $(foreach file,$(APP_MANIFESTS),--file $(file) /usr/share/apps/$(notdir $(file)))
 SYSTEM_IMAGE_INPUTS := Boot/minix.asm Include/boot.inc Include/disk_chs.inc Tools/build_minix.py \
-                       Installed/etc/motd $(NATIVE_BINARIES) Makefile
+                       Installed/etc/motd $(APP_MANIFESTS) $(NATIVE_BINARIES) Makefile
 
 include SDK/target.mk
 KERNEL_CFLAGS := $(TARGET_CFLAGS) -I Kernel -I FileSystems
@@ -44,13 +46,13 @@ system: release out/release/system.img out/system/root.img
 hard-disk: out/release/hard-disk.img
 desktop-system: out/release/desktop-system.img out/release/desktop-hard-disk.img
 
-out/system/root.img: Tools/build_minix.py Installed/etc/motd $(NATIVE_BINARIES) Makefile
+out/system/root.img: Tools/build_minix.py Installed/etc/motd $(APP_MANIFESTS) $(NATIVE_BINARIES) Makefile
 	$(PYTHON) Tools/build_minix.py --file Installed/etc/motd /etc/motd \
-		$(SYSTEM_PROGRAMS) $@
+		$(SYSTEM_MANIFESTS) $(SYSTEM_PROGRAMS) $@
 
 define build_system_image
 $(PYTHON) Tools/build_minix.py --nasm "$(NASM)" $(1) --kernel $< \
-	--file Installed/etc/motd /etc/motd --file $(2) /etc/boot.conf $(SYSTEM_PROGRAMS) $@
+	--file Installed/etc/motd /etc/motd --file $(2) /etc/boot.conf $(SYSTEM_MANIFESTS) $(SYSTEM_PROGRAMS) $@
 endef
 
 out/%/system.img: out/%/kernel.bin $(SYSTEM_IMAGE_INPUTS) Installed/etc/boot.conf
@@ -248,7 +250,13 @@ out/apps/fat-fat.o out/apps/fat-names.o out/apps/fat-write.o: out/apps/fat-%.o: 
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
 DESKTOP_OBJECTS := $(addprefix out/apps/desktop-obj/,main.o Files/files.o Files/dialog.o Files/transfer.o Files/search.o \
-                    Controls/text_field.o Clock/dial.o Windows/bounds.o)
+                    Controls/text_field.o Clock/dial.o Windows/bounds.o Documents/catalog.o Documents/session.o \
+                    Documents/host.o)
+
+out/apps/hexview.o: DOCUMENT_FLAGS := -DDOCUMENT_HEX
+out/apps/textedit.o out/apps/hexview.o: Apps/Documents/editor.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) $(DOCUMENT_FLAGS) -MMD -MP -c -o $@ $<
 
 $(DESKTOP_OBJECTS): out/apps/desktop-obj/%.o: Apps/Desktop/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -302,8 +310,10 @@ out/apps/$(1).elf out/apps/$(1).map &: $(or $($(1)_objects),out/apps/$(1).o) out
 endef
 $(foreach app,$(NATIVE_PROGRAMS),$(eval $(call link_program,$(app))))
 
-$(NATIVE_BINARIES): %: %.elf Tools/build_aout.py
-	$(PYTHON) Tools/build_aout.py $< $@
+# The desktop allocates short-lived directory streams and exec arguments on its heap.
+out/apps/desktop: private APP_IMAGE_FLAGS := --heap-bytes 1024
+$(NATIVE_BINARIES): %: %.elf Tools/build_aout.py Makefile
+	$(PYTHON) Tools/build_aout.py $< $@ $(APP_IMAGE_FLAGS)
 
 IMAGE_NAMES := cupid16.img system.img hard-disk.img desktop-system.img desktop-hard-disk.img
 APP_ELFS := $(addsuffix .elf,$(NATIVE_BINARIES))
@@ -378,7 +388,7 @@ test-video: release debug out/host/video-app.aout
 	$(PYTHON) Tests/video.py --qemu "$(QEMU)" --program out/host/video-app.aout \
 		out/release/cupid16.img out/debug/cupid16.img
 
-test-desktop-release test-desktop-debug: test-desktop-%: out/%/desktop-system.img out/%/desktop-hard-disk.img out/%/system.img
+test-desktop-release test-desktop-debug: test-desktop-%: out/%/desktop-system.img out/%/desktop-hard-disk.img out/%/system.img out/%/hard-disk.img
 	$(PYTHON) Tests/desktop.py --nasm "$(NASM)" --qemu "$(QEMU)" \
 		--startup-floppy out/$*/desktop-system.img --startup-hard-disk out/$*/desktop-hard-disk.img \
 		out/$*/system.img
@@ -386,6 +396,7 @@ test-desktop-release test-desktop-debug: test-desktop-%: out/%/desktop-system.im
 	$(PYTHON) Tests/desktop_file_actions.py --qemu "$(QEMU)" out/$*/system.img
 	$(PYTHON) Tests/desktop_file_transfers.py --nasm "$(NASM)" --qemu "$(QEMU)" out/$*/system.img
 	$(PYTHON) Tests/desktop_find.py --nasm "$(NASM)" --qemu "$(QEMU)" out/$*/system.img
+	$(PYTHON) Tests/desktop_documents.py --qemu "$(QEMU)" out/$*/hard-disk.img
 
 test-fat: out/release/system.img out/debug/system.img out/release/hard-disk.img out/host/fat-write-test out/host/fat-mount-app.aout
 	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \

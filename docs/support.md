@@ -76,7 +76,7 @@ For the debug hard disk run, attach the first ISA IDE disk with 615 cylinders, f
 | Drawing and bitmap text | Verified in emulation | Both QEMU profiles check clipped lines, curves, filled polygons, bitmaps and glyphs in both modes. Framebuffer tests cover overlapping copy, AND, OR and XOR, saved tiles and palette changes to visible pixels. The emulated AT ran the redraw benchmark below. |
 | Keyboard and display ownership | Verified | In both QEMU builds a child runs while the owner waits for a key. The owner receives navigation and printable keys. Close, exit and exec restore the text page and the monitor accepts keyboard input again. |
 | Desktop, Files and Clock | Partially verified | The release AT changed file views, sorted entries, previewed text and returned to the shell. The UTC clock advanced without input. Both QEMU builds check clock hands, focus, paging, window movement and overlapping repaints. Files, Clock and Preview share one process. Next, switch focus between independently running graphical applications. |
-| Graphical toolkit and native apps | In progress | The desktop has built-in controls. Shared controls, document applications and installation are tracked in the [roadmap](roadmap.md). |
+| Graphical toolkit and native apps | In progress | Files opens installed document handlers, including Text Editor and Hex Viewer. Shared controls and general application installation are tracked in the [roadmap](roadmap.md). |
 | Networking, packages and game port | Not started | The [roadmap](roadmap.md) lists the acceptance workloads for each phase. |
 
 ## VGA redraws on the 6 MHz AT
