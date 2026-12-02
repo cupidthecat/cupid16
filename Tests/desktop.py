@@ -38,7 +38,7 @@ def expect_pixels(monitor, screenshot, expected, before_sample=None):
                 offset = 3 * (width * y + x)
                 captured[x, y] = tuple(pixels[offset:offset + 3])
             if captured == expected:
-                return
+                return pixels
         else:
             captured = (width, height)
         if time.monotonic() >= deadline:
@@ -297,10 +297,27 @@ def check_startup(qemu, nasm, image, work, disk_geometry):
     assert fixture.read_bytes() == original
 
 
-class SerialPointer:
-    def __init__(self, channel):
-        self.channel = channel
+class RelativePointer:
+    def __init__(self):
         self.x, self.y = 320, 240
+
+    def move(self, x, y, buttons=0):
+        while (x, y) != (self.x, self.y):
+            dx = max(-127, min(127, x - self.x))
+            dy = max(-127, min(127, y - self.y))
+            self.send(dx, dy, buttons)
+            self.x += dx
+            self.y += dy
+
+    def click(self):
+        self.send(0, 0, 1)
+        self.send(0, 0, 0)
+
+
+class SerialPointer(RelativePointer):
+    def __init__(self, channel):
+        super().__init__()
+        self.channel = channel
 
     def wait_ready(self, monitor, screenshot):
         # COM2 discards incoming bytes during reset and mouse identification.
@@ -314,18 +331,6 @@ class SerialPointer:
         for byte in (flags, dx & 63, dy & 63):
             self.channel.sendall(bytes([byte]))
             time.sleep(0.011)
-
-    def move(self, x, y, buttons=0):
-        while (x, y) != (self.x, self.y):
-            dx = max(-128, min(127, x - self.x))
-            dy = max(-128, min(127, y - self.y))
-            self.send(dx, dy, buttons)
-            self.x += dx
-            self.y += dy
-
-    def click(self):
-        self.send(0, 0, 1)
-        self.send(0, 0, 0)
 
 
 def expect_file_names(monitor, screenshot, names):

@@ -48,11 +48,11 @@ def qmp(stream, execute, **arguments):
 @contextmanager
 def boot(qemu, image, data_image=None, data_writable=False, system_writable=False,
          disk_geometry=None, first_floppy=None, external_disk=None, external_writable=False,
-         second_serial=None, vga=None):
+         second_serial=None, vga=None, memory="4"):
     with listen() as serial, listen() as monitor, TemporaryFile() as errors:
         system_read_only = "off" if system_writable else "on"
         args = [
-            qemu, "-machine", "pc", "-m", "4", "-display", "none", "-no-reboot",
+            qemu, "-machine", "pc", "-m", memory, "-display", "none", "-no-reboot",
             "-rtc", "base=2000-02-29T12:34:00,clock=vm",
             "-serial", qemu_address(serial), "-qmp", qemu_address(monitor),
         ]

@@ -35,7 +35,7 @@ Choose File → Rename or press F9 to edit the selected entry's name. The dialog
 
 Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
 
-Click the left title-bar button to open a window's system menu. The two buttons on the right minimize the window and toggle its maximized size. Drag the title to move a normal window or drag a border or corner to resize it. The outline shows where the window will land. Release the button to apply the change, or press Escape while dragging to cancel.
+Click the left title-bar button to open a window's system menu. The two buttons on the right minimize the window and toggle its maximized size. Double-click the title itself to maximize the window or restore its previous bounds. Drag the title to move a normal window or drag a border or corner to resize it. The outline shows where the window will land. Release the button to apply the change, or press Escape while dragging to cancel.
 
 To position a window with the keyboard, press F6 and choose Move or Size. Arrows start at ten pixels per press. Press Space to switch between ten pixels and one pixel. The current step appears beside the launcher. Ctrl+arrow also moves one pixel when the BIOS reports that combination. In Size, the first horizontal arrow picks the left or right edge. The first vertical arrow picks the top or bottom edge. Reverse direction to shrink the same side. Press Enter to apply the outline or Escape to cancel. Restore a maximized window before moving or sizing it.
 
@@ -44,3 +44,5 @@ Minimized windows remain open. Double-click a minimized icon to restore it, clic
 Click a Files entry to select it and double-click to open it. The Files shortcut in the upper-right corner opens Files directly.
 
 The desktop accepts the standard PS/2 mouse in QEMU and on machines with BIOS PS/2 mouse support. On an IBM AT in 86Box, select a Microsoft Serial Mouse and attach it to the second serial port, COM2. Both devices are released when the desktop closes.
+
+The [desktop interaction guide](desktop-interaction/README.md) follows a Files session through a view change, a canceled dialog and an overlapping Clock window. It includes VGA captures and a command to replay the session.

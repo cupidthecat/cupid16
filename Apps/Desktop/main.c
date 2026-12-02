@@ -61,6 +61,12 @@ enum desk_bounds {
 /** @brief Native windows in the desktop's stacking list. */
 enum window_id { WINDOW_FILES, WINDOW_CLOCK, WINDOW_PREVIEW, WINDOW_COUNT };
 
+/** @brief Double-click targets following the file rows in the pointer history. */
+enum pointer_target {
+    ICON_TARGET = DESKTOP_DIRECTORY_ROWS,
+    TITLE_TARGET = ICON_TARGET + WINDOW_COUNT,
+};
+
 /** @brief Launch menu actions in display order. */
 enum launch_action { LAUNCH_RUNNING, LAUNCH_FILES, LAUNCH_CLOCK, LAUNCH_EXIT, LAUNCH_COUNT };
 
@@ -180,9 +186,10 @@ static const struct video_rect name_controls[NAME_CONTROLS] = {
 struct desktop_pointer {
     int16_t x, y;                 ///< Position of the cursor's hot spot.
     int16_t grab_x, grab_y;       ///< Hot spot at the start of a title or border drag.
+    int16_t click_x, click_y;     ///< Hot spot of the previous eligible press.
     uint16_t buttons;             ///< Previous report's button levels.
     uint16_t click_tick;          ///< Tick of the previous press on a selectable item.
-    uint16_t click_row;           ///< File row or minimized icon of the previous press.
+    uint16_t click_target;        ///< File row, minimized icon or window title last pressed.
     uint8_t visible, click_ready; ///< Cursor visibility and double-click eligibility.
 };
 
@@ -1512,11 +1519,11 @@ static void placement_key(const struct video_key *key);
  * @param[in] key BIOS character and scan code.
  */
 static void dispatch(const struct video_key *key) {
+    pointer.click_ready = 0;
     if (placement.mode != PLACEMENT_IDLE) {
         placement_key(key);
         return;
     }
-    pointer.click_ready = 0;
     if (name_dialog.area.width) {
         name_dialog_key(key);
         return;
@@ -1588,15 +1595,26 @@ static int16_t menu_row(const struct video_rect *area, uint8_t count) {
     return row < count ? row : -1;
 }
 
-/** @brief Detect two presses on the same file row or minimized icon. */
-static int double_press(uint16_t tick, uint16_t item) {
-    if (pointer.click_ready && item == pointer.click_row &&
-        (uint16_t)(tick - pointer.click_tick) < 9) {
+/**
+ * @brief Match two nearby primary presses on the same target.
+ * @param[in] tick BIOS tick at the current press, modulo 65536.
+ * @param[in] target File row, minimized icon or window title.
+ * @return Nonzero on the second press of a matching pair.
+ */
+static int double_press(uint16_t tick, uint16_t target) {
+    enum { CLICK_TICKS = 9, CLICK_DISTANCE = 4 };
+
+    int dx = pointer.x - pointer.click_x, dy = pointer.y - pointer.click_y;
+    if (pointer.click_ready && target == pointer.click_target &&
+        (uint16_t)(tick - pointer.click_tick) < CLICK_TICKS && dx >= -CLICK_DISTANCE &&
+        dx <= CLICK_DISTANCE && dy >= -CLICK_DISTANCE && dy <= CLICK_DISTANCE) {
         pointer.click_ready = 0;
         return 1;
     }
     pointer.click_ready = 1;
-    pointer.click_row = item;
+    pointer.click_target = target;
+    pointer.click_x = pointer.x;
+    pointer.click_y = pointer.y;
     pointer.click_tick = tick;
     return 0;
 }
@@ -1628,11 +1646,18 @@ static uint8_t resize_edges(struct video_rect area, int16_t x, int16_t y) {
     return edges;
 }
 
-/** @brief Begin a caption command, a title-bar drag, or a border resize. */
-static void click_frame(uint8_t id, int16_t x, int16_t y, uint8_t edges) {
+/**
+ * @brief Route a frame press to a caption button, title or resize border.
+ * @param[in] id Window under the pointer.
+ * @param[in] x Horizontal offset from the window origin.
+ * @param[in] y Vertical offset from the window origin.
+ * @param[in] edges Resize edges touched by this press.
+ * @param[in] tick BIOS tick used to pair title presses.
+ */
+static void click_frame(uint8_t id, int16_t x, int16_t y, uint8_t edges, uint16_t tick) {
     struct desktop_window *window = &windows[id];
-    pointer.click_ready = 0;
     if (edges) {
+        pointer.click_ready = 0;
         capture_window(id, edges);
         return;
     }
@@ -1640,6 +1665,7 @@ static void click_frame(uint8_t id, int16_t x, int16_t y, uint8_t edges) {
         for (enum caption_button button = CAPTION_MENU; button < CAPTION_COUNT; ++button) {
             int16_t left = caption_x(window->area.width, button);
             if (x >= left && x < left + CAPTION_BUTTON_WIDTH) {
+                pointer.click_ready = 0;
                 if (button == CAPTION_MENU)
                     set_menu(MENU_WINDOW, id);
                 else if (button == CAPTION_MINIMIZE)
@@ -1650,7 +1676,9 @@ static void click_frame(uint8_t id, int16_t x, int16_t y, uint8_t edges) {
             }
         }
     }
-    if (!window->maximized)
+    if (double_press(tick, TITLE_TARGET + id))
+        toggle_maximize(id);
+    else if (!window->maximized)
         capture_window(id, 0);
 }
 
@@ -1815,7 +1843,10 @@ static void click_name_dialog(void) {
     }
 }
 
-/** @brief Apply a primary-button press to the desktop or a window. */
+/**
+ * @brief Apply a primary-button press to the desktop or a window.
+ * @param[in] tick BIOS tick of the press.
+ */
 static void click_pointer(uint16_t tick) {
     const struct video_rect *area;
     int16_t id, x, y;
@@ -1838,7 +1869,7 @@ static void click_pointer(uint16_t tick) {
             struct video_rect hit = minimized_icon(icon);
             if (windows[icon].minimized && pointer_inside(&hit)) {
                 select_icon(icon);
-                if (double_press(tick, DESKTOP_DIRECTORY_ROWS + icon))
+                if (double_press(tick, ICON_TARGET + icon))
                     show_window(icon);
                 return;
             }
@@ -1859,7 +1890,7 @@ static void click_pointer(uint16_t tick) {
     y = pointer.y - area->y;
     edges = windows[id].maximized ? 0 : resize_edges(*area, x, y);
     if (y < TITLE_HEIGHT || edges) {
-        click_frame(id, x, y, edges);
+        click_frame(id, x, y, edges, tick);
         return;
     }
     if (id != WINDOW_FILES || click_file_controls(area, x, y)) {
@@ -1905,6 +1936,8 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
     }
     if (placement.mode == POINTER_DRAG) {
         uint8_t id = placement.window;
+        if (moved)
+            pointer.click_ready = 0;
         struct video_rect next =
             window_offset(windows[id].area, minimum_size[id], placement.edges,
                           pointer.x - pointer.grab_x, pointer.y - pointer.grab_y);

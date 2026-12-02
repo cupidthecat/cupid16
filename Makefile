@@ -334,6 +334,7 @@ test-desktop-release test-desktop-debug: test-desktop-%: out/%/desktop-system.im
 	$(PYTHON) Tests/desktop.py --nasm "$(NASM)" --qemu "$(QEMU)" \
 		--startup-floppy out/$*/desktop-system.img --startup-hard-disk out/$*/desktop-hard-disk.img \
 		out/$*/system.img
+	$(PYTHON) Tests/desktop_interaction.py --qemu "$(QEMU)" out/$*/system.img
 
 test-fat: out/release/system.img out/debug/system.img out/release/hard-disk.img out/host/fat-write-test
 	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \
