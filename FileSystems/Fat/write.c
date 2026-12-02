@@ -14,7 +14,7 @@ struct export_file {
     struct fat_slot slot;
     uint16_t first;
     uint16_t growth;
-    uint16_t old_tail;
+    uint32_t old_tail;
     uint8_t record[32];
 };
 
@@ -82,7 +82,13 @@ static int pack_name(const char *name, uint8_t *packed) {
     return i != 0;
 }
 
-/** @brief Resolve the parent directory and select the final publication location. */
+/**
+ * @brief Resolve the parent directory and select the final publication location.
+ *
+ * @param[in,out] file Export state to receive the short name and insertion slot.
+ * @param[in,out] path Mutable destination restored before returning.
+ * @return FAT_OK, FAT_EXISTS for a short or long name match, or a path or traversal error.
+ */
 static enum fat_status find_destination(struct export_file *file, char *path) {
     struct fat_entry parent;
     char *slash = path;
@@ -97,6 +103,9 @@ static enum fat_status find_destination(struct export_file *file, char *path) {
     }
     if (!pack_name(slash + 1, file->record))
         return FAT_BAD_PATH;
+    status = fat_lookup(file->volume, path, &parent);
+    if (status != FAT_NOT_FOUND)
+        return status == FAT_OK ? FAT_EXISTS : status;
     if (slash == path) {
         status = fat_lookup(file->volume, "/", &parent);
     } else {
@@ -111,7 +120,12 @@ static enum fat_status find_destination(struct export_file *file, char *path) {
     return status;
 }
 
-/** @brief Check the used FAT bytes against all mirrors before relying on free entries. */
+/**
+ * @brief Check the used FAT bytes against all mirrors before relying on free entries.
+ *
+ * @param[in,out] volume Mounted FAT12 or FAT16 geometry and sector buffers.
+ * @return FAT_OK, FAT_NEEDS_CHECK for disagreement or an unclean FAT16, or a media error.
+ */
 static enum fat_status check_tables(struct fat_volume *volume) {
     uint32_t offset, used = fat_link_offset(volume, volume->clusters + 1u) + 2u;
 
@@ -123,7 +137,7 @@ static enum fat_status check_tables(struct fat_volume *volume) {
         enum fat_status status = fat_read_sector(volume, mirror, volume->fat_bytes);
         if (status != FAT_OK)
             return status;
-        if (!offset && volume->fat16 && (volume->fat_bytes[3] & 0xc0u) != 0xc0u)
+        if (!offset && volume->format == FAT16 && (volume->fat_bytes[3] & 0xc0u) != 0xc0u)
             return FAT_NEEDS_CHECK;
         for (copy = 1; copy < volume->copies; ++copy) {
             mirror += volume->table_sectors;
@@ -138,20 +152,38 @@ static enum fat_status check_tables(struct fat_volume *volume) {
     return FAT_OK;
 }
 
-/** @brief Select a new directory cluster if needed and enough free file clusters. */
+/**
+ * @brief Bound allocation to data clusters below the reserved link markers.
+ *
+ * @param[in] volume Mounted FAT12 or FAT16 geometry.
+ * @return Highest cluster number the writer may allocate.
+ */
+static uint16_t last_writable_cluster(const struct fat_volume *volume) {
+    uint16_t last_data = volume->format == FAT16 ? 0xffefu : 0xfefu;
+    uint16_t limit = volume->clusters + 1u;
+    return limit < last_data ? limit : last_data;
+}
+
+/**
+ * @brief Select free clusters for the payload and any directory growth.
+ *
+ * @param[in,out] file Export state with the publication slot chosen.
+ * @param[in] required Payload length measured in clusters.
+ * @return FAT_OK, FAT_FULL when too few clusters are free, or a media error.
+ */
 static enum fat_status reserve_clusters(struct export_file *file, uint32_t required) {
     struct fat_volume *volume = file->volume;
-    uint16_t limit = volume->clusters + 1u;
+    uint16_t limit = last_writable_cluster(volume);
     uint16_t cluster;
     int grow = file->slot.tail != 0;
     unsigned i;
 
-    if (required + (unsigned)grow > volume->clusters)
+    if (required + (unsigned)grow > limit - 1u)
         return FAT_FULL;
     for (i = 0; i < ((unsigned)limit >> 3) + 1u; ++i)
         allocation[i] = 0;
     for (cluster = 2; cluster <= limit && (grow || required); ++cluster) {
-        uint16_t value;
+        uint32_t value;
         enum fat_status status = fat_link_value(volume, cluster, &value);
         if (status != FAT_OK)
             return status;
@@ -170,9 +202,15 @@ static enum fat_status reserve_clusters(struct export_file *file, uint32_t requi
     return grow || required ? FAT_FULL : FAT_OK;
 }
 
-/** @brief Return the next selected cluster, or zero at the end of the file. */
+/**
+ * @brief Return the next cluster selected for this export.
+ *
+ * @param[in] volume Mounted FAT12 or FAT16 geometry.
+ * @param[in] cluster Current cluster in the reserved payload.
+ * @return Next selected cluster, or zero at the end of the file.
+ */
 static uint16_t following(const struct fat_volume *volume, uint16_t cluster) {
-    uint16_t limit = volume->clusters + 1u;
+    uint16_t limit = last_writable_cluster(volume);
     do {
         ++cluster;
     } while (cluster <= limit && !(allocation[cluster >> 3] & (1u << (cluster & 7u))));
@@ -272,14 +310,21 @@ static enum fat_status change_byte(struct fat_edit *edit, uint32_t offset, uint8
     return FAT_OK;
 }
 
-/** @brief Encode a link in either FAT format, including a split FAT12 entry. */
+/**
+ * @brief Encode a FAT12 or FAT16 link, preserving any neighboring FAT12 nibble.
+ *
+ * @param[in,out] edit Sector edit state for one FAT copy.
+ * @param[in] cluster Cluster whose link is being changed.
+ * @param[in] value New link, free value or end marker.
+ * @return FAT_OK or an error reading or writing an edited sector.
+ */
 static enum fat_status change_link(struct fat_edit *edit, uint16_t cluster, uint16_t value) {
     const struct fat_volume *volume = edit->file->volume;
     uint32_t offset = fat_link_offset(volume, cluster);
     uint8_t mask1 = 0xff, mask2 = 0xff;
     enum fat_status status;
 
-    if (!volume->fat16) {
+    if (volume->format == FAT12) {
         if (cluster & 1u) {
             mask1 = 0xf0;
             value <<= 4;
@@ -315,16 +360,23 @@ enum fat_edit_kind {
     EDIT_TAIL,  ///< Publish a new directory cluster or restore the old tail.
 };
 
-/** @brief Apply an update to every FAT copy and invalidate the reader's cache. */
+/**
+ * @brief Apply an update to every FAT copy and invalidate the reader's cache.
+ *
+ * @param[in,out] file Export state with the selected clusters and write callback.
+ * @param[in] kind Update to perform in each copy.
+ * @param[in] value Clean flag, allocation flag or tail link, according to kind.
+ * @return FAT_OK or the first edit or write error.
+ */
 static enum fat_status edit_tables(struct export_file *file, enum fat_edit_kind kind,
                                    uint16_t value) {
     struct fat_volume *volume = file->volume;
-    uint16_t marker = volume->fat16 ? 0xffffu : 0xfffu;
+    uint16_t marker = volume->format == FAT16 ? 0xffffu : 0xfffu;
     uint32_t base = volume->table;
     unsigned copy;
 
     volume->cached_table = 0;
-    if (kind == EDIT_CLEAN && !volume->fat16)
+    if (kind == EDIT_CLEAN && volume->format == FAT12)
         return FAT_OK;
     for (copy = 0; copy < volume->copies; ++copy) {
         struct fat_edit edit = {file, base, 0, 0};
@@ -426,6 +478,8 @@ enum fat_status fat_create(struct fat_volume *volume, fat_writer write, char *pa
     struct export_file file = {0};
     enum fat_status status;
 
+    if (volume->format == FAT32)
+        return FAT_READ_ONLY;
     if (volume->overlapping)
         return FAT_NEEDS_CHECK;
     file.volume = volume;

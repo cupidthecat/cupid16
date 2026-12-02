@@ -197,7 +197,7 @@ static void check_rejections(void) {
 static void occupy_free_space(void) {
     uint16_t cluster;
     for (cluster = 2; cluster <= volume.clusters + 1u; ++cluster) {
-        uint16_t value;
+        uint32_t value;
         unsigned copy;
         size_t offset = (size_t)volume.table * FAT_SECTOR_BYTES + fat_link_offset(&volume, cluster);
         assert(fat_link_value(&volume, cluster, &value) == FAT_OK);
@@ -205,7 +205,7 @@ static void occupy_free_space(void) {
             continue;
         for (copy = 0; copy < volume.copies; ++copy) {
             uint8_t *entry = disk.image + offset;
-            if (volume.fat16) {
+            if (volume.format == FAT16) {
                 entry[0] = 0xf7;
                 entry[1] = 0xff;
             } else if (cluster & 1u) {
@@ -251,7 +251,7 @@ static void check_fixture(const char *path, int fat16) {
     assert(fclose(input) == 0);
 
     fresh();
-    assert(volume.fat16 == fat16 && volume.shift == 0);
+    assert(volume.format == (fat16 ? FAT16 : FAT12) && volume.shift == 0);
     check_update(existing_dir, !fat16);
     check_update(growing_dir, 0);
     check_rejections();

@@ -48,7 +48,7 @@ For the debug hard disk run, attach the first ISA IDE disk with 615 cylinders, f
 | FAT12 and FAT16 short-name exchange | Partially verified | Both QEMU builds imported and exported files through BIOS sectors on independently formatted primary partitions. Host tests interrupted each export write. The 86Box AT listed FAT16 on a fixed disk and exported to FAT12 drive B. Repeat a FAT16 export on the emulated AT. See the transfer check below. |
 | FAT16 export on the 6 MHz AT | Implemented but unverified | The fixed-disk export passed in QEMU. Boot the AT from floppy, export to its first fixed disk and read the saved partition back on the host. |
 | Second fixed disk on the AMI AT profile | Blocked | This BIOS setup offers no secondary fixed disk type. QEMU tested access to a second fixed disk. Repeating that topology in 86Box needs a BIOS or controller configuration that exposes it. |
-| FAT mount, FAT32 and VFAT long-name lookup | Not started | The installed `fat` utility accesses external media by device name. A FAT VFS mount, FAT32 traversal and opening a file by its long name still need implementation. |
+| FAT32 and VFAT reads | Partially verified | Debug and release QEMU guests list and import files from independently formatted FAT32 media. They cover a selected FAT copy, clusters above 65,535, long-name records across cluster boundaries, UTF-8 names and short-name fallback. FAT32 writes and VFS mounts are pending. |
 
 ## Executable formats and process ABI
 
