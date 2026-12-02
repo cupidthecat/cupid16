@@ -10,6 +10,7 @@ from boot import boot, listen, read_console, type_keys
 from desktop import ACTIVE, PROMPT, WHITE, SerialPointer, expect_file_names, expect_labels, expect_pixels
 from build_minix import build
 from desktop_file_actions import shell
+from desktop_file_transfers import enter_destination, open_transfer
 
 GEOMETRY = (525, 8, 17)
 PARTITION_START = 65536
@@ -115,6 +116,15 @@ def check_mounts(qemu, system, work, probe):
             expect_labels(monitor, screenshot, {(205, 109): "/mnt/media/tree"}, paper=WHITE)
             type_keys(monitor, "f7", "up", "up", "ret")
             expect_file_names(monitor, screenshot, ["nested", "note", "out", "saved"])
+            type_keys(monitor, "down")
+            open_transfer(monitor, screenshot, "note")
+            enter_destination(monitor, screenshot, "/tmp")
+            type_keys(monitor, "ret")
+            expect_file_names(monitor, screenshot, ["nested", "note", "out", "saved"])
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+            command(serial, "cat /tmp/note", SOURCE)
+            command(serial, "cat /mnt/media/tree/note", SOURCE)
 
 
 def check_overlap(qemu, system, work):
@@ -172,7 +182,7 @@ def main():
             check_mounts(args.qemu, system, work, args.probe)
         check_overlap(args.qemu, args.systems[0], work)
         check_full_and_invalid(args.qemu, args.systems[0], work)
-    print("Native MINIX mounts, descriptors, persistence and Files browsing passed.")
+    print("Native MINIX mounts, descriptors, persistence and Files transfers passed.")
 
 
 if __name__ == "__main__":

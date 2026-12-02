@@ -39,7 +39,7 @@ Choose File → Properties to read the entry's name, folder, type, byte count, U
 
 Choose File → Delete or press Delete. The confirmation shows the entry and its parent folder with Cancel focused. To confirm, click Delete or press Tab and then Enter. Files can remove a regular file, a symbolic link or an empty folder. A nonempty folder stays intact. On success, Files reloads the first page. If the disk is read-only or the operation fails, the dialog shows the reason.
 
-Open a mount path such as `/mnt/data` in Files to browse an external MINIX volume attached from the shell.
+Open a mount path such as `/mnt/data` in Files to browse an external MINIX volume attached from the shell. Copy To can transfer entries between mounted volumes.
 
 Use File → Copy To or File → Move To to transfer the selected entry. Enter an existing destination folder as an absolute path or a path relative to the Files window. The entry keeps its name. If that name already exists at the destination, choose a different folder. Moving uses the current mounted filesystem.
 
