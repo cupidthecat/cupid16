@@ -18,7 +18,7 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | Ctrl+F | Open Find Files or select its query for editing. |
 | Insert | Open Create Folder when Files has focus. |
 | F9 | Rename the selected entry when Files has focus. |
-| Delete | Open a confirmation for the selected file, link or empty folder. |
+| Delete | Open a confirmation to permanently remove the selected entry. |
 | Arrow keys | Move among icons. Up and Down move through lists and scroll the preview. |
 | Page Up or Page Down | Move to the previous or next page in Files. |
 | Enter or Backspace | In Files, open the selection or go to the parent directory. |
@@ -44,6 +44,12 @@ Choose File → Delete or press Delete. The confirmation shows the entry and its
 
 Files checks the tree before deleting anything. Unmount any drives inside the folder before trying again. Press Escape to stop during the check or during deletion. If some contents were already deleted, the dialog says so and Files refreshes the listing. On a read-only disk or after an error, the dialog shows what stopped the operation.
 
+Choose File → Move to Trash to keep an entry recoverable. Files keeps its original name and folder on the same drive, including when you unplug the drive and mount it again. Open Trash from its desktop icon, the File menu, or Ctrl+T. Back or Ctrl+T returns to the previous folder.
+
+Select a Trash entry to see its original folder at the bottom of Files. Press Enter to restore it. The destination starts with its original folder at the current mount point. Enter a different absolute folder on that drive if the original folder is gone or the name is taken. Restore preserves any entry already at the destination.
+
+Choose File → Empty Trash to permanently remove items from mounted drives. Cancel is selected when the confirmation opens. During removal, Escape stops the operation. If it stops, the dialog shows the number of items removed and the entry where it stopped. Use Up and Down to see the removed paths. After each group of 32 items, use Continue to clear the next group.
+
 Click Drives at the bottom of Files or press Ctrl+G to list the system volume and the attached drives. Each row shows the device and its current mount path. RO means the volume is read-only. Select a row with the mouse or arrow keys and Enter to open it. Files uses VFAT long names when they fit in a native pathname.
 
 Use File → Copy To or File → Move To to transfer the selected entry. Enter an existing destination folder as an absolute path or a path relative to the Files window. The entry keeps its name. If that name already exists at the destination, choose a different folder. Moves within one volume use a rename. Moves across writable volumes publish a complete copy before removing any original entries. Use Copy To for entries on read-only media.
@@ -54,7 +60,7 @@ A cross-volume move stops if a source folder contains another mounted drive. Onc
 
 Press Space over the focused entry or right-click an entry to mark it. Files keeps up to 32 marks in one folder as you change pages, views or sort order. Escape clears marks when Files has focus. Opening another folder clears them as well.
 
-Copy To, Move To and Delete use the marked entries when any are present. Files still asks before deleting. If an operation encounters a conflict or other failure, the dialog shows the completed count and the entry that stopped it. Completed entries lose their marks. The rest stay marked for another attempt. Clear the marks before renaming one entry.
+Copy To, Move To, Move to Trash and Delete use the marked entries when any are present. Files still asks before moving items to Trash or deleting them. If an operation encounters a conflict or other failure, the dialog shows the completed count and the entry that stopped it. Completed entries lose their marks. The rest stay marked for another attempt. Clear the marks before renaming one entry.
 
 Open File → Find Files or press Ctrl+F. Type part of a filename, then press Enter or click Find Here to search the current folder and its subfolders. Click Find Disk or press Ctrl+D to search from `/`. Name matching ignores ASCII case. Use `*` for any number of characters or `?` for one character. When a query contains either wildcard, it matches the full name. Search lists symbolic links by name and skips their targets.
 

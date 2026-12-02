@@ -50,20 +50,6 @@ struct delete_tree {
     int *changed; ///< Set after any entry is removed.
 };
 
-/** @brief Append a complete component, leaving the parent unchanged if it will not fit. */
-static int append_name(char *path, unsigned length, const char *name) {
-    unsigned bytes = strlen(name);
-    unsigned slash = length && path[length - 1u] != '/';
-    if (length + slash + bytes > CUPID16_PATH_MAX) {
-        errno = ENAMETOOLONG;
-        return -1;
-    }
-    if (slash)
-        path[length++] = '/';
-    memcpy(path + length, name, bytes + 1u);
-    return 0;
-}
-
 /** @brief Copy file data through a near buffer and honor short writes. */
 static int stream_file(int input, int output, int (*canceled)(void)) {
     for (;;) {
@@ -365,8 +351,8 @@ static int walk_tree(enum tree_action action, dev_t device, dev_t target, int (*
         }
 
         struct level here = {position, strlen(path), peer ? strlen(peer) : 0};
-        if (append_name(path, here.path, name) < 0 ||
-            (peer && append_name(peer, here.peer, name) < 0))
+        if (desktop_path_append(path, here.path, name) < 0 ||
+            (peer && desktop_path_append(peer, here.peer, name) < 0))
             return -1;
         if (deletion && info.st_dev != device) {
             errno = EXDEV;
@@ -436,7 +422,7 @@ static const char *stage_copy(const struct stat *info, unsigned prefix, dev_t so
         name[7] += slot % 10u;
         memcpy(work.staging, work.target, prefix);
         work.staging[prefix] = 0;
-        if (append_name(work.staging, prefix, name) < 0)
+        if (desktop_path_append(work.staging, prefix, name) < 0)
             return transfer_error(errno);
         root = strlen(work.staging);
         if (!strcmp(work.staging, work.target))
@@ -541,7 +527,7 @@ const char *desktop_transfer(const char *folder, const char *name, const struct 
     unsigned prefix = strlen(work.target);
     unsigned parent = strlen(folder);
     memcpy(work.source, folder, parent + 1u);
-    if (append_name(work.source, parent, name) < 0)
+    if (desktop_path_append(work.source, parent, name) < 0)
         return transfer_error(errno);
     struct stat current;
     if (lstat(work.source, &current) < 0 || !desktop_entry_matches(&info, &current))
@@ -551,7 +537,7 @@ const char *desktop_transfer(const char *folder, const char *name, const struct 
         return "Choose a folder outside this entry.";
     // The source folder is already the working directory.
     memcpy(work.source, name, strlen(name) + 1u);
-    if (append_name(work.target, prefix, name) < 0)
+    if (desktop_path_append(work.target, prefix, name) < 0)
         return transfer_error(errno);
     struct stat existing;
     if (lstat(work.target, &existing) == 0)
@@ -590,26 +576,58 @@ static const char *delete_error(int error) {
     }
 }
 
+/**
+ * @brief Read the device containing the parent of the deletion path.
+ * @param[out] parent Parent directory metadata on success.
+ * @return Zero or minus one with errno set.
+ */
+static int delete_parent(struct stat *parent) {
+    if (work.source[0] != '/')
+        return lstat(".", parent);
+    char *leaf = work.source;
+    for (char *p = leaf; *p; ++p)
+        if (*p == '/')
+            leaf = p;
+    if (leaf == work.source)
+        return lstat("/", parent);
+    *leaf = 0;
+    int result = lstat(work.source, parent);
+    *leaf = '/';
+    return result;
+}
+
 const char *desktop_delete(const char *name, const struct stat *expected, int *changed,
                            int (*canceled)(void)) {
+    if (!desktop_files_child_name(name)) {
+        *changed = 0;
+        return "Select a file or folder.";
+    }
+    return desktop_delete_path(name, expected, changed, canceled);
+}
+
+const char *desktop_delete_path(const char *path, const struct stat *expected, int *changed,
+                                int (*canceled)(void)) {
     struct stat info;
     *changed = 0;
-    if (!desktop_files_child_name(name))
+    unsigned length = strlen(path);
+    if (!length || path[length - 1u] == '/')
         return "Select a file or folder.";
-    if (lstat(name, &info) < 0)
+    if (length > CUPID16_PATH_MAX)
+        return delete_error(ENAMETOOLONG);
+    if (lstat(path, &info) < 0)
         return delete_error(errno);
     if (!desktop_entry_matches(expected, &info))
         return delete_error(EBUSY);
     if (canceled())
         return delete_error(EINTR);
-    memcpy(work.source, name, strlen(name) + 1u);
+    memcpy(work.source, path, length + 1u);
 
     if (!S_ISDIR(info.st_mode)) {
         if (remove_original(&info) < 0)
             return delete_error(errno);
     } else {
         struct stat parent;
-        if (lstat(".", &parent) < 0)
+        if (delete_parent(&parent) < 0)
             return delete_error(errno);
         if (info.st_dev != parent.st_dev)
             return delete_error(EXDEV);

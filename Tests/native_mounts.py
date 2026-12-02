@@ -157,6 +157,83 @@ def check_overlap(qemu, system, work):
         command(serial, "umount /mnt")
 
 
+def check_external_trash(qemu, system, work, probe):
+    image = work / f"{system.parent.name}-trash-system.img"
+    shutil.copyfile(system, image)
+    source = work / "trash-note"
+    source.write_bytes(SOURCE.replace(b"\r\n", b"\n"))
+    first = external_disk(work, "trash-first", [(source, "/docs/letter"), (source, "/docs/kept"),
+                                               (source, "/docs/lock/covered")], [(probe, "/probe")])
+    second = external_disk(work, "trash-second", [], [(probe, "/probe")])
+    original = b"/docs/letter\r\n"
+    old = "/mnt/start"
+    new = "/mnt/again"
+    aside = "/mnt/aside"
+
+    with boot(qemu, image, system_writable=True, external_disk=first, external_writable=True,
+              second_external_disk=second) as (serial, _):
+        read_console(serial, PROMPT)
+        command(serial, f"mkdir {old} {new} {aside}")
+        command(serial, f"mount hd0:2 {old}")
+        command(serial, f"mount -r hd1:2 {old}/docs/lock")
+        command(serial, f"{old}/probe trash-put {old}/docs; echo $?", b"16\r\n")
+        command(serial, "umount hd1:2")
+        command(serial, f"{old}/probe trash-put-cancel {old}/docs/letter; echo $?", b"4\r\n")
+        command(serial, f"cat {old}/docs/letter", SOURCE)
+        command(serial, f"ls {old}/.cupid-trash", b"format\r\n")
+        command(serial, f"{old}/probe trash-put {old}/docs/letter; echo $?", b"0\r\n")
+        command(serial, f"mkdir {old}/.cupid-trash/T00AA")
+        command(serial, f"echo staged > {old}/.cupid-trash/T00AA/origin")
+        command(serial, f"{old}/probe trash-list", original)
+        command(serial, f"{old}/probe trash-restore-cancel; echo $?", b"4\r\n")
+        command(serial, f"{old}/probe trash-list", original)
+
+    with boot(qemu, image, system_writable=True, external_disk=first, external_writable=True,
+              second_external_disk=second) as (serial, monitor):
+        read_console(serial, PROMPT)
+        command(serial, f"mount -r hd0:2 {new}")
+        command(serial, f"{new}/probe trash-list", original)
+        command(serial, f"{new}/probe trash-put {new}/docs/kept; echo $?", b"30\r\n")
+        command(serial, f"{new}/probe trash-restore; echo $?", b"30\r\n")
+        for name in ("one", "two"):
+            command(serial, f"echo removed > /tmp/{name}")
+            command(serial, f"{new}/probe trash-put /tmp/{name}; echo $?", b"0\r\n")
+        screenshot = work / "trash-report.ppm"
+        start_desktop(serial, monitor, screenshot, "/tmp")
+        modified_key(monitor, "ctrl", "t")
+        expect_file_names(monitor, screenshot, ["one", "two", "letter"])
+        type_keys(monitor, "f8", "down", "ret")
+        expect_labels(monitor, screenshot, {(145, 176): "Permanently delete all items in Trash?"})
+        type_keys(monitor, "tab", "ret")
+        expect_folder_error(monitor, screenshot, "This disk is read-only.")
+        expect_labels(monitor, screenshot, {(235, 176): "2", (235, 190): "/tmp/one",
+                                             (235, 204): f"{new}/docs/letter"})
+        type_keys(monitor, "down")
+        expect_labels(monitor, screenshot, {(235, 190): "/tmp/two"})
+        type_keys(monitor, "esc")
+        expect_file_names(monitor, screenshot, ["letter"])
+        type_keys(monitor, "esc")
+        read_console(serial, PROMPT)
+        command(serial, "umount hd0:2")
+        command(serial, f"mount -r hd1:2 {aside}")
+        command(serial, f"{aside}/probe trash-list")
+        command(serial, f"mount hd0:2 {new}")
+        command(serial, f"ln {new}/.cupid-trash/T0001/item {new}/docs/letter")
+        command(serial, f"{new}/probe trash-restore; echo $?", b"16\r\n")
+        command(serial, f"{new}/probe trash-list", original)
+        command(serial, f"cat {new}/docs/letter", SOURCE)
+        command(serial, f"rm {new}/docs/letter")
+        command(serial, f"mkdir {new}/saved")
+        command(serial, f"{new}/probe trash-restore-cancel {new}/saved; echo $?", b"4\r\n")
+        command(serial, f"ln {new}/.cupid-trash/T0001/item {new}/saved/letter")
+        command(serial, f"{new}/probe trash-restore; echo $?", b"16\r\n")
+        command(serial, f"cat {new}/saved/letter", SOURCE)
+        command(serial, f"rm {new}/saved/letter")
+        command(serial, f"{new}/probe trash-restore; echo $?", b"0\r\n")
+        command(serial, f"cat {new}/docs/letter", SOURCE)
+        command(serial, f"{new}/probe trash-list")
+
+
 def try_move(monitor, screen, path, error, cancel=False):
     open_transfer(monitor, screen, "tree", move=True)
     enter_destination(monitor, screen, path)
@@ -333,6 +410,23 @@ def check_full_and_invalid(qemu, system, work):
         command(serial, "umount /mnt")
 
 
+def check_full_trash(qemu, system, work, probe):
+    image = work / "full-trash-system.img"
+    shutil.copyfile(system, image)
+    test_disk = external_disk(work, "full-probe", [], [(probe, "/probe")])
+    full_disk = (work / "full.img", GEOMETRY)
+    with boot(qemu, image, system_writable=True, external_disk=full_disk, external_writable=True,
+              second_external_disk=test_disk) as (serial, _):
+        read_console(serial, PROMPT)
+        command(serial, "mkdir /mnt/full /mnt/probe")
+        command(serial, "mount hd0:2 /mnt/full")
+        command(serial, "mount -r hd1:2 /mnt/probe")
+        command(serial, "/mnt/probe/probe trash-put /mnt/full/filler; echo $?", b"28\r\n")
+        names = shell(serial, "ls -a /mnt/full").splitlines()
+        assert b"filler" in names and b".cupid-trash" not in names, names
+        command(serial, "/mnt/probe/probe trash-list")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", default="qemu-system-i386")
@@ -344,9 +438,11 @@ def main():
         for system in args.systems:
             check_mounts(args.qemu, system, work, args.probe)
             check_cross_moves(args.qemu, system, work, args.probe)
+            check_external_trash(args.qemu, system, work, args.probe)
         check_overlap(args.qemu, args.systems[0], work)
         check_full_and_invalid(args.qemu, args.systems[0], work)
-    print("Native mounts, descriptors, Drives, cross-volume moves and guarded deletion passed.")
+        check_full_trash(args.qemu, args.systems[0], work, args.probe)
+    print("Native mounts, descriptors, Drives, cross-volume moves, guarded deletion and Trash passed.")
 
 
 if __name__ == "__main__":
