@@ -347,15 +347,20 @@ def expect_file_names(monitor, screenshot, names):
     expect_pixels(monitor, screenshot, expected)
 
 
-def expect_folder_error(monitor, screenshot, message):
+def expect_labels(monitor, screenshot, labels, ink=BLACK, paper=PAPER):
     metrics, glyphs = load_font(Path("Resources/Fonts/console.glyphs"))
     width, _, advance = metrics[:3]
     expected = {}
-    for column, character in enumerate(message):
-        for dy, bits in enumerate(glyphs[ord(character)]):
-            for dx in range(width):
-                expected[145 + advance * column + dx, 220 + dy] = RED if bits & (0x80 >> dx) else PAPER
+    for (x, y), value in labels.items():
+        for column, character in enumerate(value):
+            for dy, bits in enumerate(glyphs[ord(character)]):
+                for dx in range(width):
+                    expected[x + advance * column + dx, y + dy] = ink if bits & (0x80 >> dx) else paper
     expect_pixels(monitor, screenshot, expected)
+
+
+def expect_folder_error(monitor, screenshot, message):
+    expect_labels(monitor, screenshot, {(145, 220): message}, RED)
 
 
 def check_create_folder(qemu, system, screenshot):

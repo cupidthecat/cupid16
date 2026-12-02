@@ -293,14 +293,23 @@ void desktop_files_parent(struct desktop_files *files) {
 
 /**
  * @brief Check whether the name identifies one ordinary child entry.
- * @param[in] name NUL-terminated proposed name.
- * @return Nonzero for a name with a non-space character, no slash and no dot component.
+ * @param[in] name NUL-terminated child name.
+ * @return Nonzero for a nonempty name with no slash and no dot component.
  */
 static int is_child_name(const char *name) {
-    const char *first = name;
-    while (*first == ' ')
-        ++first;
-    return *first && !strchr(name, '/') && strcmp(name, ".") && strcmp(name, "..");
+    return *name && !strchr(name, '/') && strcmp(name, ".") && strcmp(name, "..");
+}
+
+/**
+ * @brief Reject blank text before creating or renaming an entry.
+ * @param[in] name NUL-terminated name entered in the dialog.
+ * @return Nonzero for a single child name with at least one non-space character.
+ */
+static int is_entered_name(const char *name) {
+    const char *nonspace = name;
+    while (*nonspace == ' ')
+        ++nonspace;
+    return *nonspace && is_child_name(name);
 }
 
 /**
@@ -319,7 +328,7 @@ static void select_new_name(struct desktop_files *files, const char *name) {
 }
 
 const char *desktop_files_create_folder(struct desktop_files *files, const char *name) {
-    if (!is_child_name(name))
+    if (!is_entered_name(name))
         return "Enter a single folder name.";
     if (strlen(name) > CUPID16_NAME_MAX)
         return "That folder name is too long.";
@@ -344,7 +353,7 @@ const char *desktop_files_rename(struct desktop_files *files, const char *name) 
     const char *old = files->entries[files->selected].name;
     if (!strcmp(old, name))
         return 0;
-    if (!is_child_name(name))
+    if (!is_entered_name(name))
         return "Enter a single name.";
     if (strlen(name) > CUPID16_NAME_MAX)
         return "That name is too long.";
@@ -361,6 +370,34 @@ const char *desktop_files_rename(struct desktop_files *files, const char *name) 
         }
     }
     select_new_name(files, name);
+    return 0;
+}
+
+const char *desktop_files_remove(struct desktop_files *files, const char *name,
+                                 const struct stat *expected) {
+    struct stat now;
+    if (!is_child_name(name))
+        return "Select a file or folder.";
+    if (lstat(name, &now) < 0)
+        return errno == ENOENT ? "This entry is gone." : "Cannot read this entry.";
+    if (expected->st_dev != now.st_dev || expected->st_ino != now.st_ino ||
+        (expected->st_mode & S_IFMT) != (now.st_mode & S_IFMT))
+        return "The entry changed. Select it again.";
+    if ((S_ISDIR(now.st_mode) ? rmdir(name) : unlink(name)) < 0) {
+        switch (errno) {
+            case ENOTEMPTY:
+                return "This folder is not empty.";
+            case EROFS:
+                return "This disk is read-only.";
+            case EBUSY:
+                return "This entry is in use.";
+            case ENOENT:
+                return "This entry is gone.";
+            default:
+                return "Cannot delete this entry.";
+        }
+    }
+    list_directory(files);
     return 0;
 }
 

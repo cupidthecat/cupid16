@@ -3,7 +3,7 @@
  * @brief Compose the desktop and route keyboard and pointer events.
  */
 #include "Clock/dial.h"
-#include "Controls/text_field.h"
+#include "Files/dialog.h"
 #include "Files/files.h"
 #include "Windows/bounds.h"
 
@@ -45,8 +45,9 @@ enum desk_bounds {
     FILES_SIZE_WIDTH = 72,
     FILES_DATE_WIDTH = 70,
     FILES_SORT_WIDTH = 188,
-    NAME_DIALOG_WIDTH = 346,
-    NAME_DIALOG_HEIGHT = 122,
+    FILE_DIALOG_WIDTH = 346,
+    FILE_DIALOG_HEIGHT = 122,
+    PROPERTIES_HEIGHT = 172,
     LAUNCH_X = 13,
     LAUNCH_Y = 9,
     LAUNCH_WIDTH = 150,
@@ -148,39 +149,9 @@ static uint16_t preview_row;
 static uint16_t failed;
 static struct desktop_files files;
 
-/** @brief Commands in the Files window's File menu. */
-enum file_action {
-    FILE_CREATE_FOLDER, ///< Add a directory to the current folder.
-    FILE_RENAME,        ///< Give the selected entry a new name.
-    FILE_ACTION_COUNT,  ///< Number of entries in the File menu.
-};
-
-/** @brief Focus order inside a file name dialog. */
-enum name_dialog_control {
-    NAME_FIELD,   ///< Editable name.
-    NAME_ACCEPT,  ///< Apply the name.
-    NAME_CANCEL,  ///< Dismiss the dialog.
-    NAME_CONTROLS ///< Number of focusable controls.
-};
-
-/** @brief Modal name entry state for a File menu command. */
-struct name_dialog {
-    struct video_rect area;           ///< Screen bounds, with zero width when closed.
-    struct desktop_text_field field;  ///< Name buffer and caret.
-    char name[CUPID16_NAME_MAX + 1u]; ///< Storage for the editable name.
-    const char *message;              ///< Borrowed message after a rejected operation.
-    enum file_action action;          ///< Operation that will use the name.
-    enum name_dialog_control focus;   ///< Control receiving keyboard input.
-};
-
-static struct name_dialog name_dialog;
-
-/** @brief Bounds shared by the dialog painter and pointer input. */
-static const struct video_rect name_controls[NAME_CONTROLS] = {
-    [NAME_FIELD] = {112, 50, 222, 17},
-    [NAME_ACCEPT] = {89, 94, 77, 18},
-    [NAME_CANCEL] = {174, 94, 83, 18},
-};
+/** @brief A zero-width dialog leaves the window stack in control of input. */
+static struct video_rect dialog_area;
+static struct file_dialog dialog;
 
 /** @brief Position, capture and double-click state for the desktop pointer. */
 struct desktop_pointer {
@@ -382,7 +353,7 @@ static struct video_rect launcher_rows(void) {
  * @return Nonzero when the command can run.
  */
 static int menu_enabled(enum menu_kind kind, unsigned row) {
-    if (kind == MENU_FILE_ACTIONS && row == FILE_RENAME)
+    if (kind == MENU_FILE_ACTIONS && row != FILE_CREATE_FOLDER)
         return files.count != 0;
     if (kind == MENU_LAUNCHER && row == LAUNCH_RUNNING) {
         for (unsigned id = 0; id < WINDOW_COUNT; ++id)
@@ -423,6 +394,8 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
     static const struct menu_label actions[FILE_ACTION_COUNT] = {
         [FILE_CREATE_FOLDER] = {"Create Folder", "Ins"},
         [FILE_RENAME] = {"Rename", "F9"},
+        [FILE_PROPERTIES] = {"Properties", ""},
+        [FILE_DELETE] = {"Delete", "Del"},
     };
     static const char *const views[FILES_VIEW_COUNT] = {"Names Only", "Names and Details", "Icons"};
     static const char *const orders[FILE_ORDER_COUNT] = {
@@ -573,6 +546,30 @@ static void digits(char *text, uint16_t number, uint16_t width) {
 }
 
 /**
+ * @brief Fill the digits of a YYYY-MM-DD label.
+ *
+ * @param[out] text Ten writable characters with separators already in place.
+ * @param[in] parts Broken-down UTC date.
+ */
+static void date_digits(char *text, const struct tm *parts) {
+    digits(text, parts->tm_year + 1900, 4);
+    digits(text + 5, parts->tm_mon + 1, 2);
+    digits(text + 8, parts->tm_mday, 2);
+}
+
+/**
+ * @brief Fill the digits of an HH:MM:SS label.
+ *
+ * @param[out] text Eight writable characters with separators already in place.
+ * @param[in] parts Broken-down UTC time.
+ */
+static void time_digits(char *text, const struct tm *parts) {
+    digits(text, parts->tm_hour, 2);
+    digits(text + 3, parts->tm_min, 2);
+    digits(text + 6, parts->tm_sec, 2);
+}
+
+/**
  * @brief Draw a folder, document or symbolic link above its wrapped name.
  * @param[in] canvas Window canvas.
  * @param[in] cell Entry bounds relative to the canvas origin.
@@ -617,6 +614,30 @@ static void paint_file_icon(const struct graphics_canvas *canvas, struct video_r
 }
 
 /**
+ * @brief Format an unsigned value without a 32-bit division routine.
+ *
+ * @param[out] bytes Buffer of at least eleven bytes.
+ * @param[in] count Value to display.
+ * @return Number of decimal digits before the terminator.
+ */
+static uint16_t decimal(char *bytes, uint32_t count) {
+    static const uint32_t places[] = {1000000000UL, 100000000UL, 10000000UL, 1000000UL, 100000UL,
+                                      10000UL,      1000UL,      100UL,      10UL,      1UL};
+    char *end = bytes;
+    for (unsigned i = 0; i < sizeof places / sizeof *places; ++i) {
+        char digit = '0';
+        while (count >= places[i]) {
+            count -= places[i];
+            ++digit;
+        }
+        if (digit != '0' || end != bytes || places[i] == 1)
+            *end++ = digit;
+    }
+    *end = 0;
+    return end - bytes;
+}
+
+/**
  * @brief Draw the byte count and UTC modification date for a detail row.
  * @param[in] canvas Window canvas.
  * @param[in] right Right edge of the file pane in window coordinates.
@@ -626,12 +647,8 @@ static void paint_file_icon(const struct graphics_canvas *canvas, struct video_r
  */
 static void paint_file_details(const struct graphics_canvas *canvas, int16_t right, int16_t y,
                                const struct desktop_file_entry *entry, uint16_t ink) {
-    static const uint32_t places[] = {1000000000UL, 100000000UL, 10000000UL, 1000000UL, 100000UL,
-                                      10000UL,      1000UL,      100UL,      10UL,      1UL};
     char bytes[11];
     char date[] = "0000-00-00";
-    char *end = bytes;
-    uint32_t count = entry->size;
     struct tm *stamp;
 
     if (!entry->mode)
@@ -639,23 +656,12 @@ static void paint_file_details(const struct graphics_canvas *canvas, int16_t rig
     if (S_ISDIR(entry->mode)) {
         label(canvas, right - FILES_DATE_WIDTH - 24, y, "<DIR>", ink);
     } else {
-        // The freestanding build has no 32-bit division routine.
-        for (unsigned i = 0; i < sizeof places / sizeof *places; ++i) {
-            char digit = '0';
-            while (count >= places[i]) {
-                count -= places[i];
-                ++digit;
-            }
-            if (digit != '0' || end != bytes || places[i] == 1)
-                *end++ = digit;
-        }
-        label_bytes(canvas, right - FILES_DATE_WIDTH + 6 - (end - bytes) * FONT_CELL, y, bytes,
-                    end - bytes, ink);
+        uint16_t length = decimal(bytes, entry->size);
+        label_bytes(canvas, right - FILES_DATE_WIDTH + 6 - length * FONT_CELL, y, bytes, length,
+                    ink);
     }
     stamp = gmtime(&entry->modified);
-    digits(date, stamp->tm_year + 1900, 4);
-    digits(date + 5, stamp->tm_mon + 1, 2);
-    digits(date + 8, stamp->tm_mday, 2);
+    date_digits(date, stamp);
     label(canvas, right - FILES_DATE_WIDTH + 10, y, date, ink);
 }
 
@@ -729,25 +735,34 @@ static void paint_files(const struct graphics_canvas *canvas, const struct video
     label(canvas, 8, window->height - 14, "Arrows select   Enter open   Backspace parent", INK);
 }
 
-/** @brief Report whether the current value can be applied. */
-static int name_can_submit(void) {
-    return name_dialog.field.length &&
-           (name_dialog.action != FILE_RENAME ||
-            strcmp(files.entries[files.selected].name, name_dialog.name));
+/**
+ * @brief Locate a field or button in dialog coordinates for drawing and hit testing.
+ *
+ * @param[in] control Control to locate.
+ * @return Bounds within the open dialog.
+ */
+static struct video_rect dialog_control(enum file_control control) {
+    if (control == FILE_FIELD)
+        return (struct video_rect){112, 50, 222, 17};
+    if (dialog.action == FILE_PROPERTIES)
+        return (struct video_rect){132, dialog_area.height - 28, 82, 18};
+    if (control == FILE_ACCEPT)
+        return (struct video_rect){89, 94, 77, 18};
+    return (struct video_rect){174, 94, 83, 18};
 }
 
 /**
- * @brief Draw a focusable button below the name field.
+ * @brief Draw a button with its keyboard focus and availability.
+ *
  * @param[in] canvas Dialog canvas.
  * @param[in] control Button to draw.
- * @param[in] text Null-terminated label.
+ * @param[in] text Button label.
  */
-static void paint_name_button(const struct graphics_canvas *canvas,
-                              enum name_dialog_control control, const char *text) {
-    struct video_rect area = name_controls[control];
-    int enabled = control != NAME_ACCEPT || name_can_submit();
-    int focused =
-        name_dialog.focus == control || (name_dialog.focus == NAME_FIELD && control == NAME_ACCEPT);
+static void paint_dialog_button(const struct graphics_canvas *canvas, enum file_control control,
+                                const char *text) {
+    struct video_rect area = dialog_control(control);
+    int enabled = file_dialog_enabled(&dialog, control);
+    int focused = dialog.focus == control || (dialog.focus == FILE_FIELD && control == FILE_ACCEPT);
     int16_t x = area.x + (area.width - (int16_t)strlen(text) * FONT_CELL) / 2;
     bevel(canvas, area.x, area.y, area.width, area.height, LIGHT, SHADOW);
     if (enabled && focused)
@@ -756,18 +771,101 @@ static void paint_name_button(const struct graphics_canvas *canvas,
 }
 
 /**
- * @brief Paint the modal dialog over the windows within the active damage region.
- * @param[in] canvas Screen canvas with the current damage clip.
+ * @brief Draw a labeled value, retaining the end of a long directory path.
+ *
+ * @param[in] canvas Dialog canvas.
+ * @param[in] y Row origin.
+ * @param[in] heading Row label.
+ * @param[in] value NUL-terminated value, possibly a file name.
  */
-static void paint_name_dialog(struct graphics_canvas canvas) {
-    struct video_rect area = name_dialog.area;
-    struct video_rect name = name_controls[NAME_FIELD];
-    int renaming = name_dialog.action == FILE_RENAME;
-    const char *title = renaming ? "Rename" : "Create Folder";
-    const char *current = renaming ? files.entries[files.selected].name : files.path;
-    unsigned length = strlen(current), limit = (area.width - 108) / FONT_CELL;
-    const char *visible = current + (length > limit ? length - limit : 0);
+static void dialog_row(const struct graphics_canvas *canvas, int16_t y, const char *heading,
+                       const char *value) {
+    const int16_t value_x = 102;
+    const unsigned limit = (dialog_area.width - value_x - FONT_CELL) / FONT_CELL;
+    unsigned length = strlen(value);
+    label(canvas, 12, y, heading, INK);
+    if (length > limit) {
+        label(canvas, value_x, y, "...", INK);
+        filename(canvas, value_x + 3 * FONT_CELL, y, value + length - (limit - 3u), limit - 3u,
+                 INK);
+    } else {
+        filename(canvas, value_x, y, value, limit, INK);
+    }
+}
 
+/**
+ * @brief Draw the editable name and its caret or selection.
+ *
+ * @param[in] canvas Dialog canvas.
+ */
+static void paint_name_field(const struct graphics_canvas *canvas) {
+    struct video_rect name = dialog_control(FILE_FIELD);
+    int renaming = dialog.action == FILE_RENAME;
+    dialog_row(canvas, 32, renaming ? "Current Name" : "Current Folder",
+               renaming ? dialog.original : files.path);
+    label(canvas, 12, name.y + 5, renaming ? "New Name" : "New Folder Name", INK);
+    fill(canvas, name.x, name.y, name.width, name.height, LIGHT);
+    bevel(canvas, name.x, name.y, name.width, name.height, SHADOW, LIGHT);
+    if (dialog.field.selected)
+        fill(canvas, name.x + 4, name.y + 4, dialog.field.length * FONT_CELL, 9, SELECT);
+    filename(canvas, name.x + 4, name.y + 5, dialog.name, CUPID16_NAME_MAX,
+             dialog.field.selected ? LIGHT : INK);
+    if (dialog.focus == FILE_FIELD && !dialog.field.selected)
+        fill(canvas, name.x + 3 + dialog.field.cursor * FONT_CELL, name.y + 4, 1, 9, INK);
+}
+
+/**
+ * @brief Display the metadata snapshot taken when Properties opened.
+ *
+ * @param[in] canvas Dialog canvas.
+ */
+static void paint_properties(const struct graphics_canvas *canvas) {
+    const struct stat *info = &dialog.info;
+    char value[24], *end;
+    char stamp[] = "0000-00-00 00:00:00";
+    const struct tm *utc;
+    const char *kind = "Other";
+    dialog_row(canvas, 30, "Name", dialog.name);
+    dialog_row(canvas, 44, "Folder", files.path);
+    if (dialog.message) {
+        label(canvas, 12, 62, dialog.message, 4);
+        return;
+    }
+    if (S_ISDIR(info->st_mode))
+        kind = "Folder";
+    else if (S_ISREG(info->st_mode))
+        kind = "File";
+    else if (S_ISLNK(info->st_mode))
+        kind = "Symbolic link";
+    dialog_row(canvas, 58, "Type", kind);
+    decimal(value, info->st_size);
+    dialog_row(canvas, 72, "Size in bytes", value);
+    utc = gmtime(&info->st_mtime);
+    date_digits(stamp, utc);
+    time_digits(stamp + 11, utc);
+    dialog_row(canvas, 86, "Modified (UTC)", stamp);
+    for (unsigned i = 0; i < 4; ++i)
+        value[i] = '0' + ((info->st_mode >> (9 - 3 * i)) & 7u);
+    value[4] = 0;
+    dialog_row(canvas, 100, "Mode", value);
+    end = value + decimal(value, info->st_uid);
+    *end++ = '/';
+    decimal(end, info->st_gid);
+    dialog_row(canvas, 114, "Owner/group", value);
+    decimal(value, info->st_nlink);
+    dialog_row(canvas, 128, "Links", value);
+}
+
+/**
+ * @brief Paint the file dialog above its owner, clipped to the damaged screen area.
+ *
+ * @param[in] canvas Screen canvas.
+ */
+static void paint_file_dialog(struct graphics_canvas canvas) {
+    static const char *const titles[FILE_ACTION_COUNT] = {"Create Folder", "Rename", "Properties",
+                                                          "Delete"};
+    const char *title = titles[dialog.action];
+    struct video_rect area = dialog_area;
     if (!intersect(canvas.clip, area, &canvas.clip))
         return;
     graphics_origin(&canvas, (struct graphics_point){area.x, area.y});
@@ -776,21 +874,25 @@ static void paint_name_dialog(struct graphics_canvas canvas) {
     bevel(&canvas, 1, 1, area.width - 2, area.height - 2, LIGHT, SHADOW);
     fill(&canvas, 2, 2, area.width - 4, 19, SHADOW);
     label(&canvas, (area.width - (int16_t)strlen(title) * FONT_CELL) / 2, 8, title, LIGHT);
-    label(&canvas, 12, 32, renaming ? "Current Name" : "Current Folder", INK);
-    filename(&canvas, 102, 32, visible, limit, INK);
-    label(&canvas, 12, name.y + 5, renaming ? "New Name" : "New Folder Name", INK);
-    fill(&canvas, name.x, name.y, name.width, name.height, LIGHT);
-    bevel(&canvas, name.x, name.y, name.width, name.height, SHADOW, LIGHT);
-    if (name_dialog.field.selected)
-        fill(&canvas, name.x + 4, name.y + 4, name_dialog.field.length * FONT_CELL, 9, SELECT);
-    filename(&canvas, name.x + 4, name.y + 5, name_dialog.name, CUPID16_NAME_MAX,
-             name_dialog.field.selected ? LIGHT : INK);
-    if (name_dialog.focus == NAME_FIELD && !name_dialog.field.selected)
-        fill(&canvas, name.x + 3 + name_dialog.field.cursor * FONT_CELL, name.y + 4, 1, 9, INK);
-    if (name_dialog.message)
-        label(&canvas, 12, 76, name_dialog.message, 4);
-    paint_name_button(&canvas, NAME_ACCEPT, renaming ? "Rename" : "Create");
-    paint_name_button(&canvas, NAME_CANCEL, renaming ? "Cancel" : "Don't Create");
+    if (dialog.action == FILE_PROPERTIES) {
+        paint_properties(&canvas);
+        paint_dialog_button(&canvas, FILE_DISMISS, "Close");
+        return;
+    }
+    if (dialog.action == FILE_DELETE) {
+        dialog_row(&canvas, 32, "Delete entry", dialog.name);
+        dialog_row(&canvas, 52, "From folder", files.path);
+        paint_dialog_button(&canvas, FILE_ACCEPT, "Delete");
+        paint_dialog_button(&canvas, FILE_DISMISS, "Cancel");
+    } else {
+        paint_name_field(&canvas);
+        paint_dialog_button(&canvas, FILE_ACCEPT,
+                            dialog.action == FILE_RENAME ? "Rename" : "Create");
+        paint_dialog_button(&canvas, FILE_DISMISS,
+                            dialog.action == FILE_RENAME ? "Cancel" : "Don't Create");
+    }
+    if (dialog.message)
+        label(&canvas, 12, 76, dialog.message, 4);
 }
 
 /** @brief Hardware time shared by all clipped paints of the clock. */
@@ -810,7 +912,12 @@ static struct video_rect clock_contents(const struct video_rect *window) {
                                (window->height + TITLE_HEIGHT - diameter) / 2, width, diameter};
 }
 
-/** @brief Paint both clock readings from the same hardware timestamp. */
+/**
+ * @brief Paint both clock readings from the same hardware timestamp.
+ *
+ * @param[in] canvas Window canvas.
+ * @param[in] window Screen bounds of the Clock window.
+ */
 static void paint_clock(const struct graphics_canvas *canvas, const struct video_rect *window) {
     struct video_rect bounds = clock_contents(window);
     int16_t radius = bounds.height / 2;
@@ -827,12 +934,8 @@ static void paint_clock(const struct graphics_canvas *canvas, const struct video
         failed = 1;
         return;
     }
-    digits(date, parts->tm_year + 1900, 4);
-    digits(date + 5, parts->tm_mon + 1, 2);
-    digits(date + 8, parts->tm_mday, 2);
-    digits(reading, parts->tm_hour, 2);
-    digits(reading + 3, parts->tm_min, 2);
-    digits(reading + 6, parts->tm_sec, 2);
+    date_digits(date, parts);
+    time_digits(reading, parts);
     label(canvas, left, center.y - 10, reading, INK);
     label(canvas, left, center.y + 4, date, INK);
 }
@@ -983,8 +1086,8 @@ static void redraw(const struct video_rect *damage) {
         paint_menu(canvas, MENU_FILE_DISPLAY, file_display_rows(), DISPLAY_ROWS, DISPLAY_SORT);
     if (popup.kind != MENU_NONE)
         paint_menu(canvas, popup.kind, popup.area, popup.count, popup.selected);
-    if (name_dialog.area.width)
-        paint_name_dialog(canvas);
+    if (dialog_area.width)
+        paint_file_dialog(canvas);
     paint_drag_outline(&canvas);
     paint_cursor(&canvas);
 }
@@ -1345,53 +1448,37 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
 }
 
 /**
- * @brief Open the modal name editor over the current folder.
- * @param[in] action File command whose name will be edited.
+ * @brief Center a file command on its owner and give its dialog input focus.
+ *
+ * @param[in] action File menu command.
  */
-static void open_name_dialog(enum file_action action) {
+static void open_file_dialog(enum file_action action) {
     const struct video_rect *owner = &windows[WINDOW_FILES].area;
-    int16_t x = owner->x + (owner->width - NAME_DIALOG_WIDTH) / 2;
-    int16_t y = owner->y + (owner->height - NAME_DIALOG_HEIGHT) / 2;
-
+    int16_t height = action == FILE_PROPERTIES ? PROPERTIES_HEIGHT : FILE_DIALOG_HEIGHT;
+    int16_t x = owner->x + (owner->width - FILE_DIALOG_WIDTH) / 2;
+    int16_t y = owner->y + (owner->height - height) / 2;
     set_menu(MENU_NONE, 0);
-    name_dialog = (struct name_dialog){
-        .area = {clamp(x, WINDOW_LEFT, WINDOW_RIGHT - NAME_DIALOG_WIDTH),
-                 clamp(y, WINDOW_TOP, WINDOW_BOTTOM - NAME_DIALOG_HEIGHT), NAME_DIALOG_WIDTH,
-                 NAME_DIALOG_HEIGHT},
-        .action = action,
-    };
-    if (action == FILE_RENAME)
-        memcpy(name_dialog.name, files.entries[files.selected].name, sizeof name_dialog.name);
-    desktop_text_begin(&name_dialog.field, name_dialog.name, sizeof name_dialog.name,
-                       action == FILE_RENAME);
-    redraw(&name_dialog.area);
+    file_dialog_begin(&dialog, &files, action);
+    dialog_area = (struct video_rect){clamp(x, WINDOW_LEFT, WINDOW_RIGHT - FILE_DIALOG_WIDTH),
+                                      clamp(y, WINDOW_TOP, WINDOW_BOTTOM - height),
+                                      FILE_DIALOG_WIDTH, height};
+    redraw(&dialog_area);
 }
 
 /**
- * @brief Dismiss the dialog and repaint the surface it covered.
- * @param[in] refresh_files Nonzero to repaint the folder listing as well.
+ * @brief Repaint the open dialog or expose its owner after dismissal.
+ *
+ * @param[in] result Effect of the last keyboard or pointer event.
  */
-static void close_name_dialog(int refresh_files) {
-    struct video_rect area = name_dialog.area;
-    name_dialog.area.width = 0;
-    if (refresh_files)
+static void update_file_dialog(enum dialog_result result) {
+    struct video_rect area = dialog_area;
+    if (result == DIALOG_IDLE)
+        return;
+    if (result != DIALOG_REPAINT)
+        dialog_area.width = 0;
+    if (result == DIALOG_REFRESH)
         area = enclosing(area, windows[WINDOW_FILES].area);
     redraw(&area);
-}
-
-/** @brief Apply the name and keep it editable if the operation fails. */
-static void submit_name_dialog(void) {
-    if (!name_can_submit())
-        return;
-    name_dialog.message = name_dialog.action == FILE_RENAME
-                              ? desktop_files_rename(&files, name_dialog.name)
-                              : desktop_files_create_folder(&files, name_dialog.name);
-    if (name_dialog.message) {
-        name_dialog.focus = NAME_FIELD;
-        redraw(&name_dialog.area);
-    } else {
-        close_name_dialog(1);
-    }
 }
 
 /**
@@ -1430,7 +1517,7 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
         } else
             hide_window(row == WIN_MINIMIZE);
     } else if (kind == MENU_FILE_ACTIONS) {
-        open_name_dialog(row);
+        open_file_dialog(row);
     } else if (kind == MENU_FILE_DISPLAY) {
         if (row == DISPLAY_SORT) {
             set_menu(MENU_FILE_SORT, WINDOW_FILES);
@@ -1482,33 +1569,6 @@ static void menu_key(const struct video_key *key) {
 }
 
 /**
- * @brief Route one key to the modal dialog without changing desktop focus.
- * @param[in] key BIOS input with extended keys represented by a zero character.
- */
-static void name_dialog_key(const struct video_key *key) {
-    enum desktop_text_change change;
-    int activate =
-        key->character == '\r' || (key->character == ' ' && name_dialog.focus != NAME_FIELD);
-    if (key->character == 27 || (activate && name_dialog.focus == NAME_CANCEL)) {
-        close_name_dialog(0);
-    } else if (activate) {
-        submit_name_dialog();
-    } else if (key->character == '\t' || (!key->character && key->scan == 0x0f)) {
-        unsigned step = key->character ? 1u : NAME_CONTROLS - 1u;
-        do {
-            name_dialog.focus = (name_dialog.focus + step) % NAME_CONTROLS;
-        } while (name_dialog.focus == NAME_ACCEPT && !name_can_submit());
-        redraw(&name_dialog.area);
-    } else if (name_dialog.focus == NAME_FIELD) {
-        change = desktop_text_edit(&name_dialog.field, key);
-        if (change == TEXT_EDITED)
-            name_dialog.message = 0;
-        if (change != TEXT_UNCHANGED)
-            redraw(&name_dialog.area);
-    }
-}
-
-/**
  * @brief Route a captured keystroke without changing windows or opening menus.
  * @param[in] key BIOS key with a zero character for navigation.
  */
@@ -1524,8 +1584,8 @@ static void dispatch(const struct video_key *key) {
         placement_key(key);
         return;
     }
-    if (name_dialog.area.width) {
-        name_dialog_key(key);
+    if (dialog_area.width) {
+        update_file_dialog(file_dialog_key(&dialog, &files, key));
         return;
     }
     if (selected_icon >= 0 && key->character == '\r') {
@@ -1558,9 +1618,11 @@ static void dispatch(const struct video_key *key) {
         } else if (!key->character && key->scan == 0x42 && top == WINDOW_FILES) {
             set_menu(MENU_FILE_ACTIONS, top);
         } else if (!key->character && key->scan == 0x52 && top == WINDOW_FILES) {
-            open_name_dialog(FILE_CREATE_FOLDER);
+            open_file_dialog(FILE_CREATE_FOLDER);
         } else if (!key->character && key->scan == 0x43 && top == WINDOW_FILES && files.count) {
-            open_name_dialog(FILE_RENAME);
+            open_file_dialog(FILE_RENAME);
+        } else if (!key->character && key->scan == 0x53 && top == WINDOW_FILES && files.count) {
+            open_file_dialog(FILE_DELETE);
         } else if (key->character && strchr("wasdzx", key->character)) {
             adjust(top, key->character);
         } else {
@@ -1819,25 +1881,23 @@ static int click_file_controls(const struct video_rect *area, int16_t x, int16_t
     return 1;
 }
 
-/** @brief Dispatch a click to a modal control and consume clicks outside it. */
-static void click_name_dialog(void) {
-    for (enum name_dialog_control control = NAME_FIELD; control < NAME_CONTROLS; ++control) {
-        struct video_rect button = name_controls[control];
-        button.x += name_dialog.area.x;
-        button.y += name_dialog.area.y;
-        if (!pointer_inside(&button))
+/** @brief Activate the button under the pointer or position the caret in the name field. */
+static void click_file_dialog(void) {
+    for (enum file_control control = FILE_FIELD; control < FILE_CONTROL_COUNT; ++control) {
+        struct video_rect hit = dialog_control(control);
+        hit.x += dialog_area.x;
+        hit.y += dialog_area.y;
+        if (!file_dialog_enabled(&dialog, control) || !pointer_inside(&hit))
             continue;
-        if (control == NAME_ACCEPT) {
-            submit_name_dialog();
-        } else if (control == NAME_CANCEL) {
-            close_name_dialog(0);
+        if (control == FILE_FIELD) {
+            int16_t inset = pointer.x - hit.x - 4;
+            dialog.field.cursor =
+                clamp((inset + FONT_CELL / 2) / FONT_CELL, 0, dialog.field.length);
+            dialog.field.selected = 0;
+            dialog.focus = FILE_FIELD;
+            redraw(&dialog_area);
         } else {
-            int16_t inset = pointer.x - button.x - 4;
-            name_dialog.field.cursor =
-                clamp((inset + FONT_CELL / 2) / FONT_CELL, 0, name_dialog.field.length);
-            name_dialog.field.selected = 0;
-            name_dialog.focus = NAME_FIELD;
-            redraw(&name_dialog.area);
+            update_file_dialog(file_dialog_press(&dialog, &files, control));
         }
         return;
     }
@@ -1853,9 +1913,9 @@ static void click_pointer(uint16_t tick) {
     uint8_t edges;
     uint16_t row, previous;
 
-    if (name_dialog.area.width) {
+    if (dialog_area.width) {
         pointer.click_ready = 0;
-        click_name_dialog();
+        click_file_dialog();
         return;
     }
     if (popup.kind != MENU_NONE) {
@@ -2021,7 +2081,7 @@ int main(int argc, char **argv) {
             continue;
         }
         key = event.data.key;
-        if (!name_dialog.area.width && key.character >= 'A' && key.character <= 'Z')
+        if (!dialog_area.width && key.character >= 'A' && key.character <= 'Z')
             key.character += 'a' - 'A';
         if (key.character == 0xe0)
             key.character = 0;
