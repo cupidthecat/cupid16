@@ -165,6 +165,26 @@ static int write_metadata(const char *name, const char *data, unsigned length) {
 }
 
 /**
+ * @brief Check that an unmarked store contains no entries before recovering setup.
+ * @param[in] name Path of the unmarked directory on the source volume.
+ * @return Zero for an empty directory or minus one with errno set.
+ */
+static int check_empty_store(const char *name) {
+    DIR *directory = opendir(name);
+    if (!directory)
+        return -1;
+    const struct dirent *entry;
+    do {
+        errno = 0;
+        entry = readdir(directory);
+    } while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
+    int error = entry ? EEXIST : errno;
+    if (closedir(directory) < 0 && !error)
+        return -1;
+    return error ? fail(error) : 0;
+}
+
+/**
  * @brief Resolve the reserved store and verify its format marker.
  * @param[out] path Canonical path and prefix lengths.
  * @param[in] volume Current mount record.
@@ -207,8 +227,16 @@ static int open_store(struct trash_path *path, const struct mount_info *volume, 
         result = read_metadata(path->text, volume->device, format, sizeof format);
         if (result == (int)sizeof format && !memcmp(format, store_format, sizeof format))
             result = 0;
-        else
+        else if (result < 0 && errno == ENOENT && create) {
+            // A first move can stop after mkdir and before writing the format marker.
+            path->text[path->store] = 0;
+            if (check_empty_store(path->text) < 0 ||
+                desktop_path_append(path->text, path->store, "format") < 0)
+                return -1;
+            result = write_metadata(path->text, store_format, sizeof store_format);
+        } else if (result >= 0) {
             result = fail(EINVAL);
+        }
     }
     path->text[path->store] = 0;
     if (created && result < 0) {
@@ -367,10 +395,14 @@ int trash_move(const char *folder, const char *name, const struct stat *expected
         return fail(EINTR);
     if (get_mount(info.st_dev - 1u, &volume) != 1 || volume.device != info.st_dev)
         return fail(ENOENT);
+    unsigned mount_length = strlen(volume.target);
+    if (!mount_length || !contains(source, volume.target, mount_length))
+        return fail(EBUSY);
+    const char *original = source + (mount_length == 1u ? 0 : mount_length);
+    if (contains(original, "/.cupid-trash", sizeof store_name))
+        return fail(EINVAL);
     if (open_store(&path, &volume, 1) < 0)
         return -1;
-    if (!ordinary_path(&path, source))
-        return fail(EINVAL);
     uint16_t slot;
     for (slot = 1; slot; ++slot) {
         if (slot_path(&path, slot) < 0)
@@ -385,7 +417,6 @@ int trash_move(const char *folder, const char *name, const struct stat *expected
     if (!slot)
         return fail(ENOSPC);
 
-    const char *original = source + (path.mount == 1u ? 0 : path.mount);
     if (desktop_path_append(path.text, path.slot, "origin") < 0 ||
         write_metadata(path.text, original, strlen(original) + 1u) < 0 ||
         desktop_path_append(path.text, path.slot, "item") < 0) {
