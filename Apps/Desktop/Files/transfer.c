@@ -1,6 +1,6 @@
 /**
  * @file transfer.c
- * @brief Move names and stage recursive copies in the destination directory.
+ * @brief Stage recursive transfers and remove verified originals after cross-volume moves.
  */
 #include "transfer.h"
 
@@ -11,14 +11,15 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <unistd.h>
 #include <utime.h>
 
-/** @brief Saved parent directory position and the length of its two paths. */
+/** @brief Saved directory position and path lengths for the parent of a subtree. */
 struct level {
-    off_t position;   ///< Offset of the next directory record.
-    unsigned source;  ///< Parent source path length.
-    unsigned staging; ///< Parent staging path length.
+    off_t position; ///< Offset of the next directory record.
+    unsigned path;  ///< Parent path length in the walked tree.
+    unsigned peer;  ///< Parent path length in the corresponding tree.
 };
 
 /** @brief Storage for one modal transfer, shared by copying and cleanup. */
@@ -29,6 +30,13 @@ static struct {
     struct level levels[CUPID16_PATH_MAX / 2u + 1u];
     uint8_t buffer[1024];
 } work;
+
+/** @brief What to do with the entries in a transfer tree. */
+enum tree_action {
+    TREE_COPY,    ///< Copy the source into the staging directory.
+    TREE_DISCARD, ///< Remove the failed staging directory.
+    TREE_REMOVE,  ///< Remove source entries that still match the published copy.
+};
 
 /** @brief Append a complete component, leaving the parent unchanged if it will not fit. */
 static int append_name(char *path, unsigned length, const char *name) {
@@ -73,32 +81,40 @@ static int copy_time(const char *path, const struct stat *info) {
     return utime(path, &times);
 }
 
+/** @brief Open a regular file and verify that the path still names the expected inode. */
+static int open_matching(const char *path, const struct stat *expected) {
+    int fd = open(path, O_RDONLY);
+    struct stat actual;
+    if (fd < 0)
+        return -1;
+    if (fstat(fd, &actual) == 0) {
+        if (desktop_entry_matches(expected, &actual))
+            return fd;
+        errno = EBUSY;
+    }
+    int error = errno;
+    close(fd);
+    errno = error;
+    return -1;
+}
+
 /** @brief Copy a regular file into a new name and close both descriptors. */
 static int copy_file(const struct stat *info, int *created, int (*canceled)(void)) {
-    struct stat opened;
-    int input = open(work.source, O_RDONLY);
+    int input = open_matching(work.source, info);
     if (input < 0)
         return -1;
-    int result = fstat(input, &opened);
-    if (!result && !desktop_entry_matches(info, &opened)) {
-        errno = EBUSY;
-        result = -1;
-    }
-    if (!result) {
-        int output = open(work.staging, O_WRONLY | O_CREAT | O_EXCL, info->st_mode & 0777u);
-        if (output < 0) {
+    int output = open(work.staging, O_WRONLY | O_CREAT | O_EXCL, info->st_mode & 0777u);
+    int result = -1;
+    if (output >= 0) {
+        *created = 1;
+        result = stream_file(input, output, canceled);
+        int error = errno;
+        if (close(output) < 0 && !result)
             result = -1;
-        } else {
-            *created = 1;
-            result = stream_file(input, output, canceled);
-            int error = errno;
-            if (close(output) < 0 && !result)
-                result = -1;
-            else
-                errno = error;
-            if (!result)
-                result = copy_time(work.staging, info);
-        }
+        else
+            errno = error;
+        if (!result)
+            result = copy_time(work.staging, info);
     }
     int error = errno;
     if (close(input) < 0 && !result)
@@ -133,13 +149,30 @@ static int copy_entry(const struct stat *info, int *created, int (*canceled)(voi
     return result;
 }
 
+/** @brief Read a name without following its final link or crossing an unexpected mount. */
+static int entry_on_volume(const char *path, dev_t device, struct stat *info) {
+    if (lstat(path, info) < 0)
+        return -1;
+    if (device && info->st_dev != device) {
+        errno = EXDEV;
+        return -1;
+    }
+    return 0;
+}
+
 /** @brief Return the next real child and close the directory before descending. */
-static int read_child(const char *path, off_t *position, char *name) {
+static int read_child(const char *path, dev_t device, off_t *position, char *name) {
+    struct stat expected, opened;
+    if (device && entry_on_volume(path, device, &expected) < 0)
+        return -1;
     DIR *directory = opendir(path);
     if (!directory)
         return -1;
     errno = 0;
-    if (*position)
+    if (device && fstat(dirfd(directory), &opened) == 0 &&
+        !desktop_entry_matches(&expected, &opened))
+        errno = EBUSY;
+    if (!errno && *position)
         seekdir(directory, *position);
     struct dirent_long record, *entry = 0;
     if (!errno) {
@@ -164,29 +197,100 @@ static int read_child(const char *path, off_t *position, char *name) {
     return result;
 }
 
+/** @brief Check an entry's identity, mode, length and modification time. */
+static int same_version(const struct stat *before, const struct stat *after) {
+    return desktop_entry_matches(before, after) && before->st_size == after->st_size &&
+           before->st_mtime == after->st_mtime && before->st_mode == after->st_mode;
+}
+
+/** @brief Compare the two regular files before allowing removal of the source. */
+static int same_data(const struct stat *source, const struct stat *target, int (*canceled)(void)) {
+    int input = open_matching(work.source, source);
+    if (input < 0)
+        return 0;
+    int copy = open_matching(work.target, target);
+    int same = 0;
+    if (copy >= 0) {
+        unsigned chunk = sizeof work.buffer / 2u;
+        for (;;) {
+            if (canceled()) {
+                errno = EINTR;
+                break;
+            }
+            ssize_t left = read(input, work.buffer, chunk);
+            ssize_t right = read(copy, work.buffer + chunk, chunk);
+            if (left < 0 || left != right || memcmp(work.buffer, work.buffer + chunk, left))
+                break;
+            if (!left) {
+                struct stat original, published;
+                same = fstat(input, &original) == 0 && same_version(source, &original) &&
+                       lstat(work.target, &published) == 0 && same_version(target, &published);
+                break;
+            }
+        }
+        if (close(copy) < 0)
+            same = 0;
+    }
+    return close(input) == 0 && same;
+}
+
+/** @brief Verify a source entry still has a counterpart on the destination volume. */
+static int matches_copy(const struct stat *info, dev_t device, int (*canceled)(void)) {
+    struct stat target;
+    if (entry_on_volume(work.target, device, &target) < 0 ||
+        (info->st_mode & S_IFMT) != (target.st_mode & S_IFMT))
+        return 0;
+    if (S_ISDIR(info->st_mode))
+        return 1;
+    if (info->st_size != target.st_size)
+        return 0;
+    if (S_ISREG(info->st_mode))
+        return info->st_mode == target.st_mode && info->st_mtime == target.st_mtime &&
+               same_data(info, &target, canceled);
+    if (S_ISLNK(info->st_mode)) {
+        char *left = (char *)work.buffer, *right = left + sizeof work.buffer / 2u;
+        unsigned capacity = sizeof work.buffer / 2u;
+        ssize_t length = readlink(work.source, left, capacity);
+        return length >= 0 && (unsigned)length < capacity &&
+               length == readlink(work.target, right, capacity) && !memcmp(left, right, length);
+    }
+    return 0;
+}
+
+/** @brief Check the path again after reading file data, before deleting its name. */
+static int remove_original(const struct stat *expected) {
+    struct stat current;
+    if (lstat(work.source, &current) < 0 || !same_version(expected, &current))
+        return -1;
+    return unlink(work.source);
+}
+
 /**
- * @brief Walk a staged tree without pinning descriptors or using recursive stack frames.
+ * @brief Walk a transfer tree without pinning descriptors for every nested directory.
  *
- * Copies traverse the original. Cleanup traverses the staging tree from the
- * first remaining child each time so deletion can change directory offsets.
+ * Deletion starts again at the first remaining child because removal can change the stream.
  */
-static int walk_tree(int cleanup, int (*canceled)(void)) {
+static int walk_tree(enum tree_action action, dev_t device, dev_t target, int (*canceled)(void)) {
+    char *path = action == TREE_DISCARD ? work.staging : work.source;
+    char *peer = action == TREE_COPY ? work.staging : action == TREE_REMOVE ? work.target : 0;
     unsigned depth = 0;
     off_t position = 0;
     for (;;) {
         char name[CUPID16_LONG_NAME_MAX + 1u];
         struct stat info;
-        if (!cleanup && canceled()) {
+        if (action != TREE_DISCARD && canceled()) {
             errno = EINTR;
             return -1;
         }
-        const char *path = cleanup ? work.staging : work.source;
-        int next = read_child(path, &position, name);
+        int next = read_child(path, device, &position, name);
         if (next < 0)
             return -1;
         if (!next) {
-            if (cleanup) {
-                if (rmdir(work.staging) < 0)
+            if (action != TREE_COPY) {
+                if (action == TREE_REMOVE && (entry_on_volume(path, device, &info) < 0 ||
+                                              !matches_copy(&info, target, canceled)))
+                    return -1;
+                if (rmdir(path) < 0)
                     return -1;
             } else if (lstat(work.source, &info) < 0 || copy_time(work.staging, &info) < 0) {
                 return -1;
@@ -194,30 +298,34 @@ static int walk_tree(int cleanup, int (*canceled)(void)) {
             if (!depth)
                 return 0;
             const struct level *parent = &work.levels[--depth];
-            work.staging[parent->staging] = 0;
-            if (!cleanup)
-                work.source[parent->source] = 0;
-            position = cleanup ? 0 : parent->position;
+            path[parent->path] = 0;
+            if (peer)
+                peer[parent->peer] = 0;
+            position = action == TREE_COPY ? parent->position : 0;
             continue;
         }
 
-        struct level here = {position, strlen(work.source), strlen(work.staging)};
-        if (append_name(work.staging, here.staging, name) < 0 ||
-            (!cleanup && append_name(work.source, here.source, name) < 0) || lstat(path, &info) < 0)
+        struct level here = {position, strlen(path), peer ? strlen(peer) : 0};
+        if (append_name(path, here.path, name) < 0 ||
+            (peer && append_name(peer, here.peer, name) < 0) ||
+            entry_on_volume(path, device, &info) < 0)
             return -1;
         int created = 0;
-        if (!cleanup && copy_entry(&info, &created, canceled) < 0)
+        if (action == TREE_COPY && copy_entry(&info, &created, canceled) < 0)
+            return -1;
+        if (action == TREE_REMOVE && !matches_copy(&info, target, canceled))
             return -1;
         if (S_ISDIR(info.st_mode)) {
             work.levels[depth++] = here;
             position = 0;
         } else {
-            if (cleanup && unlink(work.staging) < 0)
+            if ((action == TREE_DISCARD && unlink(path) < 0) ||
+                (action == TREE_REMOVE && remove_original(&info) < 0))
                 return -1;
-            work.staging[here.staging] = 0;
-            if (!cleanup)
-                work.source[here.source] = 0;
-            else
+            path[here.path] = 0;
+            if (peer)
+                peer[here.peer] = 0;
+            if (action != TREE_COPY)
                 position = 0;
         }
     }
@@ -238,6 +346,8 @@ static const char *transfer_error(int error) {
             return "A path is too long.";
         case EBUSY:
             return "The entry changed or is in use.";
+        case EXDEV:
+            return "The folder contains a mounted drive.";
         case ENOSYS:
             return "This type of entry cannot be copied.";
         case ENOENT:
@@ -248,7 +358,8 @@ static const char *transfer_error(int error) {
 }
 
 /** @brief Stage a file or folder under an unused name before publishing it. */
-static const char *stage_copy(const struct stat *info, unsigned prefix, int (*canceled)(void)) {
+static const char *stage_copy(const struct stat *info, unsigned prefix, dev_t source, dev_t target,
+                              int (*canceled)(void)) {
     int created = 0, result = -1;
     unsigned root = 0;
     for (unsigned slot = 0; slot < 32u; ++slot) {
@@ -267,7 +378,7 @@ static const char *stage_copy(const struct stat *info, unsigned prefix, int (*ca
             break;
     }
     if (!result && S_ISDIR(info->st_mode))
-        result = walk_tree(0, canceled);
+        result = walk_tree(TREE_COPY, source, target, canceled);
     if (!result && canceled()) {
         errno = EINTR;
         result = -1;
@@ -280,11 +391,48 @@ static const char *stage_copy(const struct stat *info, unsigned prefix, int (*ca
     int error = errno;
     work.staging[root] = 0;
     if (created) {
-        int removed = S_ISDIR(info->st_mode) ? walk_tree(1, canceled) : unlink(work.staging);
+        int removed = S_ISDIR(info->st_mode) ? walk_tree(TREE_DISCARD, target, 0, canceled)
+                                             : unlink(work.staging);
         if (removed < 0)
             return "Copy incomplete. A .copy- entry may remain.";
     }
     return transfer_error(error);
+}
+
+/** @brief Publish a complete copy before removing the original from a different volume. */
+static const char *move_across(const struct stat *info, const struct stat *target, unsigned prefix,
+                               int *changed, int (*canceled)(void)) {
+    struct mount_info volume;
+    struct stat current;
+    if (get_mount(info->st_dev - 1u, &volume) != 1 || volume.device != info->st_dev ||
+        (volume.flags & MOUNT_UNAVAILABLE))
+        return "The source disk is unavailable.";
+    if (volume.flags & MOUNT_READ_ONLY)
+        return "The source disk is read-only.";
+
+    char saved = work.target[prefix];
+    work.target[prefix] = 0;
+    int directory = open(work.target, O_RDONLY | O_DIRECTORY);
+    work.target[prefix] = saved;
+    if (directory < 0)
+        return "Cannot open destination folder.";
+
+    const char *message = "The destination folder changed.";
+    if (fstat(directory, &current) == 0 && desktop_entry_matches(target, &current)) {
+        message = stage_copy(info, prefix, info->st_dev, target->st_dev, canceled);
+        if (!message) {
+            *changed = 1;
+            if (canceled() || entry_on_volume(work.source, info->st_dev, &current) < 0 ||
+                !desktop_entry_matches(info, &current) ||
+                !matches_copy(&current, target->st_dev, canceled) ||
+                (S_ISDIR(info->st_mode)
+                     ? walk_tree(TREE_REMOVE, info->st_dev, target->st_dev, canceled)
+                     : remove_original(&current)) < 0)
+                message = "Copied. Source removal stopped.";
+        }
+    }
+    close(directory);
+    return message;
 }
 
 /** @brief Check the canonical destination before appending its final name. */
@@ -302,8 +450,10 @@ static int inside_source(unsigned destination_length) {
 }
 
 const char *desktop_transfer(const char *folder, const char *name, const struct stat *expected,
-                             const char *destination, int move, int (*canceled)(void)) {
-    struct stat info;
+                             const char *destination, int move, int *changed,
+                             int (*canceled)(void)) {
+    struct stat info, target;
+    *changed = 0;
     if (folder[0] != '/')
         return "The original folder path is unavailable.";
     if (lstat(name, &info) < 0)
@@ -313,7 +463,7 @@ const char *desktop_transfer(const char *folder, const char *name, const struct 
 
     if (chdir(destination) < 0)
         return errno == ENAMETOOLONG ? transfer_error(errno) : "Cannot open destination folder.";
-    int resolved = getcwd(work.target, sizeof work.target) != 0;
+    int resolved = getcwd(work.target, sizeof work.target) && stat(".", &target) == 0;
     int error = errno;
     if (chdir(folder) < 0)
         return "The original folder is no longer available.";
@@ -325,6 +475,9 @@ const char *desktop_transfer(const char *folder, const char *name, const struct 
     memcpy(work.source, folder, parent + 1u);
     if (append_name(work.source, parent, name) < 0)
         return transfer_error(errno);
+    struct stat current;
+    if (lstat(work.source, &current) < 0 || !desktop_entry_matches(&info, &current))
+        return transfer_error(EBUSY);
 
     if (S_ISDIR(info.st_mode) && inside_source(prefix))
         return "Choose a folder outside this entry.";
@@ -335,7 +488,11 @@ const char *desktop_transfer(const char *folder, const char *name, const struct 
         return transfer_error(EEXIST);
     if (errno != ENOENT)
         return transfer_error(errno);
-    if (move)
-        return rename_noreplace(work.source, work.target) < 0 ? transfer_error(errno) : 0;
-    return stage_copy(&info, prefix, canceled);
+    if (!move)
+        return stage_copy(&info, prefix, 0, target.st_dev, canceled);
+    if (rename_noreplace(work.source, work.target) == 0)
+        return 0;
+    if (errno != EXDEV || info.st_dev == target.st_dev)
+        return transfer_error(errno);
+    return move_across(&info, &target, prefix, changed, canceled);
 }

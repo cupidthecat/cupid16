@@ -43,6 +43,15 @@ char *strchr(const char *text, int character);
 void *memcpy(void *restrict destination, const void *restrict source, size_t count);
 
 /**
+ * @brief Compare two near-memory ranges as unsigned bytes.
+ * @param[in] left First readable range.
+ * @param[in] right Second readable range.
+ * @param[in] count Number of bytes to compare in each range.
+ * @return Negative, zero or positive according to the first difference.
+ */
+int memcmp(const void *left, const void *right, size_t count);
+
+/**
  * @brief Fill a near-memory range with a repeated byte.
  *
  * @param[out] destination Writable range of at least count bytes.

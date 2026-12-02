@@ -10,6 +10,7 @@
 
 #include <graphics.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -97,7 +98,8 @@ enum menu_kind {
     MENU_WINDOW,
     MENU_FILE_ACTIONS,
     MENU_FILE_DISPLAY,
-    MENU_FILE_SORT
+    MENU_FILE_SORT,
+    MENU_FILE_DRIVES
 };
 
 /** @brief The Find window follows the modal commands in the File menu. */
@@ -135,6 +137,8 @@ static const struct video_rect files_shortcut = {
 
 /** @brief Current popup and any selected minimized icon. */
 static struct desktop_menu popup;
+/** @brief Mount paths held while the Drives menu is open. */
+static struct mount_info drives[CUPID16_MOUNT_LIMIT];
 static int16_t selected_icon = -1;
 /** @brief The exit action ends the current desktop session. */
 static uint8_t exit_requested;
@@ -390,6 +394,8 @@ static struct video_rect launcher_rows(void) {
  * @return Nonzero when the command can run.
  */
 static int menu_enabled(enum menu_kind kind, unsigned row) {
+    if (kind == MENU_FILE_DRIVES)
+        return !(drives[row].flags & MOUNT_UNAVAILABLE);
     if (kind == MENU_FILE_ACTIONS && row != FILE_CREATE_FOLDER && row != FILE_FIND) {
         if (row == FILE_COPY || row == FILE_MOVE || row == FILE_DELETE)
             return files.count || files.marked_count;
@@ -409,6 +415,9 @@ static int menu_enabled(enum menu_kind kind, unsigned row) {
     }
     return 1;
 }
+
+static void paint_path_tail(const struct graphics_canvas *canvas, int16_t x, int16_t y,
+                            const char *path, unsigned length, unsigned cells, uint16_t ink);
 
 /**
  * @brief Paint a popup and its selected row.
@@ -471,6 +480,9 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
             item.caption = orders[row];
             if (row == files.order)
                 item.hint = "*";
+        } else if (kind == MENU_FILE_DRIVES) {
+            item.caption = drives[row].source;
+            item.hint = drives[row].flags & MOUNT_READ_ONLY ? "RO" : "";
         } else
             item.caption = window_title(popup.running[row]);
         if (row == selected) {
@@ -478,6 +490,12 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
             ink = LIGHT;
         }
         filename(&canvas, area.x + 9, y + 6, item.caption, (area.width - 30) / FONT_CELL, ink);
+        if (kind == MENU_FILE_DRIVES) {
+            const char *path =
+                drives[row].flags & MOUNT_UNAVAILABLE ? "Unavailable" : drives[row].target;
+            paint_path_tail(&canvas, area.x + 55, y + 6, path, strlen(path),
+                            (area.width - 81) / FONT_CELL, ink);
+        }
         label(&canvas, area.x + area.width - 19, y + 6, item.hint, ink);
     }
 }
@@ -507,6 +525,11 @@ static struct video_rect file_action_button(const struct video_rect *window) {
     struct video_rect display = file_display_button(window);
     return (struct video_rect){display.x - FILES_MENU_WIDTH - 4, FILES_UP_Y, FILES_MENU_WIDTH,
                                FILES_UP_HEIGHT};
+}
+
+/** @brief Locate the Drives button in the Files footer. */
+static struct video_rect file_drives_button(const struct video_rect *window) {
+    return (struct video_rect){window->width - 62, window->height - 20, 54, FILES_UP_HEIGHT};
 }
 
 /**
@@ -784,8 +807,9 @@ static void paint_files(const struct graphics_canvas *canvas, const struct video
         label(canvas, 8 + length * FONT_CELL, window->height - 14,
               " marked   Space toggle   Esc clear", INK);
     } else {
-        label(canvas, 8, window->height - 14, "Arrows select   Space mark   Enter open", INK);
+        label(canvas, 8, window->height - 14, "Arrows select  Space mark  Enter open", INK);
     }
+    paint_file_menu_button(canvas, file_drives_button(window), "Drives");
 }
 
 /**
@@ -1812,6 +1836,21 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
         popup.selected = files.order;
         popup.area = (struct video_rect){x, parent.y + DISPLAY_SORT * LAUNCH_ROW, FILES_SORT_WIDTH,
                                          FILE_ORDER_COUNT * LAUNCH_ROW + 2};
+    } else if (kind == MENU_FILE_DRIVES) {
+        const struct video_rect *window = &windows[WINDOW_FILES].area;
+        unsigned after = 0;
+        while (popup.count < CUPID16_MOUNT_LIMIT && get_mount(after, &drives[popup.count]) == 1)
+            after = drives[popup.count++].device;
+        if (popup.count && menu_enabled(kind, 0)) {
+            int16_t height = popup.count * LAUNCH_ROW + 2;
+            popup.area =
+                (struct video_rect){window->x + 8, window->y + window->height - 20 - height,
+                                    window->width - 16, height};
+        } else {
+            popup.kind = MENU_NONE;
+            files.message = "Cannot list mounted drives.";
+            redraw(window);
+        }
     }
     if (popup.area.width && previous.width) {
         struct video_rect damage = enclosing(previous, menu_extent());
@@ -1864,7 +1903,8 @@ static void update_file_dialog(enum dialog_result result) {
         if (dialog.action == FILE_COPY)
             dialog.message = "Copying. Press Esc to cancel.";
         else
-            dialog.message = dialog.action == FILE_DELETE ? "Deleting." : "Moving.";
+            dialog.message =
+                dialog.action == FILE_DELETE ? "Deleting." : "Moving. Press Esc to stop.";
         redraw(&area);
         result = file_dialog_transfer(&dialog, &files, transfer_canceled);
     }
@@ -1935,6 +1975,15 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
             desktop_files_set_order(&files, row);
             redraw(&windows[WINDOW_FILES].area);
         }
+    } else if (kind == MENU_FILE_DRIVES) {
+        const struct mount_info *chosen = &drives[row];
+        struct mount_info current;
+        set_menu(MENU_NONE, 0);
+        if (get_mount(chosen->device - 1u, &current) != 1 || current.device != chosen->device ||
+            (current.flags & MOUNT_UNAVAILABLE) || strcmp(current.source, chosen->source) ||
+            strcmp(current.target, chosen->target) || !desktop_files_go_to(&files, current.target))
+            files.message = "Cannot open this drive.";
+        redraw(&windows[WINDOW_FILES].area);
     }
 }
 
@@ -2016,7 +2065,9 @@ static void dispatch(const struct video_key *key) {
         show_window(WINDOW_CLOCK);
     } else if (shown) {
         uint8_t top = stacking[shown - 1u];
-        if (key->character == '\t') {
+        if (key->character == 7 && top == WINDOW_FILES) {
+            set_menu(MENU_FILE_DRIVES, top);
+        } else if (key->character == '\t') {
             show_window(stacking[0]);
         } else if (!key->character && (key->scan == 0x3d || key->scan == 0x3e)) {
             hide_window(key->scan == 0x3e);
@@ -2261,6 +2312,7 @@ static int click_file_controls(const struct video_rect *area, int16_t x, int16_t
     struct video_rect bar = file_scroll(area);
     struct video_rect display = file_display_button(area);
     struct video_rect actions = file_action_button(area);
+    struct video_rect mounted = file_drives_button(area);
     if (x >= FILES_UP_X && x < FILES_UP_X + FILES_UP_WIDTH && y >= FILES_UP_Y &&
         y < FILES_UP_Y + FILES_UP_HEIGHT) {
         open_parent();
@@ -2274,6 +2326,11 @@ static int click_file_controls(const struct video_rect *area, int16_t x, int16_t
     if (x >= actions.x && x < actions.x + actions.width && y >= actions.y &&
         y < actions.y + actions.height) {
         set_menu(MENU_FILE_ACTIONS, WINDOW_FILES);
+        return 1;
+    }
+    if (x >= mounted.x && x < mounted.x + mounted.width && y >= mounted.y &&
+        y < mounted.y + mounted.height) {
+        set_menu(MENU_FILE_DRIVES, WINDOW_FILES);
         return 1;
     }
     if (x < bar.x || x >= bar.x + bar.width || y < bar.y || y >= bar.y + bar.height)

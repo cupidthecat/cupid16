@@ -49,6 +49,16 @@ uint16_t mount_number(const struct vfs_table *table);
  */
 struct vfs_table *mount_table(uint16_t volume);
 
+struct mount_info;
+
+/**
+ * @brief Describe the next attached volume in device-number order.
+ * @param[in] after Last device returned, or zero for the system volume.
+ * @param[out] info Record filled if another attachment exists.
+ * @return Nonzero if a record was filled.
+ */
+int mount_next(uint16_t after, struct mount_info *info);
+
 /**
  * @brief Check that a volume is still accessible, including cached operations.
  * @param[in] volume Native volume slot.
