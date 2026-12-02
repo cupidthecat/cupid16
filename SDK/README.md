@@ -70,6 +70,16 @@ A C16I payload starts with the magic `C16I` and eight one-byte fields in order: 
 
 Include `<graphics_sprite.h>` and call `graphics_sprite_load` with the bundle path and resource ID. Draw the result using `graphics_sprite_draw` and a planar canvas. The supplied position is the icon's top-left corner or the pointer's hotspot. Transparent pixels leave the destination intact. The same header exposes encode and decode functions for editable files.
 
+## Document filters
+
+Include `<document_filter.h>` to register the formats an application understands. Each entry has a picker label, an extension, and callbacks for its supported directions. A reader also supplies a content probe. Keep an application-specific table of filter pointers and use `document_filter_at` to list import or export formats in picker order. Import can use the selected filter or identify the input from the registered probes. File names help users find a format, while probes identify the file by its contents.
+
+The library owns the input and temporary output descriptors. A callback borrows its stream and may read, write, or seek as appropriate until it returns. Read and write helpers handle short transfers. Report progress at a row, record or other natural boundary so a caller can cancel. A reader keeps the current object intact until conversion succeeds. An export writes to a sibling temporary file and publishes after the writer completes. Pass an open descriptor to a confirmed replacement to guard against another writer changing the destination. Otherwise use `-1` to reserve a new name.
+
+The API reports unsupported formats as `ENOSYS`, invalid or truncated data as `EINVAL`, and cancellation as `EINTR`. It also propagates filesystem errors, including `ENOSPC` for a full volume and `EAGAIN` for a destination that changed after approval.
+
+`graphics_bmp_filter` in `<graphics_bmp.h>` imports uncompressed Windows BMP images with 1, 4, 8, 24, or 32 bits per pixel. It accepts top-down and bottom-up rows and dimensions from 1 through 32 pixels per side. It preserves dimensions and maps colors to the nearest of the 16 VGA palette entries. Imported pixels start opaque. Export writes a bottom-up 24-bit BMP with hidden pixels filled with white. Save the editable C16I file to retain transparency, hidden colors and the pointer hotspot. [Microsoft BMP format reference](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-storage)
+
 ## Large documents
 
 Include `<document_store.h>` to create or open a block store. Assign a nonzero 16-bit ID to each page, row group or other record you want to load on its own. An open store reserves its near-memory index for up to 128 live IDs. Each block can hold 1 through 4,096 bytes, for up to 512 KiB of payload in one file. Use `document_store_entry` to walk the IDs and see their sizes and dirty flags.

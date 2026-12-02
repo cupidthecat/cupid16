@@ -95,3 +95,5 @@ Click a palette color and draw on the grid with the Color tool. Use Mask to show
 Use the mouse or the arrow keys to choose a pixel. Space applies the current tool. Press C, M, or H to choose Color, Mask, or Hotspot, and use the brackets to cycle through colors. Press I or P to choose an icon or pointer. Ctrl+Z undoes the last edit, including an entire drag.
 
 F4 changes the dimensions from 1 through 32 pixels per side. F3 opens a file, F2 saves, and F6 saves under a different name. F5 starts a new icon. Escape returns to the shell. Use a writable disk for saving. The SDK resource packer accepts the saved file as an `icon` or `pointer` entry.
+
+Press F7 to import or F8 to export a Windows bitmap. Choose the format, press Enter, then enter the file path. Press Escape during conversion to cancel. Import creates an unsaved icon using the nearest VGA colors. Export uses white behind hidden pixels. Use Save to keep the editable mask, hidden colors, and pointer hotspot in the C16I file.
