@@ -103,7 +103,7 @@ def check_transfer(qemu, session, screen):
             pointer.wait_ready(monitor, screen)
             pointer.move(354, 112)
             pointer.click()
-            pointer.move(371, 219)
+            pointer.move(371, 255)
             pointer.click()
             expect_labels(monitor, screen, {(235, 176): "tree"})
             enter_destination(monitor, screen, "/tmp/moved")

@@ -249,7 +249,7 @@ out/apps/fat-fat.o out/apps/fat-names.o out/apps/fat-write.o: out/apps/fat-%.o: 
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-DESKTOP_OBJECTS := $(addprefix out/apps/desktop-obj/,main.o Files/files.o Files/dialog.o Files/transfer.o Files/search.o \
+DESKTOP_OBJECTS := $(addprefix out/apps/desktop-obj/,main.o Files/files.o Files/dialog.o Files/transfer.o Files/search.o Files/trash.o \
                     Controls/text_field.o Clock/dial.o Windows/bounds.o Documents/catalog.o Documents/session.o \
                     Documents/host.o)
 
@@ -297,7 +297,7 @@ out/host/video-app.o: Tests/video_app.c Makefile SDK/target.mk
 out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf out/host/mount-app.elf out/host/fat-mount-app.elf out/host/video-app.elf out/host/video-redraw.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o,$^) $(filter %.a,$^)
 
-out/host/mount-app.elf: out/apps/desktop-obj/Files/transfer.o out/apps/desktop-obj/Files/files.o
+out/host/mount-app.elf: out/apps/desktop-obj/Files/transfer.o out/apps/desktop-obj/Files/files.o out/apps/desktop-obj/Files/trash.o
 
 sh_objects := out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o
 fat_objects := out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-names.o out/apps/fat-write.o
@@ -397,6 +397,7 @@ test-desktop-release test-desktop-debug: test-desktop-%: out/%/desktop-system.im
 	$(PYTHON) Tests/desktop_file_transfers.py --nasm "$(NASM)" --qemu "$(QEMU)" out/$*/system.img
 	$(PYTHON) Tests/desktop_find.py --nasm "$(NASM)" --qemu "$(QEMU)" out/$*/system.img
 	$(PYTHON) Tests/desktop_documents.py --qemu "$(QEMU)" out/$*/hard-disk.img
+	$(PYTHON) Tests/desktop_trash.py --qemu "$(QEMU)" out/$*/hard-disk.img
 
 test-fat: out/release/system.img out/debug/system.img out/release/hard-disk.img out/host/fat-write-test out/host/fat-mount-app.aout
 	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \

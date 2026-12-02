@@ -5,6 +5,8 @@
 #ifndef CUPID16_DESKTOP_FILES_H
 #define CUPID16_DESKTOP_FILES_H
 
+#include "trash.h"
+
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -38,13 +40,23 @@ struct desktop_file_entry {
 /** @brief An entry marked for a later operation in the same directory. */
 struct desktop_file_mark {
     char name[CUPID16_LONG_NAME_MAX + 1u]; ///< Name before sorting or paging.
-    struct stat info;                 ///< Identity when the entry was marked.
+    ino_t inode;                           ///< Inode number at the time of marking.
+    dev_t device;                          ///< Volume containing the marked entry.
+    mode_t mode;                           ///< Mode used for the deferred type check.
+};
+
+/** @brief Identity and original folder caption for a visible Trash entry. */
+struct desktop_trash_row {
+    struct trash_key key; ///< Slot on the currently mounted volume.
+    ino_t inode;          ///< Payload identity when this page was loaded.
+    char folder[36];      ///< Tail of the original folder at the current mount point.
 };
 
 /** @brief File browser state in the desktop process's working directory. */
 struct desktop_files {
     char path[CUPID16_PATH_MAX + 1u];                          ///< Absolute working directory.
     struct desktop_file_entry entries[DESKTOP_DIRECTORY_ROWS]; ///< Current page.
+    struct desktop_trash_row trash_rows[DESKTOP_DIRECTORY_ROWS]; ///< Visible Trash slots.
     struct desktop_file_mark marks[DESKTOP_MARK_LIMIT];        ///< Entries independent of the page.
     uint16_t marked_count;                                     ///< Number of populated marks.
     enum desktop_file_view view;         ///< Display mode shared across folders.
@@ -58,6 +70,7 @@ struct desktop_files {
     char preview[DESKTOP_PREVIEW_BYTES]; ///< Sanitized bytes from the open file.
     uint16_t preview_length;             ///< Number of bytes in the preview.
     uint16_t truncated;                  ///< Nonzero when the preview omitted bytes.
+    uint8_t trash;                       ///< Nonzero while listing the mounted Trash stores.
 };
 
 /**
@@ -123,6 +136,15 @@ const char *desktop_files_rename(struct desktop_files *files, const char *name);
 int desktop_files_child_name(const char *name);
 
 /**
+ * @brief Append a child to a path without leaving a truncated pathname on failure.
+ * @param[in,out] path Path buffer with room for CUPID16_PATH_MAX plus one bytes.
+ * @param[in] length Current length or prefix length in bytes.
+ * @param[in] name NUL-terminated component to append.
+ * @return Zero or minus one with errno set.
+ */
+int desktop_path_append(char *path, unsigned length, const char *name);
+
+/**
  * @brief Compare entry identities without following symbolic links.
  * @param[in] a First metadata snapshot.
  * @param[in] b Second metadata snapshot.
@@ -149,6 +171,13 @@ void desktop_files_toggle_mark(struct desktop_files *files, unsigned row);
  * @param[in,out] files Folder listing to refresh.
  */
 void desktop_files_refresh(struct desktop_files *files);
+
+/**
+ * @brief Open Trash or return to the working directory without changing it.
+ * @param[in,out] files Browser listing to replace.
+ * @param[in] enabled Nonzero to list Trash instead of the working directory.
+ */
+void desktop_files_show_trash(struct desktop_files *files, int enabled);
 /**
  * @brief Open the containing folder and focus the named entry.
  * @param[in,out] files Browser retaining its display mode and sort order.

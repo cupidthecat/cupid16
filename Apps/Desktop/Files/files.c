@@ -257,13 +257,69 @@ static void load_page_around(struct desktop_files *files, int direction, const c
             read_metadata(&files->entries[i]);
 }
 
+/** @brief Output state for one Trash directory scan. */
+struct trash_page {
+    struct desktop_files *files; ///< Listing receiving the requested page.
+    uint32_t skip;               ///< Number of records before the page.
+};
+
 /**
- * @brief Load a page for ordinary browsing.
+ * @brief Add one published Trash slot to the Files page.
+ * @param[in] record Entry supplied by the volume scan.
+ * @param[in] mount Current mount point of the source volume.
+ * @param[in,out] context Page under construction.
+ * @return One when a further entry establishes that there is another page.
+ */
+static int append_trash(const struct trash_record *record, const char *mount, void *context) {
+    struct trash_page *page = context;
+    if (page->skip) {
+        --page->skip;
+        return 0;
+    }
+    struct desktop_files *files = page->files;
+    if (files->count == DESKTOP_DIRECTORY_ROWS) {
+        files->more = 1;
+        return 1;
+    }
+    unsigned row = files->count++;
+    struct desktop_file_entry *entry = &files->entries[row];
+    const char *leaf = trash_leaf(record->original);
+    memcpy(entry->name, leaf, strlen(leaf) + 1u);
+    entry->mode = record->info.st_mode;
+    entry->size = record->info.st_size;
+    entry->modified = record->info.st_mtime;
+    struct desktop_trash_row *trash = &files->trash_rows[row];
+    trash->key = record->key;
+    trash->inode = record->info.st_ino;
+    char folder[CUPID16_PATH_MAX + 1u];
+    if (trash_mounted_folder(record, mount, folder) < 0)
+        memcpy(trash->folder, "...", 4);
+    else {
+        unsigned length = strlen(folder);
+        unsigned capacity = sizeof trash->folder - 1u;
+        if (length > capacity) {
+            memcpy(trash->folder, "...", 3);
+            memcpy(trash->folder + 3, folder + length - capacity + 3, capacity - 2u);
+        } else {
+            memcpy(trash->folder, folder, length + 1u);
+        }
+    }
+    return 0;
+}
+
+/**
+ * @brief Load a page for ordinary browsing or Trash.
  * @param[in,out] files Folder listing to replace.
  * @param[in] direction Relative paging direction for sorted views.
  */
 static void load_page(struct desktop_files *files, int direction) {
-    load_page_around(files, direction, 0);
+    if (!files->trash) {
+        load_page_around(files, direction, 0);
+        return;
+    }
+    struct trash_page page = {files, files->page};
+    files->selected = files->count = files->more = 0;
+    files->message = trash_scan(append_trash, &page) < 0 ? trash_error(errno) : 0;
 }
 
 /**
@@ -293,6 +349,7 @@ int desktop_files_reveal(struct desktop_files *files, const char *path, uint16_t
     parent[length] = 0;
     if (chdir(parent) < 0)
         return 0;
+    files->trash = 0;
     files->marked_count = 0;
     update_directory(files);
     load_page_around(files, 0, name);
@@ -308,10 +365,17 @@ void desktop_files_refresh(struct desktop_files *files) {
     list_directory(files);
 }
 
+void desktop_files_show_trash(struct desktop_files *files, int enabled) {
+    files->trash = enabled != 0;
+    files->marked_count = 0;
+    list_directory(files);
+}
+
 void desktop_files_begin(struct desktop_files *files, const char *path) {
     int error = chdir(path) < 0;
     files->view = FILES_ICONS;
     files->order = FILE_ORDER_NAME;
+    files->trash = 0;
     files->marked_count = 0;
     list_directory(files);
     if (error)
@@ -319,14 +383,15 @@ void desktop_files_begin(struct desktop_files *files, const char *path) {
 }
 
 void desktop_files_set_view(struct desktop_files *files, enum desktop_file_view view) {
-    if (files->order == FILE_ORDER_DISK && files->view == FILES_NAMES && view != FILES_NAMES)
+    if (!files->trash && files->order == FILE_ORDER_DISK && files->view == FILES_NAMES &&
+        view != FILES_NAMES)
         for (uint16_t i = 0; i < files->count; ++i)
             read_metadata(&files->entries[i]);
     files->view = view;
 }
 
 void desktop_files_set_order(struct desktop_files *files, enum desktop_file_order order) {
-    if (order != files->order) {
+    if (!files->trash && order != files->order) {
         files->order = order;
         files->page = 0;
         load_page(files, 0);
@@ -336,7 +401,7 @@ void desktop_files_set_order(struct desktop_files *files, enum desktop_file_orde
 int desktop_files_page(struct desktop_files *files, int16_t direction) {
     if (!direction || (direction > 0 ? !files->more : !files->page))
         return 0;
-    if (files->order == FILE_ORDER_DISK) {
+    if (files->trash || files->order == FILE_ORDER_DISK) {
         if (direction > 0)
             files->page += DESKTOP_DIRECTORY_ROWS;
         else
@@ -376,18 +441,34 @@ int desktop_files_move(struct desktop_files *files, int16_t distance) {
 int desktop_files_go_to(struct desktop_files *files, const char *path) {
     if (chdir(path) < 0)
         return 0;
+    files->trash = 0;
     files->marked_count = 0;
     list_directory(files);
     return 1;
 }
 
 void desktop_files_parent(struct desktop_files *files) {
-    if (!desktop_files_go_to(files, ".."))
+    if (files->trash)
+        desktop_files_show_trash(files, 0);
+    else if (!desktop_files_go_to(files, ".."))
         files->message = "Cannot open parent directory.";
 }
 
 int desktop_files_child_name(const char *name) {
     return *name && !strchr(name, '/') && strcmp(name, ".") && strcmp(name, "..");
+}
+
+int desktop_path_append(char *path, unsigned length, const char *name) {
+    unsigned bytes = strlen(name);
+    unsigned slash = length && path[length - 1u] != '/';
+    if (length + slash + bytes > CUPID16_PATH_MAX) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    if (slash)
+        path[length++] = '/';
+    memcpy(path + length, name, bytes + 1u);
+    return 0;
 }
 
 /**
@@ -487,6 +568,8 @@ int desktop_files_marked(const struct desktop_files *files, const char *name) {
 }
 
 void desktop_files_toggle_mark(struct desktop_files *files, unsigned row) {
+    if (files->trash)
+        return;
     const char *name = files->entries[row].name;
     unsigned i = mark_index(files, name);
     files->message = 0;
@@ -501,17 +584,21 @@ void desktop_files_toggle_mark(struct desktop_files *files, unsigned row) {
         return;
     }
     struct desktop_file_mark *mark = &files->marks[i];
-    if (lstat(name, &mark->info) < 0) {
+    struct stat info;
+    if (lstat(name, &info) < 0) {
         files->message = "Cannot mark this entry.";
         return;
     }
+    mark->inode = info.st_ino;
+    mark->device = info.st_dev;
+    mark->mode = info.st_mode;
     memcpy(mark->name, name, strlen(name) + 1u);
     ++files->marked_count;
 }
 
 /** @brief Read a bounded preview and replace control bytes with question marks. */
 static int read_preview(struct desktop_files *files, const char *name) {
-    static char input[DESKTOP_PREVIEW_BYTES];
+    char input[DESKTOP_PREVIEW_BYTES];
     struct stat info;
     uint16_t length = 0, i;
     int fd = open(name, O_RDONLY);

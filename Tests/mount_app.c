@@ -3,6 +3,7 @@
  * @brief Check the mounted-volume ABI through a native program on the external disk.
  */
 #include "../Apps/Desktop/Files/transfer.h"
+#include "../Apps/Desktop/Files/trash.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -103,6 +104,83 @@ static int check_mounted_delete(const char *tree, const char *untouched) {
                : 0;
 }
 
+static unsigned trash_checks;
+
+/**
+ * @brief Cancel a move after the origin record has been written.
+ * @return Nonzero on the second cancellation check.
+ */
+static int stop_staged_trash(void) {
+    return ++trash_checks >= 2;
+}
+
+/** @brief Stop before the restore rename. */
+static int stop_trash_restore(void) {
+    return 1;
+}
+
+/**
+ * @brief Move a path using the same Trash code as Files.
+ * @param[in,out] source Absolute path whose parent is separated temporarily.
+ * @param[in] interrupted Nonzero to cancel after staging the origin record.
+ * @return Zero or the native error.
+ */
+static int check_trash_move(char *source, int interrupted) {
+    struct stat info;
+    if (lstat(source, &info) < 0)
+        return errno;
+    const char *name = trash_leaf(source);
+    if (name == source || !*name)
+        return EINVAL;
+    char *slash = (char *)name - 1;
+    if (slash == source)
+        return trash_move("/", name, &info, interrupted ? stop_staged_trash : 0) < 0 ? errno : 0;
+    *slash = 0;
+    return trash_move(source, name, &info, interrupted ? stop_staged_trash : 0) < 0 ? errno : 0;
+}
+
+/**
+ * @brief Print a record's original path on its volume.
+ * @param[in] record Borrowed entry from the Trash scan.
+ * @param[in] mount Mount point, unused when printing volume-relative paths.
+ * @param[in] ignored Unused callback context.
+ * @return Zero to continue.
+ */
+static int print_trash(const struct trash_record *record, const char *mount, void *ignored) {
+    (void)mount;
+    (void)ignored;
+    write(STDOUT_FILENO, record->original, strlen(record->original));
+    write(STDOUT_FILENO, "\n", 1);
+    return 0;
+}
+
+/**
+ * @brief Capture the first entry for a restore probe.
+ * @param[in] record Borrowed entry from the Trash scan.
+ * @param[in] mount Mount point, unused for the restore probe.
+ * @param[out] target Copy of that entry.
+ * @return One to stop the scan.
+ */
+static int capture_trash(const struct trash_record *record, const char *mount, void *target) {
+    (void)mount;
+    *(struct trash_record *)target = *record;
+    return 1;
+}
+
+/**
+ * @brief Restore the first visible entry.
+ * @param[in] folder Optional alternate destination.
+ * @param[in] interrupted Nonzero to cancel before the rename.
+ * @return Zero or the native error.
+ */
+static int check_trash_restore(const char *folder, int interrupted) {
+    struct trash_record record;
+    int result = trash_scan(capture_trash, &record);
+    if (result != 1)
+        return result < 0 ? errno : ENOENT;
+    return trash_restore(&record, folder, interrupted ? stop_trash_restore : 0) < 0 ? errno : 0;
+}
+
 /**
  * @brief Verify stat identity, directory anchors and file descriptions across volumes.
  * @param[in] argc Argument count, including the executable name.
@@ -125,6 +203,14 @@ int main(int argc, char **argv) {
         return check_canceled_delete();
     if (argc == 4 && !strcmp(argv[1], "mounted-delete"))
         return check_mounted_delete(argv[2], argv[3]);
+    if (argc == 3 && (!strcmp(argv[1], "trash-put") || !strcmp(argv[1], "trash-put-cancel")))
+        return check_trash_move(argv[2], !strcmp(argv[1], "trash-put-cancel"));
+    if (argc == 2 && !strcmp(argv[1], "trash-list"))
+        return trash_scan(print_trash, 0) < 0 ? errno : 0;
+    if ((argc == 2 || argc == 3) &&
+        (!strcmp(argv[1], "trash-restore") || !strcmp(argv[1], "trash-restore-cancel")))
+        return check_trash_restore(argc == 3 ? argv[2] : 0,
+                                   !strcmp(argv[1], "trash-restore-cancel"));
     if (stat("/mnt", &sys) || stat(file, &external) || sys.st_dev == external.st_dev ||
         !S_ISREG(external.st_mode))
         return 1;

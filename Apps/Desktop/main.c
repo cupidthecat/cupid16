@@ -124,8 +124,11 @@ enum menu_kind {
     MENU_FILE_DRIVES
 };
 
-/** @brief The Find window follows the modal commands in the File menu. */
-enum file_menu_row { FILE_FIND = FILE_ACTION_COUNT, FILE_MENU_ROWS };
+/** @brief Number of visible rows in the ordinary folder File menu. */
+enum { FILE_MENU_ROWS = FILE_FIND + 1 };
+
+/** @brief File menu choices when the Trash listing is open. */
+enum trash_menu_row { TRASH_RESTORE, TRASH_EMPTY, TRASH_BACK, TRASH_MENU_ROWS };
 
 /** @brief The sort submenu follows the three display modes. */
 enum file_display_row { DISPLAY_SORT = FILES_VIEW_COUNT, DISPLAY_ROWS };
@@ -157,6 +160,7 @@ static const struct video_rect files_shortcut = {
     SHORTCUT_HEIGHT,
 };
 static const struct video_rect editor_shortcut = {456, SHORTCUT_Y, 84, SHORTCUT_HEIGHT};
+static const struct video_rect trash_shortcut = {366, SHORTCUT_Y, 80, SHORTCUT_HEIGHT};
 
 /** @brief Current popup and any selected minimized icon. */
 static struct desktop_menu popup;
@@ -311,6 +315,8 @@ static const char *window_title(uint8_t id) {
         [WINDOW_CLOCK] = "Clock",
         [WINDOW_FIND] = "Find Files",
     };
+    if (id == WINDOW_FILES && files.trash)
+        return "Trash";
     if (id >= WINDOW_DOCUMENT)
         return document_window(id - WINDOW_DOCUMENT)->title;
     return id == WINDOW_PREVIEW ? files.title : titles[id];
@@ -408,6 +414,15 @@ static void paint_desk(const struct graphics_canvas *canvas) {
         fill(canvas, editor_shortcut.x + 7, SHORTCUT_Y + 25, 68, 10, LIGHT);
         label(canvas, editor_shortcut.x + 9, SHORTCUT_Y + 26, "Text Editor", INK);
     }
+    x = trash_shortcut.x + 29;
+    fill(canvas, x + 2, y + 6, 20, 16, PANEL);
+    bevel(canvas, x + 2, y + 6, 20, 16, LIGHT, INK);
+    fill(canvas, x, y + 4, 24, 3, SHADOW);
+    fill(canvas, x + 8, y + 1, 8, 3, LIGHT);
+    fill(canvas, x + 8, y + 9, 1, 10, SHADOW);
+    fill(canvas, x + 15, y + 9, 1, 10, SHADOW);
+    fill(canvas, trash_shortcut.x + 23, y + 25, 34, 10, LIGHT);
+    label(canvas, trash_shortcut.x + 25, y + 26, "Trash", INK);
     for (id = 0; id < WINDOW_COUNT; ++id) {
         if (windows[id].minimized)
             paint_minimized(canvas, id);
@@ -435,8 +450,13 @@ static struct video_rect launcher_rows(void) {
 static int menu_enabled(enum menu_kind kind, unsigned row) {
     if (kind == MENU_FILE_DRIVES)
         return !(drives[row].flags & MOUNT_UNAVAILABLE);
-    if (kind == MENU_FILE_ACTIONS && row != FILE_CREATE_FOLDER && row != FILE_FIND) {
-        if (row == FILE_COPY || row == FILE_MOVE || row == FILE_DELETE)
+    if (kind == MENU_FILE_DISPLAY && row == DISPLAY_SORT && files.trash)
+        return 0;
+    if (kind == MENU_FILE_ACTIONS && files.trash)
+        return row == TRASH_BACK || files.count;
+    if (kind == MENU_FILE_ACTIONS && row != FILE_CREATE_FOLDER && row != FILE_FIND &&
+        row != FILE_SHOW_TRASH) {
+        if (row == FILE_COPY || row == FILE_MOVE || row == FILE_DELETE || row == FILE_PUT_TRASH)
             return files.count || files.marked_count;
         return files.count && (row != FILE_RENAME || !files.marked_count);
     }
@@ -484,9 +504,16 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
         [FILE_RENAME] = {"Rename", "F9"},
         [FILE_PROPERTIES] = {"Properties", ""},
         [FILE_DELETE] = {"Delete", "Del"},
+        [FILE_PUT_TRASH] = {"Move to Trash", ""},
+        [FILE_SHOW_TRASH] = {"Open Trash", "^T"},
         [FILE_COPY] = {"Copy To...", ""},
         [FILE_MOVE] = {"Move To...", ""},
         [FILE_FIND] = {"Find Files...", "^F"},
+    };
+    static const struct menu_label trash_actions[TRASH_MENU_ROWS] = {
+        {"Restore...", "Enter"},
+        {"Empty Trash...", ""},
+        {"Back to Files", "^T"},
     };
     static const char *const views[FILES_VIEW_COUNT] = {"Names Only", "Names and Details", "Icons"};
     static const char *const orders[FILE_ORDER_COUNT] = {
@@ -505,7 +532,7 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
         else if (kind == MENU_WINDOW)
             item = commands[row];
         else if (kind == MENU_FILE_ACTIONS)
-            item = actions[row];
+            item = files.trash ? trash_actions[row] : actions[row];
         else if (kind == MENU_FILE_DISPLAY) {
             if (row == DISPLAY_SORT) {
                 item.caption = "Sort By";
@@ -788,10 +815,11 @@ static void paint_file_menu_button(const struct graphics_canvas *canvas, struct 
 
 /** @brief Draw the current path and the scrollable folder pane. */
 static void paint_files(const struct graphics_canvas *canvas, const struct video_rect *window) {
-    uint16_t len = strlen(files.path);
+    const char *folder = files.trash ? "Trash" : files.path;
+    uint16_t len = strlen(folder);
     struct video_rect actions = file_action_button(window);
     uint16_t limit = (actions.x - 53) / FONT_CELL;
-    const char *path = files.path + (len > limit ? len - limit : 0);
+    const char *path = folder + (len > limit ? len - limit : 0);
     struct video_rect bar = file_scroll(window);
     struct video_rect clip = canvas->clip;
 
@@ -800,7 +828,7 @@ static void paint_files(const struct graphics_canvas *canvas, const struct video
 
     fill(canvas, FILES_UP_X, FILES_UP_Y, FILES_UP_WIDTH, FILES_UP_HEIGHT, PANEL);
     bevel(canvas, FILES_UP_X, FILES_UP_Y, FILES_UP_WIDTH, FILES_UP_HEIGHT, LIGHT, INK);
-    label(canvas, FILES_UP_X + 3, FILES_UP_Y + 4, "^ Up", INK);
+    label(canvas, FILES_UP_X + 3, FILES_UP_Y + 4, files.trash ? "Back" : "^ Up", INK);
     fill(canvas, 44, FILES_UP_Y, actions.x - 48, FILES_UP_HEIGHT, LIGHT);
     bevel(canvas, 44, FILES_UP_Y, actions.x - 48, FILES_UP_HEIGHT, SHADOW, LIGHT);
     filename(canvas, 49, FILES_UP_Y + 4, path, limit, INK);
@@ -841,7 +869,16 @@ static void paint_files(const struct graphics_canvas *canvas, const struct video
         label(canvas, 8, window->height - 28, files.message, 4);
     else if (files.more)
         label(canvas, 8, window->height - 28, "More entries below", SELECT);
-    if (files.marked_count) {
+    else if (files.trash && !files.count)
+        label(canvas, 14, bar.y + 12, "Trash is empty.", INK);
+    if (files.trash) {
+        if (files.count) {
+            label(canvas, 8, window->height - 14, "From", INK);
+            path = files.trash_rows[files.selected].folder;
+            paint_path_tail(canvas, 38, window->height - 14, path, strlen(path),
+                            (file_drives_button(window).x - 43) / FONT_CELL, INK);
+        }
+    } else if (files.marked_count) {
         char count[11];
         unsigned length = decimal(count, files.marked_count);
         label(canvas, 8, window->height - 14, count, INK);
@@ -917,7 +954,9 @@ static void dialog_row(const struct graphics_canvas *canvas, int16_t y, const ch
  */
 static void paint_batch_count(const struct graphics_canvas *canvas) {
     char count[11];
-    int finished = dialog.completed || (dialog.action == FILE_DELETE && dialog.stopped);
+    int finished =
+        dialog.completed ||
+        ((dialog.action == FILE_DELETE || dialog.action == FILE_EMPTY_TRASH) && dialog.stopped);
     decimal(count, finished ? dialog.completed : dialog.batch);
     dialog_row(canvas, 32, finished ? "Completed" : "Marked entries", count);
 }
@@ -966,7 +1005,10 @@ static void paint_text_field(const struct graphics_canvas *canvas, const struct 
 static void paint_name_field(const struct graphics_canvas *canvas) {
     struct video_rect name = dialog_control(FILE_FIELD);
     int renaming = dialog.action == FILE_RENAME;
-    if (file_dialog_is_transfer(&dialog)) {
+    if (dialog.action == FILE_RESTORE) {
+        dialog_row(canvas, 32, "Restore entry", trash_leaf(dialog.name));
+        label(canvas, 12, name.y + 5, "Destination", INK);
+    } else if (file_dialog_is_transfer(&dialog)) {
         if (dialog.batch)
             paint_batch_count(canvas);
         else
@@ -1035,12 +1077,16 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
         [FILE_DELETE] = "Delete",
         [FILE_COPY] = "Copy To",
         [FILE_MOVE] = "Move To",
+        [FILE_PUT_TRASH] = "Move to Trash",
+        [FILE_RESTORE] = "Restore",
+        [FILE_EMPTY_TRASH] = "Empty Trash",
     };
     static const char *const verbs[FILE_ACTION_COUNT] = {
         [FILE_CREATE_FOLDER] = "Create",
         [FILE_RENAME] = "Rename",
         [FILE_COPY] = "Copy",
         [FILE_MOVE] = "Move",
+        [FILE_RESTORE] = "Restore",
     };
     const char *title = titles[dialog.action];
     struct video_rect area = dialog_area;
@@ -1057,18 +1103,36 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
         paint_dialog_button(&canvas, FILE_DISMISS, "Close");
         return;
     }
-    if (dialog.action == FILE_DELETE) {
+    if (dialog.action == FILE_EMPTY_TRASH) {
+        if (dialog.stopped || dialog.report_paused || dialog.completed) {
+            paint_batch_count(&canvas);
+            if (dialog.reported) {
+                dialog_row(&canvas, 46, "Removed", files.marks[dialog.report_row].name);
+                if (dialog.reported > 1)
+                    label(&canvas, 266, 100, "Up/Down", INK);
+            }
+            if (dialog.name[0])
+                dialog_row(&canvas, 60, "Stopped at", dialog.name);
+        } else {
+            label(&canvas, 12, 32, "Permanently delete all items in Trash?", INK);
+            label(&canvas, 12, 52, "Only mounted drives are included.", INK);
+        }
+        paint_dialog_button(&canvas, FILE_ACCEPT, dialog.report_paused ? "Continue" : "Empty");
+        paint_dialog_button(&canvas, FILE_DISMISS,
+                            dialog.stopped || dialog.report_paused ? "Close" : "Cancel");
+    } else if (dialog.action == FILE_DELETE || dialog.action == FILE_PUT_TRASH) {
         if (dialog.batch)
             paint_batch_count(&canvas);
         else
-            dialog_row(&canvas, 32, "Delete entry", dialog.name);
+            dialog_row(&canvas, 32, dialog.action == FILE_DELETE ? "Delete entry" : "Move entry",
+                       dialog.name);
         if (dialog.stopped && dialog.partial_delete)
             dialog_row(&canvas, 52, "Stopped at", dialog.name);
         else
             dialog_row(&canvas, 52, "From folder", files.path);
         if (dialog.includes_folder && !dialog.message)
             label(&canvas, 12, 76, "Includes files and subfolders.", INK);
-        paint_dialog_button(&canvas, FILE_ACCEPT, "Delete");
+        paint_dialog_button(&canvas, FILE_ACCEPT, dialog.action == FILE_DELETE ? "Delete" : "Move");
         paint_dialog_button(&canvas, FILE_DISMISS, "Cancel");
     } else {
         paint_name_field(&canvas);
@@ -1080,7 +1144,7 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
         label(&canvas, 12, 76, dialog.message, 4);
     if (dialog.partial_delete)
         label(&canvas, 12, 86, "Part of this folder was deleted.", INK);
-    else if (dialog.stopped)
+    else if (dialog.stopped && dialog.action != FILE_EMPTY_TRASH)
         dialog_row(&canvas, 86, "Stopped at", dialog.name);
 }
 
@@ -1645,6 +1709,25 @@ static void adjust(uint8_t id, uint8_t key) {
 }
 
 static void set_menu(enum menu_kind kind, uint8_t owner);
+static void open_file_dialog(enum file_action action);
+
+/**
+ * @brief Switch the Files pane between mounted Trash and the current folder.
+ * @param[in] enabled Nonzero to show Trash.
+ */
+static void show_trash(int enabled) {
+    desktop_files_show_trash(&files, enabled);
+    show_window(WINDOW_FILES);
+    redraw(&windows[WINDOW_FILES].area);
+}
+
+/** @brief Open or raise the ordinary folder view. */
+static void show_files(void) {
+    if (files.trash)
+        show_trash(0);
+    else
+        show_window(WINDOW_FILES);
+}
 
 /** @brief Raise a document window or repaint its replaced contents. */
 static void show_document(unsigned slot) {
@@ -1692,6 +1775,10 @@ static void preview_selection(void) {
 
 /** @brief Open a directory, or dispatch a selected regular file by name. */
 static void open_selection(void) {
+    if (files.trash) {
+        open_file_dialog(FILE_RESTORE);
+        return;
+    }
     if (files.count && files.path[0] == '/') {
         const char *name = files.entries[files.selected].name;
         int has_suffix = strchr(name, '.') != 0;
@@ -1753,6 +1840,11 @@ static void redraw_selection(const struct video_rect *window, uint16_t previous,
     bar.x += window->x;
     bar.y += window->y;
     redraw(&bar);
+    if (files.trash) {
+        struct video_rect footer = {window->x + 8, window->y + window->height - 14,
+                                    file_drives_button(window).x - 8, 9};
+        redraw(&footer);
+    }
 }
 
 /** @brief Move the file selection or load the adjacent page. */
@@ -2011,12 +2103,14 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
     } else if (kind == MENU_FILE_ACTIONS) {
         const struct video_rect *window = &windows[WINDOW_FILES].area;
         struct video_rect button = file_action_button(window);
-        popup.count = FILE_MENU_ROWS;
-        popup.area =
-            (struct video_rect){clamp(window->x + button.x, 0, SCREEN_WIDTH - LAUNCH_WIDTH),
-                                clamp(window->y + button.y + button.height, 0,
-                                      SCREEN_HEIGHT - FILE_MENU_ROWS * LAUNCH_ROW - 2),
-                                LAUNCH_WIDTH, FILE_MENU_ROWS * LAUNCH_ROW + 2};
+        popup.count = files.trash ? TRASH_MENU_ROWS : FILE_MENU_ROWS;
+        if (files.trash && !files.count)
+            popup.selected = TRASH_BACK;
+        int16_t height = popup.count * LAUNCH_ROW + 2;
+        popup.area = (struct video_rect){
+            clamp(window->x + button.x, 0, SCREEN_WIDTH - LAUNCH_WIDTH),
+            clamp(window->y + button.y + button.height, 0, SCREEN_HEIGHT - height), LAUNCH_WIDTH,
+            height};
     } else if (kind == MENU_FILE_DISPLAY) {
         popup.count = DISPLAY_ROWS;
         popup.selected = from == MENU_FILE_SORT ? DISPLAY_SORT : files.view;
@@ -2067,7 +2161,8 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
  * @param[in] action File menu command.
  */
 static void open_file_dialog(enum file_action action) {
-    if (!menu_enabled(MENU_FILE_ACTIONS, action))
+    if (files.trash ? (!files.count || (action != FILE_RESTORE && action != FILE_EMPTY_TRASH))
+                    : (action >= FILE_RESTORE || !menu_enabled(MENU_FILE_ACTIONS, action)))
         return;
     const struct video_rect *owner = &windows[WINDOW_FILES].area;
     int16_t height = action == FILE_PROPERTIES ? PROPERTIES_HEIGHT : FILE_DIALOG_HEIGHT;
@@ -2100,9 +2195,12 @@ static void update_file_dialog(enum dialog_result result) {
     if (result == DIALOG_RUN) {
         if (dialog.action == FILE_COPY)
             dialog.message = "Copying. Press Esc to cancel.";
+        else if (dialog.action == FILE_RESTORE)
+            dialog.message = "Restoring.";
         else
-            dialog.message = dialog.action == FILE_DELETE ? "Deleting. Press Esc to stop."
-                                                          : "Moving. Press Esc to stop.";
+            dialog.message = dialog.action == FILE_DELETE || dialog.action == FILE_EMPTY_TRASH
+                                 ? "Deleting. Press Esc to stop."
+                                 : "Moving. Press Esc to stop.";
         redraw(&area);
         result = file_dialog_run(&dialog, &files, transfer_canceled);
     }
@@ -2150,8 +2248,10 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
         set_menu(MENU_NONE, 0);
         if (row == LAUNCH_EXIT)
             request_exit();
+        else if (row == LAUNCH_FILES)
+            show_files();
         else
-            show_window(row == LAUNCH_FILES ? WINDOW_FILES : WINDOW_CLOCK);
+            show_window(WINDOW_CLOCK);
     } else if (kind == MENU_WINDOW) {
         uint8_t window = popup.owner;
         set_menu(MENU_NONE, 0);
@@ -2166,7 +2266,12 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
         } else
             hide_window(row == WIN_MINIMIZE, 0);
     } else if (kind == MENU_FILE_ACTIONS) {
-        if (row == FILE_FIND) {
+        if (files.trash && row != TRASH_BACK) {
+            open_file_dialog(row == TRASH_RESTORE ? FILE_RESTORE : FILE_EMPTY_TRASH);
+        } else if ((files.trash && row == TRASH_BACK) || (!files.trash && row == FILE_SHOW_TRASH)) {
+            set_menu(MENU_NONE, 0);
+            show_trash(!files.trash);
+        } else if (row == FILE_FIND) {
             set_menu(MENU_NONE, 0);
             open_search();
         } else {
@@ -2259,7 +2364,7 @@ static void dispatch(const struct video_key *key) {
     select_icon(-1);
     if (popup.kind != MENU_NONE) {
         menu_key(key);
-    } else if (key->character == 6) {
+    } else if (key->character == 6 && !files.trash) {
         open_search();
     } else if (shown && stacking[shown - 1u] == WINDOW_FIND && search_key(key)) {
         return;
@@ -2274,14 +2379,16 @@ static void dispatch(const struct video_key *key) {
     } else if (!key->character && key->scan == 0x44) {
         set_menu(MENU_LAUNCHER, 0);
     } else if (!key->character && key->scan == 0x3b) {
-        show_window(WINDOW_FILES);
+        show_files();
     } else if (!key->character && key->scan == 0x3c) {
         show_window(WINDOW_CLOCK);
     } else if (shown) {
         uint8_t top = stacking[shown - 1u];
         if (key->character == 7 && top == WINDOW_FILES) {
             set_menu(MENU_FILE_DRIVES, top);
-        } else if (key->character == 16 && top == WINDOW_FILES) {
+        } else if (key->character == 20 && top == WINDOW_FILES) {
+            show_trash(!files.trash);
+        } else if (key->character == 16 && top == WINDOW_FILES && !files.trash) {
             preview_selection();
         } else if (key->character == '\t') {
             show_window(stacking[0]);
@@ -2301,7 +2408,7 @@ static void dispatch(const struct video_key *key) {
             open_file_dialog(FILE_CREATE_FOLDER);
         } else if (!key->character && key->scan == 0x43 && top == WINDOW_FILES && files.count) {
             open_file_dialog(FILE_RENAME);
-        } else if (!key->character && key->scan == 0x53 && top == WINDOW_FILES) {
+        } else if (!key->character && key->scan == 0x53 && top == WINDOW_FILES && !files.trash) {
             open_file_dialog(FILE_DELETE);
         } else if (top >= WINDOW_DOCUMENT) {
             const struct video_rect *area = &windows[top].area;
@@ -2701,7 +2808,9 @@ static void click_pointer(uint16_t tick) {
         if (pointer_inside(&launch_area) && pointer.y < LAUNCH_Y + LAUNCH_TITLE)
             set_menu(MENU_LAUNCHER, 0);
         else if (pointer_inside(&files_shortcut))
-            show_window(WINDOW_FILES);
+            show_files();
+        else if (pointer_inside(&trash_shortcut))
+            show_trash(1);
         else if (editor_installed && pointer_inside(&editor_shortcut))
             open_editor_shortcut();
         pointer.click_ready = 0;

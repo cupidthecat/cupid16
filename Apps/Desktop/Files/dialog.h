@@ -14,8 +14,13 @@ enum file_action {
     FILE_RENAME,        ///< Edit the name of the selected entry.
     FILE_PROPERTIES,    ///< Inspect a snapshot of the entry's metadata.
     FILE_DELETE,        ///< Confirm removal from the current folder.
+    FILE_PUT_TRASH,     ///< Move the selected or marked entries to Trash.
+    FILE_SHOW_TRASH,    ///< Open the mounted Trash listing.
     FILE_COPY,          ///< Copy the selected entry to another directory.
     FILE_MOVE,          ///< Move the selected entry to another directory.
+    FILE_FIND,          ///< Open Find Files.
+    FILE_RESTORE,       ///< Restore the selected Trash entry.
+    FILE_EMPTY_TRASH,   ///< Permanently delete the entries in mounted Trash stores.
     FILE_ACTION_COUNT   ///< Number of File menu rows.
 };
 
@@ -44,8 +49,12 @@ struct file_dialog {
     char destination[CUPID16_PATH_MAX + 1u]; ///< Directory path for Copy or Move.
     unsigned batch;                          ///< Initial count when operating on marks.
     unsigned completed;                      ///< Count committed before a partial failure.
+    uint8_t reported;                        ///< Names retained in the current Empty Trash report.
+    uint8_t report_row;                      ///< Selected name in the Empty Trash report.
+    uint8_t report_paused;                   ///< The report is full and more entries remain.
     uint8_t includes_folder;                 ///< At least one selected entry is a directory.
     uint8_t partial_delete;                  ///< Some contents of the failed item were removed.
+    struct trash_key trash_key;              ///< Slot captured when a restore dialog opens.
     int stopped;                             ///< Nonzero when the batch stopped at name.
     int source_valid;                        ///< Nonzero when the source identity was captured.
     const char *original;                    ///< Borrowed name in the listing while Rename is open.

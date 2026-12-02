@@ -37,4 +37,15 @@ const char *desktop_transfer(const char *folder, const char *name, const struct 
 const char *desktop_delete(const char *name, const struct stat *expected, int *changed,
                            int (*canceled)(void));
 
+/**
+ * @brief Delete a validated path on one volume using the same guards as a Files deletion.
+ * @param[in] path Canonical absolute path, or an ordinary child of the working directory.
+ * @param[in] expected Identity observed before confirmation.
+ * @param[out] changed Nonzero if at least one name was removed.
+ * @param[in] canceled Callback checked before writing and between entries.
+ * @return Null on success or a borrowed message after a stop.
+ */
+const char *desktop_delete_path(const char *path, const struct stat *expected, int *changed,
+                                int (*canceled)(void));
+
 #endif
