@@ -22,12 +22,54 @@ struct video_rect {
     int16_t height; ///< Number of rows.
 };
 
+/** @brief VGA color components, each in the range 0 through 63. */
+struct video_rgb {
+    uint8_t red;   ///< Red intensity.
+    uint8_t green; ///< Green intensity.
+    uint8_t blue;  ///< Blue intensity.
+};
+
+/**
+ * @brief Change the displayed color of a palette index in the active graphics mode.
+ * @param[in] index Pixel index, 0 through 15 in planar mode or 0 through 255 in indexed mode.
+ * @param[in] color Six-bit component values.
+ * @return Zero on success or -1 with errno set.
+ */
+int video_set_palette(uint16_t index, const struct video_rgb *color);
+
+/**
+ * @brief Read the displayed color of a palette index in the active graphics mode.
+ * @param[in] index Pixel index in the current mode.
+ * @param[out] color Six-bit component values.
+ * @return Zero on success or -1 with errno set.
+ */
+int video_get_palette(uint16_t index, struct video_rgb *color);
+
 /** @brief A visible span of pixels on one indexed scanline. */
 struct video_row {
     uint16_t x;     ///< First visible column.
     uint16_t y;     ///< Visible scanline.
     uint16_t count; ///< Number of palette indices to copy.
 };
+
+/** @brief Combine source and destination palette indices bit by bit. */
+enum video_mix { VIDEO_COPY, VIDEO_AND, VIDEO_OR, VIDEO_XOR };
+
+/** @brief Visible rectangles of equal size on the active display. */
+struct video_transfer {
+    struct video_rect source; ///< Source pixels in screen coordinates.
+    int16_t x;                ///< Destination column.
+    int16_t y;                ///< Destination row.
+};
+
+/**
+ * @brief Transfer visible pixels, including between overlapping rectangles.
+ *
+ * @param[in] area Source and destination, both fully inside the active mode.
+ * @param[in] mix Operation applied to the original source and destination.
+ * @return Zero on success or -1 with errno set.
+ */
+int video_transfer(const struct video_transfer *area, enum video_mix mix);
 
 /** @brief One key read from the display owner's keyboard. */
 struct video_key {
@@ -100,6 +142,14 @@ int video_fill(const struct video_rect *area, uint16_t color);
  * @return Zero on success or -1 with errno set.
  */
 int video_write_row(const struct video_row *row, const uint8_t *pixels);
+
+/**
+ * @brief Read one visible scanline span as palette indices in either mode.
+ * @param[in] row Screen coordinates and pixel count.
+ * @param[out] pixels Near buffer with room for row->count bytes.
+ * @return Zero on success or -1 with errno set.
+ */
+int video_read_row(const struct video_row *row, uint8_t *pixels);
 
 /**
  * @brief Wait for the next keyboard event without stopping other processes.

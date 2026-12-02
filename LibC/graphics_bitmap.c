@@ -28,6 +28,30 @@ static int indexed_row(struct video_row row, const uint8_t *pixels, int16_t tran
     return 0;
 }
 
+int graphics_capture(const struct graphics_canvas *canvas, const struct video_rect *area,
+                     uint8_t *pixels, uint16_t stride, uint16_t bytes) {
+    struct video_rect visible;
+    if (!canvas || !graphics_colors(canvas->mode) || !area || area->width < 0 || area->height < 0 ||
+        (uint16_t)area->width > stride)
+        return graphics_invalid();
+    if (!area->width || !area->height)
+        return 0;
+    uint32_t length = (uint32_t)(area->height - 1u) * stride + area->width;
+    if (length > bytes || !graphics_buffer(pixels, (uint16_t)length))
+        return graphics_invalid();
+
+    int32_t left = (int32_t)canvas->origin.x + area->x, top = (int32_t)canvas->origin.y + area->y;
+    if (!graphics_visible(&canvas->clip, left, top, area->width, area->height, &visible))
+        return 0;
+    for (int16_t i = 0; i < visible.height; ++i) {
+        struct video_row row = {visible.x, visible.y + i, visible.width};
+        uint16_t offset = (uint16_t)(row.y - top) * stride + (uint16_t)(row.x - left);
+        if (video_read_row(&row, pixels + offset) < 0)
+            return -1;
+    }
+    return 0;
+}
+
 /** @brief Render same-color runs through the planar mask path. */
 static int planar_row(struct video_row row, const uint8_t *pixels, int16_t transparent) {
     uint16_t first = 0;

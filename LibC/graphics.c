@@ -85,3 +85,27 @@ int graphics_fill(const struct graphics_canvas *canvas, const struct video_rect 
         return 0;
     return video_fill(&visible, color);
 }
+
+int graphics_transfer(const struct graphics_canvas *canvas, const struct video_rect *source,
+                      struct graphics_point at, enum video_mix mix) {
+    struct video_rect screen, readable, visible;
+    struct video_transfer area;
+    int32_t sx, sy, dx, dy;
+    if (!canvas || !source || !graphics_colors(canvas->mode) || (unsigned)mix > VIDEO_XOR ||
+        source->width < 0 || source->height < 0)
+        return graphics_invalid();
+    screen = screen_bounds(canvas->mode);
+    sx = (int32_t)canvas->origin.x + source->x;
+    sy = (int32_t)canvas->origin.y + source->y;
+    if (!graphics_visible(&screen, sx, sy, source->width, source->height, &readable))
+        return 0;
+    dx = (int32_t)canvas->origin.x + at.x + (readable.x - sx);
+    dy = (int32_t)canvas->origin.y + at.y + (readable.y - sy);
+    if (!graphics_visible(&canvas->clip, dx, dy, readable.width, readable.height, &visible))
+        return 0;
+    area.source = (struct video_rect){readable.x + (visible.x - dx), readable.y + (visible.y - dy),
+                                      visible.width, visible.height};
+    area.x = visible.x;
+    area.y = visible.y;
+    return video_transfer(&area, mix);
+}

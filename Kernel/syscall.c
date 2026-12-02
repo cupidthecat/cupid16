@@ -1487,27 +1487,33 @@ static int16_t fill_display(uint16_t segment, uint16_t offset, uint16_t color) {
 }
 
 /**
- * @brief Copy one clipped span from the display owner's near segment.
+ * @brief Read or write a span in the display owner's near segment.
  *
  * @param[in] segment Caller's data segment.
  * @param[in] offset Offset of the scanline description.
  * @param[in] pixels Offset of the palette-index bytes.
+ * @param[in] read Nonzero to capture pixels from the screen.
  * @return Zero on success or a negative native error code.
  */
-static int16_t write_display_row(uint16_t segment, uint16_t offset, uint16_t pixels) {
+static int16_t display_row(uint16_t segment, uint16_t offset, uint16_t pixels, int read) {
     struct video_row row;
     if (display_owner != syscall_active)
         return -EPERM;
     if (!offset || !user_range(segment, offset, sizeof row))
         return -EFAULT;
     exec_copy_from(&row, segment, offset, sizeof row);
-    if (graphics_active != VIDEO_INDEXED || row.y >= 200u || row.x >= 320u ||
-        row.count > 320u - row.x)
+    unsigned width = graphics_active == VIDEO_PLANAR ? 640u : 320u;
+    unsigned height = graphics_active == VIDEO_PLANAR ? 480u : 200u;
+    if ((!read && graphics_active != VIDEO_INDEXED) || row.y >= height || row.x >= width ||
+        row.count > width - row.x)
         return -EINVAL;
     if (row.count) {
         if (!pixels || !user_range(segment, pixels, row.count))
             return -EFAULT;
-        vga_write_row(row.y * 320u + row.x, segment, pixels, row.count);
+        if (read)
+            screen_read_row(&row, segment, pixels);
+        else
+            vga_write_row(row.y * 320u + row.x, segment, pixels, row.count);
     }
     return 0;
 }
@@ -1611,7 +1617,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 262:
         return fill_display(ds, bx, cx);
     case 263:
-        return write_display_row(ds, bx, cx);
+    case 271:
+        return display_row(ds, bx, cx, number == 271);
     case 264:
     case 265:
     case 267:
@@ -1624,6 +1631,30 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return process_read_input(bx, frame, number != 264, number == 267 ? cx : 0);
     case 266:
         return move_or_link(bx, cx, ds, NAME_RENAME_NOREPLACE);
+    case 268: {
+        struct video_transfer area;
+        if (display_owner != syscall_active)
+            return -EPERM;
+        if (!bx || !user_range(ds, bx, sizeof area))
+            return -EFAULT;
+        exec_copy_from(&area, ds, bx, sizeof area);
+        return screen_transfer(&area, cx);
+    }
+    case 269:
+    case 270: {
+        struct video_rgb color;
+        int16_t result;
+        if (display_owner != syscall_active)
+            return -EPERM;
+        if (!cx || !user_range(ds, cx, sizeof color))
+            return -EFAULT;
+        if (number == 270)
+            exec_copy_from(&color, ds, cx, sizeof color);
+        result = screen_palette(bx, &color, number == 270);
+        if (!result && number == 269)
+            exec_copy_to(ds, cx, &color, sizeof color);
+        return result;
+    }
     default:
         break;
     }
