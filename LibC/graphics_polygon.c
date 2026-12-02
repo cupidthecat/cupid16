@@ -68,7 +68,7 @@ static int32_t crossing_x(const struct graphics_point *top, const struct graphic
         return top->x;
     uint16_t width = dx < 0 ? (uint16_t)-dx : (uint16_t)dx;
     uint16_t height = (uint16_t)((int32_t)bottom->y - top->y);
-    uint16_t whole = graphics_divide_phase((uint32_t)rows * width, height, &remainder);
+    uint16_t whole = divide_u32_u16((uint32_t)rows * width, height, &remainder);
     if (dx < 0)
         return (int32_t)top->x - whole;
     return (int32_t)top->x + whole + (remainder != 0);

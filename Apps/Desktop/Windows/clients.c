@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 
 enum { EVENT_LIMIT = 8, CLIENT_TIMEOUT = 90 };
+enum { OLD_FRAME_COMMANDS = 8, OLD_FRAME_TEXT = 96, OLD_FRAME_BYTES = 196 };
 
 enum link_state { REQUEST, EVENT, REPLY };
 
@@ -40,7 +41,7 @@ static struct client {
 static desktop_window_t next_handle;
 
 _Static_assert(sizeof(struct desk_packet) == 6 && sizeof(struct desk_reply) == 18 &&
-                   sizeof(struct desktop_frame) == 196,
+                   sizeof(struct desktop_frame) == 340,
                "Unexpected display message layout");
 
 unsigned clients_active(void) {
@@ -159,14 +160,20 @@ static int valid_frame(const struct desktop_frame *frame) {
             return 0;
     for (unsigned i = 0; i < frame->count; ++i) {
         const struct desktop_draw *draw = &frame->draw[i];
-        if (draw->color > 15 || draw->x >= 640 || draw->y >= 480)
+        unsigned kind = draw->kind & ~DESKTOP_MNEMONIC;
+        int mnemonic = draw->kind & DESKTOP_MNEMONIC;
+        if (!kind || kind > DESKTOP_BUTTON || draw->x >= 640 || draw->y >= 480 ||
+            (kind < DESKTOP_CAPTION && (draw->color > 15 || mnemonic)))
             return 0;
-        if (draw->kind == DESKTOP_FILL) {
+        if (kind != DESKTOP_LABEL) {
             if (!draw->w || draw->w > 640 || !draw->h || draw->h > 480)
                 return 0;
-        } else if (draw->kind != DESKTOP_LABEL || draw->offset + draw->length > frame->chars) {
-            return 0;
         }
+        unsigned end = draw->offset + draw->length;
+        if (kind != DESKTOP_FILL && end > frame->chars)
+            return 0;
+        if (mnemonic && (draw->length < 2 || frame->text[end - 1u] - 32u >= draw->length - 1u))
+            return 0;
     }
     return 1;
 }
@@ -210,6 +217,12 @@ static int handle(struct client *client, unsigned base) {
     if (client->head.operation == DESK_CLOSE) {
         client_close(slot);
     } else {
+        if (client->head.bytes == OLD_FRAME_BYTES) {
+            struct desktop_frame *frame = &client->data.frame;
+            if (frame->count > OLD_FRAME_COMMANDS || frame->chars > OLD_FRAME_TEXT)
+                return -EINVAL;
+            memcpy(frame->text, (const char *)&frame->draw[OLD_FRAME_COMMANDS], frame->chars);
+        }
         if (!valid_frame(&client->data.frame))
             return -EINVAL;
         views[slot].frame = client->data.frame;
@@ -228,7 +241,8 @@ static int valid_packet(const struct desk_packet *head) {
         case DESK_OPEN:
             return !head->window && head->bytes == sizeof(struct desktop_window_spec);
         case DESK_PRESENT:
-            return head->window && head->bytes == sizeof(struct desktop_frame);
+            return head->window &&
+                   (head->bytes == OLD_FRAME_BYTES || head->bytes == sizeof(struct desktop_frame));
         case DESK_CLOSE:
             return head->window && !head->bytes;
         case DESK_NEXT:
@@ -319,6 +333,48 @@ void clients_step(uint16_t now) {
     }
 }
 
+/**
+ * @brief Paint a boxed label and clip its text to the rectangle.
+ * @param[in] canvas Canvas clipped to the damaged part of the window body.
+ * @param[in] draw A validated caption or button command.
+ * @param[in] text Start of the label bytes.
+ */
+static void paint_caption(struct graphics_canvas canvas, const struct desktop_draw *draw,
+                          const char *text) {
+    struct video_rect rect = {draw->x, draw->y, draw->w, draw->h};
+    unsigned bg = draw->color >> 4u;
+    int button = (draw->kind & ~DESKTOP_MNEMONIC) == DESKTOP_BUTTON;
+    if (button && draw->w > 2 && draw->h > 2) {
+        graphics_fill(&canvas, &rect, 8);
+        --rect.width;
+        --rect.height;
+        graphics_fill(&canvas, &rect, 15);
+        ++rect.x;
+        ++rect.y;
+        --rect.width;
+        --rect.height;
+    }
+    graphics_fill(&canvas, &rect, bg);
+    if (draw->w <= 8 || draw->h < graphics_default_font.height)
+        return;
+    unsigned cells = (draw->w - 8u) / graphics_default_font.advance;
+    unsigned length = draw->length - ((draw->kind & DESKTOP_MNEMONIC) != 0);
+    unsigned count = length < cells ? length : cells;
+    int16_t x = button ? draw->x + (draw->w - count * graphics_default_font.advance) / 2u
+                       : draw->x + 4u;
+    int16_t y = draw->y + (draw->h - graphics_default_font.height) / 2u;
+    graphics_text(&canvas, &graphics_default_font, (struct graphics_point){x, y}, text, count,
+                  draw->color & 15u);
+    if (draw->kind & DESKTOP_MNEMONIC && draw->h > graphics_default_font.height) {
+        unsigned position = text[length] - 32u;
+        if (position < count) {
+            rect = (struct video_rect){x + position * graphics_default_font.advance,
+                                       y + graphics_default_font.height, 5, 1};
+            graphics_fill(&canvas, &rect, draw->color & 15u);
+        }
+    }
+}
+
 void client_paint(unsigned slot, struct graphics_canvas canvas, struct video_rect body) {
     struct video_rect clip;
     if (!intersect(canvas.clip, body, &clip))
@@ -333,10 +389,11 @@ void client_paint(unsigned slot, struct graphics_canvas canvas, struct video_rec
         if (draw->kind == DESKTOP_FILL) {
             rect = (struct video_rect){draw->x, draw->y, draw->w, draw->h};
             graphics_fill(&canvas, &rect, draw->color);
-        } else {
+        } else if (draw->kind == DESKTOP_LABEL) {
             graphics_text(&canvas, &graphics_default_font,
                           (struct graphics_point){draw->x, draw->y}, frame->text + draw->offset,
                           draw->length, draw->color);
-        }
+        } else
+            paint_caption(canvas, draw, frame->text + draw->offset);
     }
 }

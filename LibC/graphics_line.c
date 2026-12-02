@@ -44,7 +44,7 @@ static int raster_line(const struct line_axis *axis, uint16_t color) {
     if (start != axis->major) {
         uint16_t skipped = (uint16_t)(start - axis->major);
         uint32_t phase = (uint32_t)skipped * axis->rise + error;
-        uint16_t advance = graphics_divide_phase(phase, axis->length, &error);
+        uint16_t advance = divide_u32_u16(phase, axis->length, &error);
         minor += axis->step > 0 ? (int32_t)advance : -(int32_t)advance;
     }
 

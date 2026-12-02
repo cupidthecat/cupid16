@@ -1,0 +1,5 @@
+{
+  "assets": [
+    {"id": 1, "type": "string", "file": "options.txt"}
+  ]
+}

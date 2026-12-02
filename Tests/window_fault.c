@@ -2,7 +2,8 @@
  * @file window_fault.c
  * @brief Exercise window request rejection and intentional application failure.
  */
-#include <desktop.h>
+#include "../LibC/desktop_wire.h"
+
 #include <errno.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -21,6 +22,33 @@ static int paint(desktop_window_t window, const char *marker) {
     return desktop_present(window, &frame);
 }
 
+/**
+ * @brief Submit a marker using the original window SDK's wire layout.
+ * @param[in] window Open probe window.
+ * @return Nonzero when the original frame is accepted.
+ */
+static int paint_legacy(desktop_window_t window) {
+    struct {
+        uint8_t background, count, chars, reserved;
+        struct desktop_draw draws[8];
+        char text[96];
+    } frame = {15, 1, 11, 0, {{12, 12, 0, 0, DESKTOP_LABEL, 0, 0, 11}}, "Probe ready"};
+    const struct desk_packet packet = {DESK_PRESENT, window, 196};
+    if (sizeof frame != packet.bytes ||
+        write(STDOUT_FILENO, &packet, sizeof packet) != sizeof packet ||
+        write(STDOUT_FILENO, &frame, sizeof frame) != sizeof frame)
+        return 0;
+    struct desk_reply reply;
+    unsigned received = 0;
+    while (received < sizeof reply) {
+        int size = read(STDIN_FILENO, (char *)&reply + received, sizeof reply - received);
+        if (size <= 0)
+            return 0;
+        received += size;
+    }
+    return reply.result == 0;
+}
+
 /** @brief Open a probe and wait for either an abrupt exit or an unresponsive loop. */
 int main(void) {
     struct desktop_window_spec spec = {0, 242, 148, "Window Probe"};
@@ -34,7 +62,7 @@ int main(void) {
     const struct desktop_frame valid = {.background = 0};
     if (desktop_present(handle, &invalid) >= 0 || errno != EINVAL ||
         desktop_present(handle - 1, &valid) >= 0 || errno != EINVAL ||
-        terminate_child(getppid()) >= 0 || errno != ECHILD || paint(handle, "Probe ready") < 0)
+        terminate_child(getppid()) >= 0 || errno != ECHILD || !paint_legacy(handle))
         return 3;
     struct desktop_event event;
     while (desktop_next_event(&event) == 0) {

@@ -54,6 +54,20 @@ A primary press in the body captures the pointer until release. Coordinates can 
 
 `terminate_child` in `<sys/wait.h>` lets a parent end and collect one direct child. A different process's PID yields `ECHILD`.
 
+## Graphical controls and dialogs
+
+Include `<ui.h>` to build a form from a caller-owned array of `ui_control` descriptors. Give interactive controls stable IDs and initialize the form with an open desktop handle. Bind a writable buffer to each field and editor with `ui_bind_text`. Choice controls borrow their item arrays, and trees can update those arrays to remember which branches are folded. Radio controls that share a group ID are mutually exclusive.
+
+Feed the events from `desktop_next_event` into `ui_dispatch`. `UI_ACTIVATE` invokes a command and `UI_CHANGE` reports a change the toolkit already applied to the descriptor or bound data. Repaint after either result or `UI_REDRAW`. Handle `UI_CANCEL` by dismissing the form. An Escape event leaves the handle open for the caller to close, while a desktop close sets the form's handle to zero.
+
+Tab and Shift+Tab move focus in declaration order. Prefix a mnemonic letter with `&` to give the control an Alt shortcut, and write `&&` for a literal ampersand. Use the arrow keys to navigate lists, trees, tabs and ranges. Use Enter or Space to invoke a focused command. In a tree, Left and Right fold and expand branches. Disabled and hidden controls are skipped during navigation and hit testing.
+
+The layout measures captions in system-font cells. `UI_INLINE` places a control beside the preceding one when there is room. `UI_EXPAND` shares the row's unused space. Resize exposures recalculate geometry. Call `ui_layout` after replacing captions, setting visibility or changing the current definition. `ui_present` uses the same limit as a raw desktop frame, 16 draw commands and 144 label bytes. Keep forms within that budget by paging larger views or grouping related controls on tabs. An over-budget build returns `ENOSPC` and keeps the last frame.
+
+`ui_message_dialog`, `ui_file_dialog` and `ui_color_dialog` open a modal child of the supplied window and run its input loop. Results are one for acceptance, zero for cancellation and negative on error. The file and color pickers update their output only on acceptance. File picking supports an existing file for Open and an existing file or a new filename for Save. The caller owns the actual file open, write or replacement.
+
+Build `examples/controls` with `make`. Install `deskcontrols` in `/bin`, `window-widgets` in `/usr/share/apps`, and `controls.c16r` in `/usr/share`. Open **Controls** from the Applications menu. Its four tabs demonstrate commands, editing, lists and trees, ranges, and dialogs. The German button loads a longer caption from the string bundle and reflows the form.
+
 ## Clipboard and drop targets
 
 Include `<sys/clipboard.h>` to publish or read one item of up to 2,048 bytes. Publish with `clipboard_write` and a zero revision to replace the previous snapshot. The kernel keeps its own copy in movable conventional memory. The publishing process can reuse its buffer or exit. The data persists until the next replacement, an explicit clear, or reboot.
