@@ -45,8 +45,8 @@ static unsigned fail_write;
  * @param[out] destination Buffer for 512 bytes.
  * @return Nonzero if all 512 bytes were read.
  */
-static uint16_t read_sector(uint16_t sector, void *destination)
-{
+static uint16_t read_sector(void *device, uint16_t sector, void *destination) {
+    (void)device;
     ++reads;
     return sector != failed_sector && fseek(disk, (long)sector * 512L, SEEK_SET) == 0 &&
            fread(destination, 1, 512, disk) == 512;
@@ -59,8 +59,8 @@ static uint16_t read_sector(uint16_t sector, void *destination)
  * @param[in] source Source of 512 bytes.
  * @return Nonzero if all 512 bytes were written.
  */
-static uint16_t write_sector(uint16_t sector, const void *source)
-{
+static uint16_t write_sector(void *device, uint16_t sector, const void *source) {
+    (void)device;
     ++writes;
     return writes != fail_write && fseek(disk, (long)sector * 512L, SEEK_SET) == 0 &&
            fwrite(source, 1, 512, disk) == 512;
@@ -89,7 +89,7 @@ static void copy_fixture(void)
  */
 static void open_writable(void)
 {
-    assert(minix_mount(&volume, 2880, read_sector, write_sector) == MINIX_OK);
+    assert(minix_mount(&volume, 2880, 0, read_sector, write_sector) == MINIX_OK);
 }
 
 /**
@@ -123,7 +123,7 @@ static void expect_free_zone(uint16_t zone)
     uint16_t bit = zone - volume.first_data + 1u;
     uint8_t map[512];
 
-    assert(read_sector(volume.zone_map * 2 + bit / 4096u, map));
+    assert(read_sector(0, volume.zone_map * 2 + bit / 4096u, map));
     assert((map[(bit / 8u) % sizeof map] & (1u << (bit % 8u))) == 0);
 }
 
@@ -229,7 +229,7 @@ static void check_write_refusals(void)
     uint8_t full[1024];
 
     copy_fixture();
-    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(minix_mount(&volume, 2880, 0, read_sector, 0) == MINIX_OK);
     assert(minix_lookup(&volume, "/etc", &directory) == MINIX_OK);
     assert(minix_append(&volume, &directory, "empty", &byte, 1) == MINIX_READ_ONLY);
     open_writable();
@@ -400,7 +400,7 @@ static void check_directory_reads(void)
     unsigned index;
 
     disk = fixture;
-    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(minix_mount(&volume, 2880, 0, read_sector, 0) == MINIX_OK);
     assert(minix_lookup(&volume, "/full", &directory) == MINIX_OK);
     before = reads;
     for (index = 0; index < 32; ++index) {
@@ -425,7 +425,7 @@ static void check_descriptors(void)
     uint8_t bytes[16];
 
     disk = fixture;
-    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(minix_mount(&volume, 2880, 0, read_sector, 0) == MINIX_OK);
     assert(vfs_open(&table, "/etc/welcome", &first) == VFS_UNMOUNTED);
     assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
     assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_BUSY);
@@ -643,7 +643,7 @@ static void check_unlink(void) {
     unsigned index;
 
     disk = fixture;
-    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(minix_mount(&volume, 2880, 0, read_sector, 0) == MINIX_OK);
     assert(vfs_mount(&first, &minix_vfs_driver, &volume) == VFS_OK);
     assert(vfs_unlink(&first, 0, name) == VFS_READ_ONLY);
     assert(vfs_unmount(&first) == VFS_OK);
@@ -767,7 +767,7 @@ static void check_hard_link(void) {
     uint16_t fd, cwd = 0;
 
     disk = fixture;
-    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(minix_mount(&volume, 2880, 0, read_sector, 0) == MINIX_OK);
     assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
     assert(vfs_link(&table, 0, source, alias) == VFS_READ_ONLY);
     assert(vfs_unmount(&table) == VFS_OK);
@@ -915,7 +915,7 @@ static void check_symbolic_links(void) {
     unsigned before;
 
     copy_fixture();
-    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(minix_mount(&volume, 2880, 0, read_sector, 0) == MINIX_OK);
     assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
     assert(vfs_symlink(&table, 0, "anything", reader) == VFS_READ_ONLY);
     assert(vfs_readlink(&table, 0, "/etc/parent-link", &target, &count) == VFS_OK);
@@ -1045,7 +1045,7 @@ static void check_file_renames(void) {
     unsigned before;
 
     copy_fixture();
-    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(minix_mount(&volume, 2880, 0, read_sector, 0) == MINIX_OK);
     assert(vfs_mount(&table, &minix_vfs_driver, &volume) == VFS_OK);
     assert(vfs_rename(&table, 0, "/etc/welcome", "/else-name", 0) == VFS_READ_ONLY);
     assert(vfs_unmount(&table) == VFS_OK);
@@ -1270,7 +1270,7 @@ int main(int argc, char **argv)
     fixture = fopen(argv[1], "rb");
     assert(fixture != NULL);
     disk = fixture;
-    assert(minix_mount(&volume, 2880, read_sector, 0) == MINIX_OK);
+    assert(minix_mount(&volume, 2880, 0, read_sector, 0) == MINIX_OK);
     assert(minix_lookup(&volume, "/etc/sparse", &inode) == MINIX_OK);
     expect_bytes(&inode, 0, "direct", 6, 1024);
     before = reads;

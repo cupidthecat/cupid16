@@ -48,19 +48,21 @@ enum minix_status {
 /**
  * @brief Read one 512-byte logical sector.
  *
+ * @param[in] device Context supplied when mounting the volume.
  * @param[in] sector Zero-based device sector number.
  * @param[out] destination Buffer with room for 512 bytes.
  * @return Nonzero on a complete transfer, zero on failure.
  */
-typedef uint16_t (*minix_sector_reader)(uint16_t sector, void *destination);
+typedef uint16_t (*minix_sector_reader)(void *device, uint16_t sector, void *destination);
 /**
  * @brief Write one 512-byte logical sector.
  *
+ * @param[in] device Context supplied when mounting the volume.
  * @param[in] sector Zero-based device sector number.
  * @param[in] source Buffer containing 512 bytes.
  * @return Nonzero on a complete transfer, zero on failure.
  */
-typedef uint16_t (*minix_sector_writer)(uint16_t sector, const void *source);
+typedef uint16_t (*minix_sector_writer)(void *device, uint16_t sector, const void *source);
 
 /**
  * @brief Host representation of a decoded MINIX V1 disk inode.
@@ -97,6 +99,7 @@ struct minix_reference {
  * @brief Mounted volume geometry with separate data and bitmap caches.
  */
 struct minix_volume {
+    void *device;                     ///< Context for sector transfers.
     minix_sector_reader read_sector;  ///< Reads one 512-byte sector.
     minix_sector_writer write_sector; ///< Optional writer for one 512-byte sector.
     int16_t (*clock)(int32_t *seconds); ///< Optional UTC clock, returning zero on success.
@@ -125,6 +128,13 @@ struct minix_volume {
 extern const struct vfs_driver minix_vfs_driver;
 
 /**
+ * @brief Translate a MINIX driver status to the corresponding VFS status.
+ * @param[in] status Outcome reported by the MINIX driver.
+ * @return VFS result suitable for callers outside the driver.
+ */
+enum vfs_status vfs_status_from_minix(enum minix_status status);
+
+/**
  * @brief Validate and open a MINIX V1 volume with 30-byte names and 1 KiB
  * zones.
  *
@@ -132,13 +142,14 @@ extern const struct vfs_driver minix_vfs_driver;
  *
  * @param[out] volume Caller-owned volume state and sector cache.
  * @param[in] sectors Device capacity in 512-byte sectors.
+ * @param[in] device Context supplied to each transfer callback.
  * @param[in] read_sector Callback for one sector. Nonzero signals success.
  * @param[in] write_sector Optional single-sector write callback. Null selects
  *     read-only access.
  * @return MINIX_OK on success or a mount error. Use the volume only after
  *     success.
  */
-enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
+enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors, void *device,
                               minix_sector_reader read_sector, minix_sector_writer write_sector);
 
 /**

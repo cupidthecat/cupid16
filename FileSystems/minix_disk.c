@@ -74,8 +74,8 @@ static enum minix_status load_block(struct minix_volume *volume, uint16_t block)
     }
     if (block != volume->cached) {
         volume->cached = UINT16_MAX;
-        if (!volume->read_sector(block * 2u, volume->buffer) ||
-            !volume->read_sector(block * 2u + 1u, volume->buffer + SECTOR_BYTES)) {
+        if (!volume->read_sector(volume->device, block * 2u, volume->buffer) ||
+            !volume->read_sector(volume->device, block * 2u + 1u, volume->buffer + SECTOR_BYTES)) {
             return MINIX_IO;
         }
         volume->cached = block;
@@ -83,7 +83,7 @@ static enum minix_status load_block(struct minix_volume *volume, uint16_t block)
     return MINIX_OK;
 }
 
-enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
+enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors, void *device,
                               minix_sector_reader read_sector, minix_sector_writer write_sector) {
     const uint8_t *super = volume->buffer;
     uint16_t imap;
@@ -94,6 +94,7 @@ enum minix_status minix_mount(struct minix_volume *volume, uint16_t sectors,
 
     volume->device_blocks = sectors / 2u;
     volume->clock = 0;
+    volume->device = device;
     volume->read_sector = read_sector;
     volume->write_sector = write_sector;
     volume->cached = UINT16_MAX;
@@ -144,7 +145,7 @@ enum minix_status minix_check_bit(struct minix_volume *volume, uint16_t map, uin
     }
     if (sector != volume->cached_bitmap_sector) {
         volume->cached_bitmap_sector = UINT16_MAX;
-        if (!volume->read_sector(sector, volume->bitmap)) {
+        if (!volume->read_sector(volume->device, sector, volume->bitmap)) {
             return MINIX_IO;
         }
         volume->cached_bitmap_sector = sector;
@@ -393,7 +394,7 @@ enum minix_status minix_flush_sector(struct minix_volume *volume, uint16_t block
     if (sector == volume->cached_bitmap_sector) {
         volume->cached_bitmap_sector = UINT16_MAX;
     }
-    if (!volume->write_sector(sector, volume->buffer + in_block * SECTOR_BYTES)) {
+    if (!volume->write_sector(volume->device, sector, volume->buffer + in_block * SECTOR_BYTES)) {
         volume->cached = UINT16_MAX;
         return MINIX_IO;
     }

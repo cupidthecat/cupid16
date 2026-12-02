@@ -608,12 +608,14 @@ static enum minix_status create_directory(struct minix_volume *volume, uint16_t 
  * @brief Add a directory entry for an allocated non-directory inode.
  *
  * @param[in,out] volume Mounted filesystem and its scratch buffer.
- * @param[in] cwd Starting directory for relative paths.
+ * @param[in] source_dir Starting directory for the source path.
  * @param[in] source Existing path to resolve through symbolic links.
+ * @param[in] destination_dir Starting directory for the destination path.
  * @param[in] destination New pathname.
  * @return MINIX_OK on success, or the first lookup, validation or write error.
  */
-static enum minix_status create_link(struct minix_volume *volume, uint16_t cwd, const char *source,
+static enum minix_status create_link(struct minix_volume *volume, uint16_t source_dir,
+                                     const char *source, uint16_t destination_dir,
                                      const char *destination) {
     struct minix_inode parent, target;
     struct minix_path_buffer buffer;
@@ -621,7 +623,7 @@ static enum minix_status create_link(struct minix_volume *volume, uint16_t cwd, 
     uint32_t slot;
     uint16_t existing, bit = 0;
     enum minix_status status =
-        minix_resolve_path(volume, cwd, source, &target, LOOKUP_FOLLOW, &buffer);
+        minix_resolve_path(volume, source_dir, source, &target, LOOKUP_FOLLOW, &buffer);
 
     if (status != MINIX_OK) {
         return status;
@@ -632,7 +634,8 @@ static enum minix_status create_link(struct minix_volume *volume, uint16_t cwd, 
     if (target.links >= LINK_MAX) {
         return MINIX_TOO_MANY_LINKS;
     }
-    status = minix_resolve_path(volume, cwd, destination, &parent, LOOKUP_PARENT, &buffer);
+    status =
+        minix_resolve_path(volume, destination_dir, destination, &parent, LOOKUP_PARENT, &buffer);
     if (status != MINIX_OK) {
         return status;
     }
@@ -1087,16 +1090,18 @@ static enum minix_status plan_directory_move(struct minix_volume *volume,
  * @brief Move a name and retire any inode it replaces.
  *
  * @param[in,out] volume Mounted volume and its caches.
- * @param[in] cwd Starting directory for relative pathnames.
+ * @param[in] source_dir Starting directory for the source path.
  * @param[in] old_path NUL-terminated source pathname.
+ * @param[in] destination_dir Starting directory for the destination path.
  * @param[in] new_path NUL-terminated destination pathname.
  * @param[in] replace Nonzero to allow replacing a compatible destination.
  * @param[in] in_use Callback for directory references.
  * @param[in] context Opaque argument for the reference callback.
  * @return MINIX_OK or the first validation or write error.
  */
-static enum minix_status rename_inode(struct minix_volume *volume, uint16_t cwd,
-                                      const char *old_path, const char *new_path, int replace,
+static enum minix_status rename_inode(struct minix_volume *volume, uint16_t source_dir,
+                                      const char *old_path, uint16_t destination_dir,
+                                      const char *new_path, int replace,
                                       int (*in_use)(const void *context, uint16_t inode),
                                       const void *context) {
     const struct minix_name dot_dot = {"..", 2};
@@ -1105,12 +1110,12 @@ static enum minix_status rename_inode(struct minix_volume *volume, uint16_t cwd,
     struct entry_plan entry;
     int directory, cross, replacing;
     uint16_t dot_zone = 0, bit = 0;
-    enum minix_status status = lookup_rename_entry(volume, cwd, old_path, &source, &buffer);
+    enum minix_status status = lookup_rename_entry(volume, source_dir, old_path, &source, &buffer);
 
     if (status != MINIX_OK || source.inode.number == 0) {
         return status == MINIX_OK ? MINIX_MISSING : status;
     }
-    status = lookup_rename_entry(volume, cwd, new_path, &target, &buffer);
+    status = lookup_rename_entry(volume, destination_dir, new_path, &target, &buffer);
     if (status != MINIX_OK) {
         return status;
     }
@@ -1133,7 +1138,8 @@ static enum minix_status rename_inode(struct minix_volume *volume, uint16_t cwd,
         if (target.parent.links <= 2) {
             return MINIX_CORRUPT;
         }
-        if (target.inode.number == cwd || in_use(context, target.inode.number)) {
+        if (target.inode.number == source_dir || target.inode.number == destination_dir ||
+            in_use(context, target.inode.number)) {
             return MINIX_BUSY;
         }
         status = empty_directory(volume, &target.inode, target.parent.number);
@@ -1204,7 +1210,7 @@ static enum minix_status rename_inode(struct minix_volume *volume, uint16_t cwd,
  * @param[in] status Driver status to translate.
  * @return Corresponding VFS status.
  */
-static enum vfs_status vfs_status_from_minix(enum minix_status status) {
+enum vfs_status vfs_status_from_minix(enum minix_status status) {
     switch (status) {
         case MINIX_OK:
             return VFS_OK;
@@ -1708,14 +1714,16 @@ static enum vfs_status delete_file(void *context, uint16_t cwd, const char *path
  * @brief Create a hard link through the VFS interface.
  *
  * @param[in,out] context Mounted MINIX volume.
- * @param[in] cwd Starting directory for relative paths.
+ * @param[in] source_dir Starting directory for the source path.
  * @param[in] source Path to resolve.
+ * @param[in] destination_dir Starting directory for the destination path.
  * @param[in] destination Path to create.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status add_link(void *context, uint16_t cwd, const char *source,
-                                const char *destination) {
-    return vfs_status_from_minix(create_link(context, cwd, source, destination));
+static enum vfs_status add_link(void *context, uint16_t source_dir, const char *source,
+                                uint16_t destination_dir, const char *destination) {
+    return vfs_status_from_minix(
+        create_link(context, source_dir, source, destination_dir, destination));
 }
 
 /**
@@ -1789,20 +1797,21 @@ static enum vfs_status read_symbolic_link(void *context, uint16_t cwd, const cha
  * @brief Move or replace a name through the mounted MINIX volume.
  *
  * @param[in,out] context Mounted MINIX volume.
- * @param[in] cwd Starting directory for relative pathnames.
+ * @param[in] source_dir Starting directory for the source path.
  * @param[in] source NUL-terminated source pathname.
+ * @param[in] destination_dir Starting directory for the destination path.
  * @param[in] destination NUL-terminated destination pathname.
  * @param[in] replace Nonzero to allow replacing a compatible destination.
  * @param[in] in_use Callback for checking open or working directories.
  * @param[in] check Opaque argument for the reference callback.
  * @return VFS_OK or a translated filesystem error.
  */
-static enum vfs_status move_name(void *context, uint16_t cwd, const char *source,
-                                 const char *destination, int replace,
+static enum vfs_status move_name(void *context, uint16_t source_dir, const char *source,
+                                 uint16_t destination_dir, const char *destination, int replace,
                                  int (*in_use)(const void *context, uint16_t inode),
                                  const void *check) {
-    return vfs_status_from_minix(
-        rename_inode(context, cwd, source, destination, replace, in_use, check));
+    return vfs_status_from_minix(rename_inode(context, source_dir, source, destination_dir,
+                                              destination, replace, in_use, check));
 }
 
 /**

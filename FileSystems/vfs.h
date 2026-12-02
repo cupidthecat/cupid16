@@ -95,13 +95,16 @@ struct vfs_metadata {
     uint16_t device;   ///< Device number stored in a special file.
 };
 
+struct vfs_table;
+
 /**
  * @brief Checks references outside the table performing a directory removal.
  *
+ * @param[in] mount Volume owning the directory.
  * @param[in] inode Directory inode on the mounted volume.
  * @return Nonzero while an outside reference is live.
  */
-typedef int (*vfs_inode_busy)(uint16_t inode);
+typedef int (*vfs_inode_busy)(const struct vfs_table *mount, uint16_t inode);
 
 /**
  * @brief Filesystem operations used by open descriptions and path lookups.
@@ -245,13 +248,14 @@ struct vfs_driver {
      * @brief Give an existing inode another name on this volume.
      *
      * @param[in,out] volume Driver-specific mount context.
-     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] source_dir Directory for relative source paths, or zero for the root.
      * @param[in] source NUL-terminated existing pathname.
+     * @param[in] destination_dir Directory for relative destination paths.
      * @param[in] destination NUL-terminated new pathname.
      * @return VFS_OK or an error resolving or creating the link.
      */
-    enum vfs_status (*link)(void *volume, uint16_t cwd, const char *source,
-                            const char *destination);
+    enum vfs_status (*link)(void *volume, uint16_t source_dir, const char *source,
+                            uint16_t destination_dir, const char *destination);
 
     /**
      * @brief Create a symbolic link containing the supplied target text.
@@ -281,16 +285,17 @@ struct vfs_driver {
      * @brief Move an entry within the mounted volume.
      *
      * @param[in,out] volume Driver-specific mount context.
-     * @param[in] cwd Working directory inode, or zero for the root.
+     * @param[in] source_dir Directory for relative source paths, or zero for the root.
      * @param[in] source NUL-terminated old pathname.
+     * @param[in] destination_dir Directory for relative destination paths.
      * @param[in] destination NUL-terminated new pathname.
      * @param[in] replace Nonzero to allow replacing a compatible destination.
      * @param[in] in_use Callback for directory references.
      * @param[in] context Opaque argument forwarded to the callback.
      * @return VFS_OK or a move error.
      */
-    enum vfs_status (*rename)(void *volume, uint16_t cwd, const char *source,
-                              const char *destination, int replace,
+    enum vfs_status (*rename)(void *volume, uint16_t source_dir, const char *source,
+                              uint16_t destination_dir, const char *destination, int replace,
                               int (*in_use)(const void *context, uint16_t inode),
                               const void *context);
     /**
@@ -309,6 +314,7 @@ struct vfs_driver {
  * @brief Open file description owned by a VFS table slot.
  */
 struct vfs_descriptor {
+    const struct vfs_table *mount; ///< Volume owning the open inode.
     uint32_t position; ///< Next byte to read or write.
     uint16_t number;   ///< Inode number on the mounted volume.
     uint16_t flags;    ///< Access and append flags.
@@ -335,7 +341,7 @@ struct vfs_table {
 enum vfs_status vfs_mount(struct vfs_table *table, const struct vfs_driver *driver, void *volume);
 
 /**
- * @brief Detach a volume after its last descriptor closes.
+ * @brief Detach a volume after the caller releases its open references.
  *
  * @param[in,out] table Table to detach.
  * @retval VFS_OK The volume was detached.
@@ -380,6 +386,28 @@ enum vfs_status vfs_open_mode(struct vfs_table *table, const char *path, uint16_
  */
 enum vfs_status vfs_open_at(struct vfs_table *table, uint16_t cwd, const char *path,
                             uint16_t flags, uint16_t mode, uint16_t *descriptor);
+
+/**
+ * @brief Open a file on the supplied mount using a free description in storage.
+ * @param[in,out] storage Table that owns the description slot.
+ * @param[in] mount Attached volume kept alive until the description closes.
+ * @param[in] cwd Starting inode for relative paths.
+ * @param[in] path Pathname on that volume.
+ * @param[in] flags Access mode and open flags.
+ * @param[in] mode Permissions for a newly created file.
+ * @param[out] descriptor Slot index in storage on success.
+ * @return VFS_OK or the open error.
+ */
+enum vfs_status vfs_open_on(struct vfs_table *storage, const struct vfs_table *mount, uint16_t cwd,
+                            const char *path, uint16_t flags, uint16_t mode, uint16_t *descriptor);
+
+/**
+ * @brief Read the mounted volume associated with an open description.
+ * @param[in] table Table owning the description.
+ * @param[in] descriptor Slot index.
+ * @return Borrowed volume, or null if the description is closed.
+ */
+const struct vfs_table *vfs_descriptor_mount(struct vfs_table *table, uint16_t descriptor);
 
 /**
  * @brief Resolve a directory and update the caller's working inode.
@@ -461,6 +489,21 @@ enum vfs_status vfs_rename_noreplace(struct vfs_table *table, uint16_t cwd, cons
                                      const char *destination);
 
 /**
+ * @brief Move a name with separate directory anchors on one volume.
+ * @param[in,out] table Attached filesystem.
+ * @param[in] source_dir Starting directory for source.
+ * @param[in] source Existing pathname.
+ * @param[in] destination_dir Starting directory for destination.
+ * @param[in] destination New pathname.
+ * @param[in] replace Nonzero to allow replacing an occupied name.
+ * @param[in] busy Optional external directory reference check.
+ * @return VFS_OK or a lookup, reference or write error.
+ */
+enum vfs_status vfs_rename_at(struct vfs_table *table, uint16_t source_dir, const char *source,
+                              uint16_t destination_dir, const char *destination, int replace,
+                              vfs_inode_busy busy);
+
+/**
  * @brief Set a file or directory's modification time.
  *
  * @param[in,out] table Descriptor table for the mount.
@@ -495,6 +538,18 @@ enum vfs_status vfs_link(struct vfs_table *table, uint16_t cwd, const char *sour
                          const char *destination);
 
 /**
+ * @brief Create a hard link with separate directory anchors on one volume.
+ * @param[in,out] table Attached filesystem.
+ * @param[in] source_dir Starting directory for source.
+ * @param[in] source Existing pathname.
+ * @param[in] destination_dir Starting directory for destination.
+ * @param[in] destination New pathname.
+ * @return VFS_OK or a lookup or write error.
+ */
+enum vfs_status vfs_link_at(struct vfs_table *table, uint16_t source_dir, const char *source,
+                            uint16_t destination_dir, const char *destination);
+
+/**
  * @brief Create a symbolic link at an unused pathname.
  *
  * @param[in,out] table Mounted filesystem.
@@ -527,6 +582,15 @@ enum vfs_status vfs_readlink(struct vfs_table *table, uint16_t cwd, const char *
  * @return Nonzero while at least one description holds the inode.
  */
 int vfs_is_open(const struct vfs_table *table, uint16_t inode);
+
+/**
+ * @brief Check references to a specified volume in a table of descriptions.
+ * @param[in] storage Table that owns the description slots.
+ * @param[in] mount Volume those descriptions must refer to.
+ * @param[in] inode Inode number to check, or zero for any inode on the volume.
+ * @return Nonzero while at least one matching description is open.
+ */
+int vfs_is_open_on(const struct vfs_table *storage, const struct vfs_table *mount, uint16_t inode);
 
 /**
  * @brief Read metadata after following the final symbolic link.

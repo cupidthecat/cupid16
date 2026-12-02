@@ -50,6 +50,30 @@ extern void console_file_number(uint16_t value);
  * @brief MINIX caches and mount geometry for the selected volume.
  */
 static struct minix_volume volume;
+
+/**
+ * @brief Read a sector on the boot-selected volume.
+ * @param[in] device Unused context for the BIOS-selected root.
+ * @param[in] sector Sector relative to the volume.
+ * @param[out] destination Space for one 512-byte sector.
+ * @return Nonzero on a complete transfer.
+ */
+static uint16_t read_root_sector(void *device, uint16_t sector, void *destination) {
+    (void)device;
+    return disk_read(sector, destination);
+}
+
+/**
+ * @brief Write a sector on the boot-selected volume.
+ * @param[in] device Unused context for the BIOS-selected root.
+ * @param[in] sector Sector relative to the volume.
+ * @param[in] source One 512-byte sector.
+ * @return Nonzero on a complete transfer.
+ */
+static uint16_t write_root_sector(void *device, uint16_t sector, const void *source) {
+    (void)device;
+    return disk_write(sector, source);
+}
 /**
  * @brief Monitor's open file descriptions on the mounted volume.
  */
@@ -231,8 +255,8 @@ static void report_vfs_status(enum vfs_status status)
  */
 static enum minix_status mount_data(uint16_t writable)
 {
-    enum minix_status status = minix_mount(&volume, volume_sectors, disk_read,
-                                          writable ? disk_write : 0);
+    enum minix_status status =
+        minix_mount(&volume, volume_sectors, 0, read_root_sector, writable ? write_root_sector : 0);
     volume.clock = rtc_time;
 
     if (status == MINIX_OK) {
@@ -328,7 +352,7 @@ void filesystem_append(char *arguments)
         return;
     }
     *separator = 0;
-    status = minix_mount(&volume, volume_sectors, disk_read, disk_write);
+    status = minix_mount(&volume, volume_sectors, 0, read_root_sector, write_root_sector);
     volume.clock = rtc_time;
     if (status == MINIX_OK) {
         status = minix_lookup(&volume, separator == arguments ? "/" : arguments, &directory);

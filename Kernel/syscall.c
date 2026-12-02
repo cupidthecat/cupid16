@@ -6,6 +6,7 @@
 
 #include "syscall.h"
 #include "../LibC/include/fcntl.h"
+#include "../LibC/include/sys/mount.h"
 #include "Input/Mouse/mouse.h"
 #include "exec.h"
 #include "power.h"
@@ -63,6 +64,8 @@
  * @brief The requested new name already exists.
  */
 #define EEXIST 17
+/** @brief The operation would move a name between filesystem volumes. */
+#define EXDEV 18
 /**
  * @brief A pathname component or descriptor must name a directory.
  */
@@ -138,10 +141,6 @@
  * @brief FIFO mode reported for a pipe descriptor.
  */
 #define MODE_PIPE 0010600u
-/**
- * @brief Device identifier reported for inodes on the data volume.
- */
-#define DATA_VOLUME_ID 1u
 /**
  * @brief Size of the packed native stat record in bytes.
  */
@@ -246,11 +245,8 @@ static void release_media(void) {
 }
 
 void syscall_begin(const struct vfs_table *mount, uint8_t *scratch, uint16_t safe) {
-    unsigned index;
-
-    for (index = 0; index < PROCESS_LIMIT; ++index) {
-        vfs_mount(&files[index], mount->driver, mount->volume);
-    }
+    vfs_mount(&files[0], mount->driver, mount->volume);
+    mount_set_root(&files[0]);
     syscall_active->descriptors[0].kind = FD_INPUT;
     syscall_active->descriptors[1].kind = FD_OUTPUT;
     syscall_active->descriptors[2].kind = FD_OUTPUT;
@@ -354,11 +350,7 @@ void syscall_close_all(void)
 
 void syscall_end(void)
 {
-    unsigned index;
-
-    for (index = 0; index < PROCESS_LIMIT; ++index) {
-        vfs_unmount(&files[index]);
-    }
+    vfs_unmount(&files[0]);
     transfer = 0;
     safe_session = 0;
 }
@@ -640,6 +632,30 @@ static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
 }
 
 /**
+ * @brief Obtain a driver-local path and check that its volume is still accessible.
+ * @param[in] cwd Directory anchor for relative names.
+ * @param[in] path NUL-terminated pathname in the native namespace.
+ * @param[in] lookup Handling of a final link or mount point.
+ * @param[out] route Driver, start directory and path on success.
+ * @return The path resolution or media status.
+ */
+static enum vfs_status route_path(struct mount_location cwd, const char *path,
+                                  enum mount_lookup lookup, struct mount_path *route) {
+    enum vfs_status status = mount_resolve(cwd, path, lookup, route);
+    return status == VFS_OK ? mount_ready(route->start.volume) : status;
+}
+
+/**
+ * @brief Identify the volume that owns an open file description.
+ * @param[in] file Binding of a native file or directory descriptor.
+ * @return Native volume slot for the description.
+ */
+static uint16_t file_volume(const struct app_descriptor *file) {
+    return mount_number(vfs_descriptor_mount(&files[file->slot / VFS_DESCRIPTOR_COUNT],
+                                             file->slot % VFS_DESCRIPTOR_COUNT));
+}
+
+/**
  * @brief Open a pathname from the application segment and reserve a file
  * description.
  *
@@ -650,12 +666,13 @@ static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
  * @param[in] segment Caller's data segment.
  * @return New descriptor or a negative errno value.
  */
-static int16_t open_file(uint16_t cwd, uint16_t offset, uint16_t flags, uint16_t mode,
+static int16_t open_file(struct mount_location cwd, uint16_t offset, uint16_t flags, uint16_t mode,
                          uint16_t segment) {
     uint16_t slot;
     uint16_t table;
     uint16_t descriptor;
     struct app_descriptor *entries = syscall_active->descriptors;
+    struct mount_path route;
     const char *path;
     enum vfs_status status;
     int16_t result;
@@ -676,8 +693,16 @@ static int16_t open_file(uint16_t cwd, uint16_t offset, uint16_t flags, uint16_t
     if (descriptor >= APP_FD_COUNT) {
         return -EMFILE;
     }
+    status = route_path(cwd, path,
+                        (flags & (VFS_CREATE | VFS_EXCLUSIVE)) == (VFS_CREATE | VFS_EXCLUSIVE)
+                            ? MOUNT_NOFOLLOW
+                            : MOUNT_FOLLOW,
+                        &route);
+    if (status != VFS_OK)
+        return vfs_error(status);
     for (table = 0; table < PROCESS_LIMIT; ++table) {
-        status = vfs_open_at(&files[table], cwd, path, flags, mode, &slot);
+        status = vfs_open_on(&files[table], route.table, route.start.inode, route.path, flags, mode,
+                             &slot);
         if (status == VFS_OK) {
             slot += table * VFS_DESCRIPTOR_COUNT;
             file_refs[slot] = 1;
@@ -706,6 +731,7 @@ static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t len
 {
     struct vfs_table loader = {0};
     struct exec_image image;
+    struct mount_path route;
     const char *path;
     uint16_t descriptor;
     enum vfs_status opened;
@@ -718,8 +744,10 @@ static int16_t replace_program(uint16_t pathname, uint16_t startup, uint16_t len
     if (!user_range(segment, startup, length)) {
         return -EFAULT;
     }
-    vfs_mount(&loader, files[0].driver, files[0].volume);
-    opened = vfs_open_at(&loader, syscall_active->cwd, path, VFS_REGULAR, 0, &descriptor);
+    opened = route_path(syscall_active->cwd, path, MOUNT_FOLLOW, &route);
+    if (opened == VFS_OK)
+        opened = vfs_open_on(&loader, route.table, route.start.inode, route.path, VFS_REGULAR, 0,
+                             &descriptor);
     if (opened != VFS_OK) {
         return vfs_error(opened);
     }
@@ -762,25 +790,33 @@ static int16_t change_dir(uint16_t offset, uint16_t segment)
     if (result < 0) {
         return result;
     }
-    status = vfs_chdir(&files[0], &syscall_active->cwd, path);
+    struct mount_path route;
+    status = route_path(syscall_active->cwd, path, MOUNT_FOLLOW, &route);
+    if (status == VFS_OK) {
+        status = vfs_chdir(route.table, &route.start.inode, route.path);
+        if (status == VFS_OK)
+            syscall_active->cwd = route.start;
+    }
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
 /**
  * @brief Checks foreground references outside the table used for removal.
  *
- * @param[in] inode Directory inode on the foreground volume.
- * @return Nonzero if a live process uses or has opened the directory.
+ * @param[in] mount Volume table owning the inode.
+ * @param[in] inode Directory inode, or zero to check all references to the volume.
+ * @return Nonzero while there is a working directory, descriptor or child mount reference.
  */
-static int directory_busy(uint16_t inode)
-{
+static int directory_busy(const struct vfs_table *mount, uint16_t inode) {
     unsigned table;
+    uint16_t volume = mount_number(mount);
 
-    if (process_uses_directory(inode)) {
+    if (process_uses_directory(volume, inode) ||
+        mount_has_child((struct mount_location){volume, inode})) {
         return 1;
     }
-    for (table = 1; table < PROCESS_LIMIT; ++table) {
-        if (vfs_is_open(&files[table], inode)) {
+    for (table = 0; table < PROCESS_LIMIT; ++table) {
+        if (vfs_is_open_on(&files[table], mount, inode)) {
             return 1;
         }
     }
@@ -801,14 +837,21 @@ static int16_t mutate_directory(uint16_t offset, uint16_t mode, uint16_t segment
 {
     const char *path;
     int16_t result = copy_path(segment, offset, &path);
-    uint16_t cwd = syscall_active->cwd;
+    struct mount_path route;
     enum vfs_status status;
 
     if (result < 0) {
         return result;
     }
-    status = remove ? vfs_rmdir(&files[0], cwd, path, directory_busy) :
-                      vfs_mkdir(&files[0], cwd, path, mode);
+    status = route_path(syscall_active->cwd, path, MOUNT_ENTRY, &route);
+    if (status == VFS_OK) {
+        if (remove)
+            status = route.covered
+                         ? VFS_BUSY
+                         : vfs_rmdir(route.table, route.start.inode, route.path, directory_busy);
+        else
+            status = vfs_mkdir(route.table, route.start.inode, route.path, mode);
+    }
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -832,7 +875,8 @@ static int16_t move_or_link(uint16_t source, uint16_t destination, uint16_t segm
                             enum name_operation operation) {
     char existing[PATH_BYTES];
     const char *name;
-    uint16_t cwd = syscall_active->cwd;
+    struct mount_location cwd = syscall_active->cwd;
+    struct mount_path old, next;
     int16_t result = copy_path_into(segment, source, existing, sizeof existing);
     enum vfs_status status;
 
@@ -842,12 +886,20 @@ static int16_t move_or_link(uint16_t source, uint16_t destination, uint16_t segm
     if (result < 0) {
         return result;
     }
+    status = route_path(cwd, existing, operation == NAME_LINK ? MOUNT_FOLLOW : MOUNT_ENTRY, &old);
+    if (status == VFS_OK)
+        status = route_path(cwd, name, MOUNT_ENTRY, &next);
+    if (status != VFS_OK)
+        return vfs_error(status);
+    if (old.covered || (next.covered && operation != NAME_LINK))
+        return -EBUSY;
+    if (old.start.volume != next.start.volume)
+        return -EXDEV;
     if (operation == NAME_LINK)
-        status = vfs_link(&files[0], cwd, existing, name);
-    else if (operation == NAME_RENAME)
-        status = vfs_rename(&files[0], cwd, existing, name, directory_busy);
+        status = vfs_link_at(old.table, old.start.inode, old.path, next.start.inode, next.path);
     else
-        status = vfs_rename_noreplace(&files[0], cwd, existing, name);
+        status = vfs_rename_at(old.table, old.start.inode, old.path, next.start.inode, next.path,
+                               operation == NAME_RENAME, directory_busy);
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -871,7 +923,10 @@ static int16_t symlink_file(uint16_t target, uint16_t destination, uint16_t segm
     if (result < 0) {
         return result;
     }
-    status = vfs_symlink(&files[0], syscall_active->cwd, text, path);
+    struct mount_path route;
+    status = route_path(syscall_active->cwd, path, MOUNT_ENTRY, &route);
+    if (status == VFS_OK)
+        status = vfs_symlink(route.table, route.start.inode, text, route.path);
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -901,7 +956,10 @@ static int16_t read_link(uint16_t offset, uint16_t destination, uint16_t count, 
     if (result < 0) {
         return result;
     }
-    status = vfs_readlink(&files[0], syscall_active->cwd, path, &target, &length);
+    struct mount_path route;
+    status = route_path(syscall_active->cwd, path, MOUNT_NOFOLLOW, &route);
+    if (status == VFS_OK)
+        status = vfs_readlink(route.table, route.start.inode, route.path, &target, &length);
     if (status != VFS_OK) {
         return vfs_error(status);
     }
@@ -927,7 +985,10 @@ static int16_t unlink_file(uint16_t offset, uint16_t segment) {
     if (result < 0) {
         return result;
     }
-    status = vfs_unlink(&files[0], syscall_active->cwd, path);
+    struct mount_path route;
+    status = route_path(syscall_active->cwd, path, MOUNT_ENTRY, &route);
+    if (status == VFS_OK)
+        status = route.covered ? VFS_BUSY : vfs_unlink(route.table, route.start.inode, route.path);
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -969,8 +1030,8 @@ static int16_t return_metadata(uint16_t segment, uint16_t pointer, uint16_t volu
  * @param[in] follow Nonzero if symbolic links should be followed.
  * @return Zero on success or a negative errno value.
  */
-static int16_t stat_path(uint16_t cwd, uint16_t offset, uint16_t pointer, uint16_t segment,
-                         int follow) {
+static int16_t stat_path(struct mount_location cwd, uint16_t offset, uint16_t pointer,
+                         uint16_t segment, int follow) {
     struct vfs_metadata metadata;
     const char *path;
     int16_t result = copy_path(segment, offset, &path);
@@ -982,28 +1043,33 @@ static int16_t stat_path(uint16_t cwd, uint16_t offset, uint16_t pointer, uint16
     if (pointer == 0 || !user_range(segment, pointer, STAT_BYTES)) {
         return -EFAULT;
     }
-    status = follow ? vfs_stat(&files[0], cwd, path, &metadata)
-                    : vfs_lstat(&files[0], cwd, path, &metadata);
+    struct mount_path route;
+    status = route_path(cwd, path, follow ? MOUNT_FOLLOW : MOUNT_NOFOLLOW, &route);
+    if (status == VFS_OK)
+        status = follow ? vfs_stat(route.table, route.start.inode, route.path, &metadata)
+                        : vfs_lstat(route.table, route.start.inode, route.path, &metadata);
     if (status != VFS_OK) {
         return vfs_error(status);
     }
-    return return_metadata(segment, pointer, DATA_VOLUME_ID, &metadata);
+    return return_metadata(segment, pointer, route.start.volume + 1u, &metadata);
 }
 
 /**
  * @brief Use an open directory descriptor as the start of a lookup.
  * @param[in] number Application directory descriptor.
- * @param[out] cwd Directory inode on success.
+ * @param[out] cwd Directory volume and inode on success.
  * @return Zero on success or a negative errno value.
  */
-static int16_t directory_anchor(uint16_t number, uint16_t *cwd) {
+static int16_t directory_anchor(uint16_t number, struct mount_location *cwd) {
     const struct app_descriptor *file = find_file(number);
     if (!file)
         return -EBADF;
     if (file->kind != FD_FILE)
         return -ENOTDIR;
     enum vfs_status status = vfs_directory_anchor(&files[file->slot / VFS_DESCRIPTOR_COUNT],
-                                                  file->slot % VFS_DESCRIPTOR_COUNT, cwd);
+                                                  file->slot % VFS_DESCRIPTOR_COUNT, &cwd->inode);
+    if (status == VFS_OK)
+        cwd->volume = file_volume(file);
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -1028,10 +1094,13 @@ static int16_t stat_descriptor(uint16_t descriptor, uint16_t pointer, uint16_t s
         return -EFAULT;
     }
     if (file->kind == FD_FILE) {
-        status = vfs_fstat(&files[file->slot / VFS_DESCRIPTOR_COUNT],
-                           file->slot % VFS_DESCRIPTOR_COUNT, &metadata);
-        return status == VFS_OK ?
-               return_metadata(segment, pointer, DATA_VOLUME_ID, &metadata) : vfs_error(status);
+        uint16_t volume = file_volume(file);
+        status = mount_ready(volume);
+        if (status == VFS_OK)
+            status = vfs_fstat(&files[file->slot / VFS_DESCRIPTOR_COUNT],
+                               file->slot % VFS_DESCRIPTOR_COUNT, &metadata);
+        return status == VFS_OK ? return_metadata(segment, pointer, volume + 1u, &metadata)
+                                : vfs_error(status);
     }
     if (is_pipe(file)) {
         metadata.inode = 2u + file->slot;
@@ -1064,8 +1133,8 @@ static int16_t get_working_dir(uint16_t pointer, uint16_t size, uint16_t segment
     if (pointer == 0 || !user_range(segment, pointer, size)) {
         return -EFAULT;
     }
-    status = vfs_getcwd(&files[0], syscall_active->cwd, (char *)transfer,
-                        size < SCRATCH_BYTES ? size : SCRATCH_BYTES);
+    status = mount_getcwd(syscall_active->cwd, (char *)transfer,
+                          size < SCRATCH_BYTES ? size : SCRATCH_BYTES);
     if (status != VFS_OK) {
         return vfs_error(status);
     }
@@ -1105,8 +1174,10 @@ static int16_t read_directory(const struct app_descriptor *file, uint16_t pointe
     if (pointer == 0 || !user_range(segment, pointer, 12u + name_limit)) {
         return -EFAULT;
     }
-    status = vfs_next(&files[file->slot / VFS_DESCRIPTOR_COUNT],
-                      file->slot % VFS_DESCRIPTOR_COUNT, &entry);
+    status = mount_ready(file_volume(file));
+    if (status == VFS_OK)
+        status = vfs_next(&files[file->slot / VFS_DESCRIPTOR_COUNT],
+                          file->slot % VFS_DESCRIPTOR_COUNT, &entry);
     if (status != VFS_OK) {
         return status == VFS_END ? 0 : vfs_error(status);
     }
@@ -1187,6 +1258,9 @@ static int16_t read_descriptor(const struct app_descriptor *file, uint16_t offse
     if (file->kind == FD_PIPE_READ) {
         return transfer_pipe(file, offset, count, segment, frame);
     }
+    status = mount_ready(file_volume(file));
+    if (status != VFS_OK)
+        return vfs_error(status);
     while (total < count) {
         chunk = count - total;
         if (chunk > SCRATCH_BYTES) {
@@ -1239,6 +1313,11 @@ static int16_t write_file(const struct app_descriptor *file, uint16_t offset,
     }
     if (file->kind == FD_PIPE_WRITE) {
         return transfer_pipe(file, offset, count, segment, frame);
+    }
+    if (file->kind == FD_FILE) {
+        status = mount_ready(file_volume(file));
+        if (status != VFS_OK)
+            return vfs_error(status);
     }
     remaining = count;
     while (remaining != 0) {
@@ -1294,8 +1373,11 @@ static int16_t seek_file(const struct app_descriptor *file, uint16_t pointer,
         value = (value << 8) | bytes[index - 1u];
     }
     offset = value <= INT32_MAX ? (int32_t)value : -1 - (int32_t)(UINT32_MAX - value);
-    status = vfs_seek_bounded(&files[file->slot / VFS_DESCRIPTOR_COUNT], file->slot % VFS_DESCRIPTOR_COUNT,
-                              offset, origin, INT32_MAX, &position);
+    status = mount_ready(file_volume(file));
+    if (status == VFS_OK)
+        status = vfs_seek_bounded(&files[file->slot / VFS_DESCRIPTOR_COUNT],
+                                  file->slot % VFS_DESCRIPTOR_COUNT, offset, origin, INT32_MAX,
+                                  &position);
     if (status != VFS_OK) {
         return vfs_error(status);
     }
@@ -1332,7 +1414,10 @@ static int16_t change_file_time(uint16_t segment, uint16_t name, uint16_t times)
             return result;
         stamps[1] = (uint32_t)now;
     }
-    enum vfs_status status = vfs_set_mtime(&files[0], syscall_active->cwd, path, stamps[1]);
+    struct mount_path route;
+    enum vfs_status status = route_path(syscall_active->cwd, path, MOUNT_FOLLOW, &route);
+    if (status == VFS_OK)
+        status = vfs_set_mtime(route.table, route.start.inode, route.path, stamps[1]);
     return status == VFS_OK ? 0 : vfs_error(status);
 }
 
@@ -1371,9 +1456,84 @@ static int16_t read_clock(uint16_t segment, uint16_t tv, uint16_t tz) {
 static int16_t media_index(uint16_t drive) {
     if (drive != 1 && drive != 0x80 && drive != 0x81)
         return -EINVAL;
-    if (drive == boot_drive || drive == volume_drive)
+    if (drive == boot_drive || drive == volume_drive || mount_has_drive(drive))
         return -EBUSY;
     return drive == 1 ? 0 : drive - 0x7f;
+}
+
+/**
+ * @brief Attach an external filesystem at a directory in the native namespace.
+ * @param[in] source Offset of the external drive name in caller memory.
+ * @param[in] target Offset of the target pathname in caller memory.
+ * @param[in] flags Mount options from the native ABI.
+ * @param[in] segment Caller data segment.
+ * @return Zero on success or a negative errno value.
+ */
+static int16_t attach_volume(uint16_t source, uint16_t target, uint16_t flags, uint16_t segment) {
+    char device[6];
+    const char *path;
+    struct mount_path route;
+    struct vfs_metadata metadata;
+    uint16_t drive, partition;
+    enum vfs_status status;
+    int16_t result;
+
+    if (flags & ~MOUNT_READ_ONLY)
+        return -EINVAL;
+    if (safe_session && !(flags & MOUNT_READ_ONLY))
+        return -EROFS;
+    result = copy_path_into(segment, source, device, sizeof device);
+    if (result < 0)
+        return result;
+    if (!mount_device(device, &drive, &partition))
+        return -EINVAL;
+    result = media_index(drive);
+    if (result < 0)
+        return result;
+    if (media_owner[result])
+        return -EBUSY;
+    result = copy_path(segment, target, &path);
+    if (result < 0)
+        return result;
+    status = route_path(syscall_active->cwd, path, MOUNT_FOLLOW, &route);
+    if (status == VFS_OK)
+        status = vfs_stat(route.table, route.start.inode, route.path, &metadata);
+    if (status != VFS_OK)
+        return vfs_error(status);
+    if ((metadata.mode & 0170000u) != 0040000u)
+        return -ENOTDIR;
+    status =
+        mount_attach(drive, partition, (struct mount_location){route.start.volume, metadata.inode},
+                     flags & MOUNT_READ_ONLY);
+    return status == VFS_OK ? 0 : vfs_error(status);
+}
+
+/**
+ * @brief Release a mounted volume after all processes have left it.
+ * @param[in] target Offset of the mount point pathname in caller memory.
+ * @param[in] segment Caller data segment.
+ * @return Zero on success or a negative errno value.
+ */
+static int16_t detach_volume(uint16_t target, uint16_t segment) {
+    const char *path;
+    uint16_t volume, drive, partition;
+    enum vfs_status status;
+    int16_t result = copy_path(segment, target, &path);
+    if (result < 0)
+        return result;
+    if (mount_device(path, &drive, &partition)) {
+        volume = mount_by_device(drive, partition);
+        if (!volume)
+            return -EINVAL;
+    } else {
+        status = mount_find(syscall_active->cwd, path, &volume);
+        if (status != VFS_OK)
+            return vfs_error(status);
+    }
+    if (directory_busy(mount_table(volume), 0))
+        return -EBUSY;
+    status = mount_detach(volume);
+    return status == VFS_OK ? 0 : vfs_error(status);
 }
 
 /**
@@ -1678,13 +1838,17 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     }
     case 273:
     case 274: {
-        uint16_t cwd;
+        struct mount_location cwd;
         int16_t result = directory_anchor(bx, &cwd);
         if (result < 0)
             return result;
         return number == 273 ? open_file(cwd, cx, VFS_DIRECTORY, 0, ds)
                              : stat_path(cwd, cx, dx, ds, 0);
     }
+    case 275:
+        return attach_volume(bx, cx, dx, ds);
+    case 276:
+        return detach_volume(bx, ds);
     default:
         break;
     }

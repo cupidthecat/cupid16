@@ -47,6 +47,11 @@ static struct vfs_descriptor *file_at(struct vfs_table *table, uint16_t descript
     return &table->files[descriptor];
 }
 
+const struct vfs_table *vfs_descriptor_mount(struct vfs_table *table, uint16_t descriptor) {
+    const struct vfs_descriptor *file = file_at(table, descriptor);
+    return file ? file->mount : 0;
+}
+
 enum vfs_status vfs_open(struct vfs_table *table, const char *path, uint16_t *descriptor)
 {
     return vfs_open_at(table, 0, path, VFS_REGULAR, 0, descriptor);
@@ -58,21 +63,26 @@ enum vfs_status vfs_open_mode(struct vfs_table *table, const char *path, uint16_
     return vfs_open_at(table, 0, path, flags, mode, descriptor);
 }
 
-enum vfs_status vfs_open_at(struct vfs_table *table, uint16_t cwd, const char *path,
-                            uint16_t flags, uint16_t mode, uint16_t *descriptor)
-{
+enum vfs_status vfs_open_at(struct vfs_table *table, uint16_t cwd, const char *path, uint16_t flags,
+                            uint16_t mode, uint16_t *descriptor) {
+    return vfs_open_on(table, table, cwd, path, flags, mode, descriptor);
+}
+
+enum vfs_status vfs_open_on(struct vfs_table *storage, const struct vfs_table *mount, uint16_t cwd,
+                            const char *path, uint16_t flags, uint16_t mode, uint16_t *descriptor) {
     uint16_t index;
     struct vfs_descriptor *file;
     enum vfs_status status;
 
-    if (table->driver == 0) {
+    if (mount->driver == 0) {
         return VFS_UNMOUNTED;
     }
     for (index = 0; index < VFS_DESCRIPTOR_COUNT; ++index) {
-        if (!table->files[index].used) {
-            file = &table->files[index];
-            status = table->driver->open(table->volume, cwd, path, flags, mode, &file->number);
+        if (!storage->files[index].used) {
+            file = &storage->files[index];
+            status = mount->driver->open(mount->volume, cwd, path, flags, mode, &file->number);
             if (status == VFS_OK) {
+                file->mount = mount;
                 file->position = 0;
                 file->flags = flags;
                 file->used = 1;
@@ -143,7 +153,7 @@ static int directory_in_use(const void *context, uint16_t inode)
 {
     const struct directory_use *use = context;
 
-    return vfs_is_open(use->table, inode) || (use->busy != 0 && use->busy(inode));
+    return vfs_is_open(use->table, inode) || (use->busy != 0 && use->busy(use->table, inode));
 }
 
 enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *path, vfs_inode_busy busy)
@@ -159,46 +169,38 @@ enum vfs_status vfs_set_mtime(struct vfs_table *table, uint16_t cwd, const char 
     return table->driver ? table->driver->mtime(table->volume, cwd, path, seconds) : VFS_UNMOUNTED;
 }
 
-/**
- * @brief Apply the requested replacement policy within the mounted driver.
- *
- * @param[in,out] table Mounted filesystem and its local open descriptions.
- * @param[in] cwd Working directory inode, or zero for the root.
- * @param[in] source NUL-terminated old pathname.
- * @param[in] destination NUL-terminated new pathname.
- * @param[in] replace Nonzero to allow replacing a compatible destination.
- * @param[in] busy Optional check for directory references outside table.
- * @return VFS_OK or a move error.
- */
-static enum vfs_status rename_name(struct vfs_table *table, uint16_t cwd, const char *source,
-                                   const char *destination, int replace, vfs_inode_busy busy) {
+enum vfs_status vfs_rename_at(struct vfs_table *table, uint16_t source_dir, const char *source,
+                              uint16_t destination_dir, const char *destination, int replace,
+                              vfs_inode_busy busy) {
     const struct directory_use use = {table, busy};
 
     if (table->driver == 0) {
         return VFS_UNMOUNTED;
     }
     return table->driver->rename != 0
-               ? table->driver->rename(table->volume, cwd, source, destination, replace,
-                                       directory_in_use, &use)
+               ? table->driver->rename(table->volume, source_dir, source, destination_dir,
+                                       destination, replace, directory_in_use, &use)
                : VFS_READ_ONLY;
 }
 
 enum vfs_status vfs_rename(struct vfs_table *table, uint16_t cwd, const char *source,
                            const char *destination, vfs_inode_busy busy) {
-    return rename_name(table, cwd, source, destination, 1, busy);
+    return vfs_rename_at(table, cwd, source, cwd, destination, 1, busy);
 }
 
 enum vfs_status vfs_rename_noreplace(struct vfs_table *table, uint16_t cwd, const char *source,
                                      const char *destination) {
-    return rename_name(table, cwd, source, destination, 0, 0);
+    return vfs_rename_at(table, cwd, source, cwd, destination, 0, 0);
 }
 
-int vfs_is_open(const struct vfs_table *table, uint16_t inode)
-{
-    unsigned index;
+int vfs_is_open(const struct vfs_table *table, uint16_t inode) {
+    return inode && vfs_is_open_on(table, table, inode);
+}
 
-    for (index = 0; index < VFS_DESCRIPTOR_COUNT; ++index) {
-        if (table->files[index].used && table->files[index].number == inode) {
+int vfs_is_open_on(const struct vfs_table *storage, const struct vfs_table *mount, uint16_t inode) {
+    for (unsigned index = 0; index < VFS_DESCRIPTOR_COUNT; ++index) {
+        const struct vfs_descriptor *file = &storage->files[index];
+        if (file->used && file->mount == mount && (!inode || file->number == inode)) {
             return 1;
         }
     }
@@ -215,10 +217,16 @@ enum vfs_status vfs_unlink(struct vfs_table *table, uint16_t cwd, const char *pa
 
 enum vfs_status vfs_link(struct vfs_table *table, uint16_t cwd, const char *source,
                          const char *destination) {
+    return vfs_link_at(table, cwd, source, cwd, destination);
+}
+
+enum vfs_status vfs_link_at(struct vfs_table *table, uint16_t source_dir, const char *source,
+                            uint16_t destination_dir, const char *destination) {
     if (table->driver == 0) {
         return VFS_UNMOUNTED;
     }
-    return table->driver->link != 0 ? table->driver->link(table->volume, cwd, source, destination)
+    return table->driver->link != 0 ? table->driver->link(table->volume, source_dir, source,
+                                                          destination_dir, destination)
                                     : VFS_READ_ONLY;
 }
 
@@ -258,8 +266,8 @@ enum vfs_status vfs_fstat(struct vfs_table *table, uint16_t descriptor,
 {
     const struct vfs_descriptor *file = file_at(table, descriptor);
 
-    return file != 0 ?
-           table->driver->inode_info(table->volume, file->number, metadata) : VFS_BAD_DESCRIPTOR;
+    return file != 0 ? file->mount->driver->inode_info(file->mount->volume, file->number, metadata)
+                     : VFS_BAD_DESCRIPTOR;
 }
 
 enum vfs_status vfs_next(struct vfs_table *table, uint16_t descriptor, struct vfs_dirent *entry)
@@ -269,7 +277,7 @@ enum vfs_status vfs_next(struct vfs_table *table, uint16_t descriptor, struct vf
     if (file == 0 || (file->flags & VFS_ACCESS) == VFS_WRITE) {
         return VFS_BAD_DESCRIPTOR;
     }
-    return table->driver->next(table->volume, file->number, &file->position, entry);
+    return file->mount->driver->next(file->mount->volume, file->number, &file->position, entry);
 }
 
 int vfs_can_read(struct vfs_table *table, uint16_t descriptor)
@@ -300,8 +308,8 @@ enum vfs_status vfs_read(struct vfs_table *table, uint16_t descriptor, uint8_t *
         return VFS_BAD_DESCRIPTOR;
     }
     while (*count < requested) {
-        status = table->driver->read(table->volume, file->number, file->position,
-                                     &data, &chunk);
+        status = file->mount->driver->read(file->mount->volume, file->number, file->position, &data,
+                                           &chunk);
         if (status != VFS_OK) {
             return *count != 0 ? VFS_OK : status;
         }
@@ -331,8 +339,8 @@ enum vfs_status vfs_write(struct vfs_table *table, uint16_t descriptor,
     if (count == 0) {
         return VFS_OK;
     }
-    return table->driver->write(table->volume, file->number, &file->position,
-                                file->flags & VFS_APPEND, buffer, count);
+    return file->mount->driver->write(file->mount->volume, file->number, &file->position,
+                                      file->flags & VFS_APPEND, buffer, count);
 }
 
 enum vfs_status vfs_seek_bounded(struct vfs_table *table, uint16_t descriptor, int32_t offset,
@@ -354,7 +362,7 @@ enum vfs_status vfs_seek_bounded(struct vfs_table *table, uint16_t descriptor, i
         base = file->position;
         break;
     case VFS_FROM_END:
-        status = table->driver->size(table->volume, file->number, &base);
+        status = file->mount->driver->size(file->mount->volume, file->number, &base);
         if (status != VFS_OK) {
             return status;
         }
@@ -385,5 +393,7 @@ enum vfs_status vfs_close(struct vfs_table *table, uint16_t descriptor)
         return VFS_BAD_DESCRIPTOR;
     }
     file->used = 0;
-    return table->driver->close != 0 ? table->driver->close(table->volume, file->number) : VFS_OK;
+    return file->mount->driver->close != 0
+               ? file->mount->driver->close(file->mount->volume, file->number)
+               : VFS_OK;
 }

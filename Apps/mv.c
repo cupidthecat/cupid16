@@ -51,6 +51,9 @@ static void failure(const char *source, const char *destination, int cause) {
         case EBUSY:
             reason = "directory in use";
             break;
+        case EXDEV:
+            reason = "paths are on different volumes";
+            break;
         case ENOTDIR:
             reason = "not a directory";
             break;
