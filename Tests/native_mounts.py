@@ -70,6 +70,15 @@ def check_mounts(qemu, system, work, probe):
         command(serial, "fat ls hd0:2", b"fat: external drive unavailable or reserved by Cupid16\r\n")
         command(serial, "rmdir /mnt/media", b"rmdir: /mnt/media: directory in use\r\n")
         command(serial, "/mnt/media/probe; echo $?", b"0\r\n")
+        command(serial, "cd /mnt; media/probe mounted-delete media media/tree/note; echo $?; cd /",
+                b"0\r\n")
+        for line in ("mkdir -p /tmp/delete/tree", "echo gone > /tmp/delete/tree/first",
+                     "mkdir /tmp/delete/tree/nested", "echo last > /tmp/delete/tree/nested/last",
+                     "echo keep > /tmp/delete/untouched",
+                     "ln -s ../untouched /tmp/delete/tree/linked"):
+            command(serial, line)
+        command(serial, "cd /tmp/delete; /mnt/media/probe cancel-delete; echo $?; cd /", b"0\r\n")
+        command(serial, "cat /tmp/delete/untouched", b"keep\r\n")
         command(serial, "cat /mnt/media/../../etc/motd", b"Welcome to Cupid16.\r\n")
         command(serial, "ln -s /mnt/media/tree /tmp/goto")
         command(serial, "ln -s ../../../etc/motd /mnt/media/tree/out")
@@ -89,6 +98,9 @@ def check_mounts(qemu, system, work, probe):
         command(serial, "umount media < media/tree/note",
                 b"umount: media: device or directory in use\r\n")
         command(serial, "mount hd1:2 media/tree/nested")
+        command(serial, "cd media; ./probe mounted-delete tree tree/note; echo $?; cd /mnt",
+                b"0\r\n")
+        command(serial, "cat media/tree/note", SOURCE)
         command(serial, "cd media/tree/nested")
         command(serial, "pwd", b"/mnt/media/tree/nested\r\n")
         command(serial, "cat ../note", SOURCE)
@@ -117,6 +129,13 @@ def check_mounts(qemu, system, work, probe):
             SerialPointer(channel).wait_ready(monitor, screenshot)
             expect_labels(monitor, screenshot, {(205, 109): "/mnt/media/tree"}, paper=WHITE)
             type_keys(monitor, "f7", "up", "up", "ret")
+            expect_file_names(monitor, screenshot, ["nested", "note", "out", "saved"])
+            type_keys(monitor, "delete")
+            expect_labels(monitor, screenshot, {(235, 176): "nested",
+                                                 (145, 220): "Includes files and subfolders."})
+            type_keys(monitor, "tab", "ret")
+            expect_folder_error(monitor, screenshot, "This disk is read-only.")
+            type_keys(monitor, "ret")
             expect_file_names(monitor, screenshot, ["nested", "note", "out", "saved"])
             type_keys(monitor, "down")
             open_transfer(monitor, screenshot, "note")
@@ -327,7 +346,7 @@ def main():
             check_cross_moves(args.qemu, system, work, args.probe)
         check_overlap(args.qemu, args.systems[0], work)
         check_full_and_invalid(args.qemu, args.systems[0], work)
-    print("Native mounts, descriptors, Drives and cross-volume Files moves passed.")
+    print("Native mounts, descriptors, Drives, cross-volume moves and guarded deletion passed.")
 
 
 if __name__ == "__main__":

@@ -31,6 +31,11 @@ void file_dialog_begin(struct file_dialog *dialog, const struct desktop_files *f
         dialog->focus = FILE_DISMISS;
         if (!dialog->batch && lstat(dialog->name, &dialog->info) < 0)
             dialog->message = "Cannot read this entry.";
+        if (action == FILE_DELETE) {
+            dialog->includes_folder = S_ISDIR(dialog->info.st_mode);
+            for (unsigned i = 0; i < dialog->batch; ++i)
+                dialog->includes_folder |= S_ISDIR(files->marks[i].info.st_mode);
+        }
     } else {
         desktop_text_begin(&dialog->field, dialog->name, sizeof dialog->name,
                            action == FILE_RENAME);
@@ -59,8 +64,8 @@ enum dialog_result file_dialog_press(struct file_dialog *dialog, struct desktop_
         return DIALOG_CLOSE;
     if (control != FILE_ACCEPT || !file_dialog_enabled(dialog, control))
         return DIALOG_IDLE;
-    if (file_dialog_is_transfer(dialog) || (dialog->action == FILE_DELETE && dialog->batch))
-        return DIALOG_TRANSFER;
+    if (file_dialog_is_transfer(dialog) || dialog->action == FILE_DELETE)
+        return DIALOG_RUN;
     switch (dialog->action) {
         case FILE_CREATE_FOLDER:
             dialog->message = desktop_files_create_folder(files, dialog->name);
@@ -68,33 +73,33 @@ enum dialog_result file_dialog_press(struct file_dialog *dialog, struct desktop_
         case FILE_RENAME:
             dialog->message = desktop_files_rename(files, dialog->name);
             break;
-        case FILE_DELETE:
-            dialog->message = desktop_files_remove(dialog->name, &dialog->info);
-            if (!dialog->message)
-                desktop_files_refresh(files);
-            break;
         default:
             return DIALOG_IDLE;
     }
     if (!dialog->message)
         return DIALOG_REFRESH;
-    dialog->focus = dialog->action == FILE_DELETE ? FILE_DISMISS : FILE_FIELD;
+    dialog->focus = FILE_FIELD;
     return DIALOG_REPAINT;
 }
 
-enum dialog_result file_dialog_transfer(struct file_dialog *dialog, struct desktop_files *files,
-                                        int (*canceled)(void)) {
+enum dialog_result file_dialog_run(struct file_dialog *dialog, struct desktop_files *files,
+                                   int (*canceled)(void)) {
     int move = dialog->action == FILE_MOVE;
+    int deleting = dialog->action == FILE_DELETE;
     int changed = 0;
     dialog->stopped = 0;
     if (!dialog->batch) {
-        dialog->message = desktop_transfer(files->path, dialog->name, &dialog->info,
-                                           dialog->destination, move, &changed, canceled);
+        dialog->message = deleting
+                              ? desktop_delete(dialog->name, &dialog->info, &changed, canceled)
+                              : desktop_transfer(files->path, dialog->name, &dialog->info,
+                                                 dialog->destination, move, &changed, canceled);
         if (dialog->message) {
+            dialog->partial_delete = deleting && changed;
+            if (deleting || changed)
+                dialog->focus = FILE_DISMISS;
             if (changed) {
                 desktop_files_refresh(files);
                 dialog->source_valid = 0;
-                dialog->focus = FILE_DISMISS;
             }
             return changed ? DIALOG_PARTIAL : DIALOG_REPAINT;
         }
@@ -106,14 +111,15 @@ enum dialog_result file_dialog_transfer(struct file_dialog *dialog, struct deskt
     unsigned done;
     for (done = 0; done < count; ++done) {
         const struct desktop_file_mark *mark = &files->marks[done];
-        if (dialog->action == FILE_DELETE)
-            dialog->message = desktop_files_remove(mark->name, &mark->info);
+        if (deleting)
+            dialog->message = desktop_delete(mark->name, &mark->info, &changed, canceled);
         else
             dialog->message = desktop_transfer(files->path, mark->name, &mark->info,
                                                dialog->destination, move, &changed, canceled);
         if (dialog->message) {
             memcpy(dialog->name, mark->name, sizeof dialog->name);
             dialog->stopped = 1;
+            dialog->partial_delete = deleting && changed;
             break;
         }
     }
@@ -127,7 +133,7 @@ enum dialog_result file_dialog_transfer(struct file_dialog *dialog, struct deskt
         return DIALOG_REFRESH;
     if (changed)
         dialog->source_valid = 0;
-    if (done || changed || dialog->action == FILE_DELETE)
+    if (done || changed || deleting)
         dialog->focus = FILE_DISMISS;
     return done || changed ? DIALOG_PARTIAL : DIALOG_REPAINT;
 }

@@ -52,7 +52,61 @@ static int check_changed_source(void) {
 }
 
 /**
+ * @brief Stop the delete walk once its first file is gone.
+ * @return Nonzero after the first deletion reached disk.
+ */
+static int stop_after_delete(void) {
+    struct stat info;
+    return lstat("tree/first", &info) < 0 && errno == ENOENT;
+}
+
+/** @brief Allow a test operation to finish without a cancellation request. */
+static int keep_going(void) {
+    return 0;
+}
+
+/**
+ * @brief Verify a partially deleted folder can be retried without touching a link target.
+ *
+ * @return Zero when deletion stops after its first file and finishes on retry.
+ */
+static int check_canceled_delete(void) {
+    struct stat tree, leaf;
+    int changed;
+    if (lstat("tree", &tree) < 0 || lstat("tree/first", &leaf) < 0)
+        return 14;
+    const char *error = desktop_delete("tree", &tree, &changed, stop_after_delete);
+    if (!error || strcmp(error, "Deletion stopped.") || !changed ||
+        lstat("tree/first", &leaf) == 0 || errno != ENOENT || lstat("tree/nested/last", &leaf) < 0)
+        return 15;
+    if (desktop_delete("tree", &tree, &changed, keep_going) || !changed ||
+        lstat("tree", &leaf) == 0 || errno != ENOENT || lstat("untouched", &leaf) < 0)
+        return 16;
+    return 0;
+}
+
+/**
+ * @brief Refuse to delete a mounted root or a tree containing a mounted drive.
+ * @param[in] tree Single component selected for deletion.
+ * @param[in] untouched Path of a file that must survive the failed preflight.
+ * @return Zero if nothing was removed.
+ */
+static int check_mounted_delete(const char *tree, const char *untouched) {
+    struct stat info;
+    int changed;
+    if (lstat(tree, &info) < 0)
+        return 17;
+    const char *error = desktop_delete(tree, &info, &changed, keep_going);
+    return !error || strcmp(error, "The folder contains a mounted drive.") || changed ||
+                   lstat(untouched, &info) < 0
+               ? 18
+               : 0;
+}
+
+/**
  * @brief Verify stat identity, directory anchors and file descriptions across volumes.
+ * @param[in] argc Argument count, including the executable name.
+ * @param[in] argv Optional filesystem operation to exercise instead of the ABI checks.
  * @return Zero on success or a distinct nonzero status for a failed check.
  */
 int main(int argc, char **argv) {
@@ -67,6 +121,10 @@ int main(int argc, char **argv) {
 
     if (argc == 2 && !strcmp(argv[1], "interrupt"))
         return check_changed_source();
+    if (argc == 2 && !strcmp(argv[1], "cancel-delete"))
+        return check_canceled_delete();
+    if (argc == 4 && !strcmp(argv[1], "mounted-delete"))
+        return check_mounted_delete(argv[2], argv[3]);
     if (stat("/mnt", &sys) || stat(file, &external) || sys.st_dev == external.st_dev ||
         !S_ISREG(external.st_mode))
         return 1;

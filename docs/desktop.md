@@ -40,7 +40,9 @@ Choose File → Rename or press F9 to edit the selected entry's name. The dialog
 
 Choose File → Properties to read the entry's name, folder, type, byte count, UTC modification time, mode, numeric owner and group, and hard-link count. For a symbolic link, Properties describes the link itself, even if its target is missing. Enter, Escape or Close returns to the listing.
 
-Choose File → Delete or press Delete. The confirmation shows the entry and its parent folder with Cancel focused. To confirm, click Delete or press Tab and then Enter. Files can remove a regular file, a symbolic link or an empty folder. A nonempty folder stays intact. On success, Files reloads the first page. If the disk is read-only or the operation fails, the dialog shows the reason.
+Choose File → Delete or press Delete. The confirmation shows the entry and its parent folder with Cancel focused. To confirm, click Delete or press Tab and then Enter. Deleting a folder permanently removes its files and subfolders. Symbolic links are removed by name, and their targets stay in place.
+
+Files checks the tree before deleting anything. Unmount any drives inside the folder before trying again. Press Escape to stop during the check or during deletion. If some contents were already deleted, the dialog says so and Files refreshes the listing. On a read-only disk or after an error, the dialog shows what stopped the operation.
 
 Click Drives at the bottom of Files or press Ctrl+G to list the system volume and the attached drives. Each row shows the device and its current mount path. RO means the volume is read-only. Select a row with the mouse or arrow keys and Enter to open it. Files uses VFAT long names when they fit in a native pathname.
 

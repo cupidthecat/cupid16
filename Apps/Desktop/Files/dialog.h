@@ -29,12 +29,12 @@ enum file_control {
 
 /** @brief Repaint required after dialog input. */
 enum dialog_result {
-    DIALOG_IDLE,     ///< Ignore the event.
-    DIALOG_REPAINT,  ///< The dialog contents changed.
-    DIALOG_CLOSE,    ///< Expose the previously covered windows.
-    DIALOG_REFRESH,  ///< Close and draw the updated folder listing.
-    DIALOG_TRANSFER, ///< Draw transfer status and begin the operation.
-    DIALOG_PARTIAL   ///< Paint the updated listing behind a stopped operation.
+    DIALOG_IDLE,    ///< Ignore the event.
+    DIALOG_REPAINT, ///< The dialog contents changed.
+    DIALOG_CLOSE,   ///< Expose the previously covered windows.
+    DIALOG_REFRESH, ///< Close and draw the updated folder listing.
+    DIALOG_RUN,     ///< Draw progress and begin a transfer or deletion.
+    DIALOG_PARTIAL  ///< Paint the updated listing behind a stopped operation.
 };
 
 /** @brief State retained while the parent listing is behind a modal dialog. */
@@ -44,6 +44,8 @@ struct file_dialog {
     char destination[CUPID16_PATH_MAX + 1u]; ///< Directory path for Copy or Move.
     unsigned batch;                          ///< Initial count when operating on marks.
     unsigned completed;                      ///< Count committed before a partial failure.
+    uint8_t includes_folder;                 ///< At least one selected entry is a directory.
+    uint8_t partial_delete;                  ///< Some contents of the failed item were removed.
     int stopped;                             ///< Nonzero when the batch stopped at name.
     int source_valid;                        ///< Nonzero when the source identity was captured.
     const char *original;                    ///< Borrowed name in the listing while Rename is open.
@@ -98,12 +100,12 @@ enum dialog_result file_dialog_key(struct file_dialog *dialog, struct desktop_fi
 int file_dialog_is_transfer(const struct file_dialog *dialog);
 
 /**
- * @brief Apply a transfer or batch deletion and reload Files after changes.
- * @param[in,out] dialog Open transfer dialog.
+ * @brief Apply a confirmed transfer or deletion and reload Files after changes.
+ * @param[in,out] dialog Open file operation dialog.
  * @param[in,out] files Parent listing.
- * @param[in] canceled Callback checked during a staged copy.
+ * @param[in] canceled Callback checked before and during file operations.
  * @return Repaint request with the error left visible if the operation stopped.
  */
-enum dialog_result file_dialog_transfer(struct file_dialog *dialog, struct desktop_files *files,
-                                        int (*canceled)(void));
+enum dialog_result file_dialog_run(struct file_dialog *dialog, struct desktop_files *files,
+                                   int (*canceled)(void));
 #endif
