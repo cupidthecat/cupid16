@@ -163,6 +163,13 @@ int video_read_row(const struct video_row *row, uint8_t *pixels);
 int video_read_key(struct video_key *key);
 
 /**
+ * @brief Read a queued key without blocking or consuming pointer input.
+ * @param[out] key Destination changed only when a key is available.
+ * @return One for a key, zero for an empty queue, or -1 with errno set.
+ */
+int video_poll_key(struct video_key *key);
+
+/**
  * @brief Wait for a key or pointer event without stopping other processes.
  *
  * The first call enables BIOS PS/2 and COM2 serial pointing devices when

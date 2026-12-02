@@ -19,6 +19,8 @@ extern int errno;
  * @brief No entry matches the pathname.
  */
 #define ENOENT 2
+/** @brief An operation was interrupted. */
+#define EINTR 4
 /**
  * @brief A device transfer failed.
  */

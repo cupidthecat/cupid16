@@ -519,7 +519,8 @@ static void service_input(void) {
     }
 }
 
-int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed, uint16_t ticks) {
+int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed, uint16_t ticks,
+                           uint16_t poll) {
     struct process *process = &processes[current];
     input_timeout = ticks;
     if (ticks)
@@ -527,6 +528,8 @@ int16_t process_read_input(uint16_t offset, uint16_t frame, uint16_t mixed, uint
     if (mixed)
         mouse_begin();
     if (deliver_input(process, offset, mixed))
+        return poll != 0;
+    if (poll)
         return 0;
     process->frame = frame;
     process->wait_status = offset;

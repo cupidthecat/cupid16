@@ -396,6 +396,8 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
         [FILE_RENAME] = {"Rename", "F9"},
         [FILE_PROPERTIES] = {"Properties", ""},
         [FILE_DELETE] = {"Delete", "Del"},
+        [FILE_COPY] = {"Copy To...", ""},
+        [FILE_MOVE] = {"Move To...", ""},
     };
     static const char *const views[FILES_VIEW_COUNT] = {"Names Only", "Names and Details", "Icons"};
     static const char *const orders[FILE_ORDER_COUNT] = {
@@ -793,6 +795,12 @@ static void dialog_row(const struct graphics_canvas *canvas, int16_t y, const ch
     }
 }
 
+/** @brief Return the first displayed character of a field with the caret in view. */
+static uint16_t field_first(const struct video_rect *area) {
+    uint16_t cells = (area->width - 9) / FONT_CELL;
+    return dialog.field.cursor > cells ? dialog.field.cursor - cells : 0;
+}
+
 /**
  * @brief Draw the editable name and its caret or selection.
  *
@@ -801,17 +809,25 @@ static void dialog_row(const struct graphics_canvas *canvas, int16_t y, const ch
 static void paint_name_field(const struct graphics_canvas *canvas) {
     struct video_rect name = dialog_control(FILE_FIELD);
     int renaming = dialog.action == FILE_RENAME;
-    dialog_row(canvas, 32, renaming ? "Current Name" : "Current Folder",
-               renaming ? dialog.original : files.path);
-    label(canvas, 12, name.y + 5, renaming ? "New Name" : "New Folder Name", INK);
+    if (file_dialog_is_transfer(&dialog)) {
+        dialog_row(canvas, 32, "Selected entry", dialog.name);
+        label(canvas, 12, name.y + 5, "Destination", INK);
+    } else {
+        dialog_row(canvas, 32, renaming ? "Current Name" : "Current Folder",
+                   renaming ? dialog.original : files.path);
+        label(canvas, 12, name.y + 5, renaming ? "New Name" : "New Folder Name", INK);
+    }
+    uint16_t first = field_first(&name);
+    unsigned cells = (name.width - 8) / FONT_CELL;
     fill(canvas, name.x, name.y, name.width, name.height, LIGHT);
     bevel(canvas, name.x, name.y, name.width, name.height, SHADOW, LIGHT);
     if (dialog.field.selected)
         fill(canvas, name.x + 4, name.y + 4, dialog.field.length * FONT_CELL, 9, SELECT);
-    filename(canvas, name.x + 4, name.y + 5, dialog.name, CUPID16_NAME_MAX,
-             dialog.field.selected ? LIGHT : INK);
+    if (dialog.field.text)
+        filename(canvas, name.x + 4, name.y + 5, dialog.field.text + first, cells,
+                 dialog.field.selected ? LIGHT : INK);
     if (dialog.focus == FILE_FIELD && !dialog.field.selected)
-        fill(canvas, name.x + 3 + dialog.field.cursor * FONT_CELL, name.y + 4, 1, 9, INK);
+        fill(canvas, name.x + 3 + (dialog.field.cursor - first) * FONT_CELL, name.y + 4, 1, 9, INK);
 }
 
 /**
@@ -862,8 +878,20 @@ static void paint_properties(const struct graphics_canvas *canvas) {
  * @param[in] canvas Screen canvas.
  */
 static void paint_file_dialog(struct graphics_canvas canvas) {
-    static const char *const titles[FILE_ACTION_COUNT] = {"Create Folder", "Rename", "Properties",
-                                                          "Delete"};
+    static const char *const titles[FILE_ACTION_COUNT] = {
+        [FILE_CREATE_FOLDER] = "Create Folder",
+        [FILE_RENAME] = "Rename",
+        [FILE_PROPERTIES] = "Properties",
+        [FILE_DELETE] = "Delete",
+        [FILE_COPY] = "Copy To",
+        [FILE_MOVE] = "Move To",
+    };
+    static const char *const verbs[FILE_ACTION_COUNT] = {
+        [FILE_CREATE_FOLDER] = "Create",
+        [FILE_RENAME] = "Rename",
+        [FILE_COPY] = "Copy",
+        [FILE_MOVE] = "Move",
+    };
     const char *title = titles[dialog.action];
     struct video_rect area = dialog_area;
     if (!intersect(canvas.clip, area, &canvas.clip))
@@ -886,10 +914,9 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
         paint_dialog_button(&canvas, FILE_DISMISS, "Cancel");
     } else {
         paint_name_field(&canvas);
-        paint_dialog_button(&canvas, FILE_ACCEPT,
-                            dialog.action == FILE_RENAME ? "Rename" : "Create");
+        paint_dialog_button(&canvas, FILE_ACCEPT, verbs[dialog.action]);
         paint_dialog_button(&canvas, FILE_DISMISS,
-                            dialog.action == FILE_RENAME ? "Cancel" : "Don't Create");
+                            dialog.action == FILE_CREATE_FOLDER ? "Don't Create" : "Cancel");
     }
     if (dialog.message)
         label(&canvas, 12, 76, dialog.message, 4);
@@ -1419,9 +1446,11 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
         const struct video_rect *window = &windows[WINDOW_FILES].area;
         struct video_rect button = file_action_button(window);
         popup.count = FILE_ACTION_COUNT;
-        popup.area = (struct video_rect){
-            clamp(window->x + button.x, 0, SCREEN_WIDTH - LAUNCH_WIDTH),
-            window->y + button.y + button.height, LAUNCH_WIDTH, FILE_ACTION_COUNT * LAUNCH_ROW + 2};
+        popup.area =
+            (struct video_rect){clamp(window->x + button.x, 0, SCREEN_WIDTH - LAUNCH_WIDTH),
+                                clamp(window->y + button.y + button.height, 0,
+                                      SCREEN_HEIGHT - FILE_ACTION_COUNT * LAUNCH_ROW - 2),
+                                LAUNCH_WIDTH, FILE_ACTION_COUNT * LAUNCH_ROW + 2};
     } else if (kind == MENU_FILE_DISPLAY) {
         popup.count = DISPLAY_ROWS;
         popup.selected = from == MENU_FILE_SORT ? DISPLAY_SORT : files.view;
@@ -1465,6 +1494,15 @@ static void open_file_dialog(enum file_action action) {
     redraw(&dialog_area);
 }
 
+/** @brief Consume queued keys until Escape is found or the queue empties. */
+static int transfer_canceled(void) {
+    struct video_key key;
+    while (video_poll_key(&key) == 1)
+        if (key.character == 27)
+            return 1;
+    return 0;
+}
+
 /**
  * @brief Repaint the open dialog or expose its owner after dismissal.
  *
@@ -1472,6 +1510,11 @@ static void open_file_dialog(enum file_action action) {
  */
 static void update_file_dialog(enum dialog_result result) {
     struct video_rect area = dialog_area;
+    if (result == DIALOG_TRANSFER) {
+        dialog.message = dialog.action == FILE_COPY ? "Copying. Press Esc to cancel." : "Moving.";
+        redraw(&area);
+        result = file_dialog_transfer(&dialog, &files, transfer_canceled);
+    }
     if (result == DIALOG_IDLE)
         return;
     if (result != DIALOG_REPAINT)
@@ -1891,8 +1934,8 @@ static void click_file_dialog(void) {
             continue;
         if (control == FILE_FIELD) {
             int16_t inset = pointer.x - hit.x - 4;
-            dialog.field.cursor =
-                clamp((inset + FONT_CELL / 2) / FONT_CELL, 0, dialog.field.length);
+            int16_t cell = field_first(&hit) + (inset + FONT_CELL / 2) / FONT_CELL;
+            dialog.field.cursor = clamp(cell, 0, dialog.field.length);
             dialog.field.selected = 0;
             dialog.focus = FILE_FIELD;
             redraw(&dialog_area);

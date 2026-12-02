@@ -109,6 +109,8 @@ const char *desktop_files_rename(struct desktop_files *files, const char *name);
  */
 const char *desktop_files_remove(struct desktop_files *files, const char *name,
                                  const struct stat *expected);
+/** @brief Reload the current folder after an operation changes its entries. */
+void desktop_files_refresh(struct desktop_files *files);
 /** @brief Navigate to the selected directory or return one with a file preview. */
 int desktop_files_open(struct desktop_files *files);
 
