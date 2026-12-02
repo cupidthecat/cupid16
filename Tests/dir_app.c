@@ -95,6 +95,29 @@ static int check_entries(void)
 }
 
 /**
+ * @brief Use a stream as the base of lookup while the process remains in /etc.
+ * @return Zero on success, or a code identifying the failed check.
+ */
+static int check_directory_anchor(void) {
+    struct stat info, opened;
+    DIR *root = opendir("/");
+    if (!root)
+        return 110;
+    DIR *etc = opendirat(root, "etc");
+    if (!etc || fstat(dirfd(etc), &opened) || dirlstat(root, "etc", &info) ||
+        !S_ISDIR(info.st_mode) || info.st_ino != opened.st_ino)
+        return 111;
+    if (dirlstat(root, "welcome-link", &info) || !S_ISLNK(info.st_mode) ||
+        dirlstat(etc, "welcome", &info) || !S_ISREG(info.st_mode) ||
+        dirlstat(etc, "welcome", 0) != -1 || errno != EFAULT)
+        return 112;
+    if (opendirat(etc, "welcome") || errno != ENOTDIR || closedir(etc) || closedir(root) ||
+        !getcwd(path, sizeof path) || !equal(path, "/etc"))
+        return 113;
+    return 0;
+}
+
+/**
  * @brief Check getcwd across nested directories with long names.
  *
  * @return Zero on success, or a code identifying the failed check.
@@ -485,6 +508,10 @@ int main(int argc, char **argv)
     status = check_entries();
     if (status != 0) {
         return 30 + status;
+    }
+    status = check_directory_anchor();
+    if (status != 0) {
+        return status;
     }
     status = check_metadata();
     if (status != 0) {

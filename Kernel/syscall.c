@@ -643,14 +643,15 @@ static int16_t copy_path(uint16_t segment, uint16_t offset, const char **result)
  * @brief Open a pathname from the application segment and reserve a file
  * description.
  *
+ * @param[in] cwd Directory anchor for relative paths.
  * @param[in] offset Near offset in caller data.
  * @param[in] flags Access and creation flags.
  * @param[in] mode Permission bits used for creation.
  * @param[in] segment Caller's data segment.
  * @return New descriptor or a negative errno value.
  */
-static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t mode, uint16_t segment)
-{
+static int16_t open_file(uint16_t cwd, uint16_t offset, uint16_t flags, uint16_t mode,
+                         uint16_t segment) {
     uint16_t slot;
     uint16_t table;
     uint16_t descriptor;
@@ -676,7 +677,7 @@ static int16_t open_file(uint16_t offset, uint16_t flags, uint16_t mode, uint16_
         return -EMFILE;
     }
     for (table = 0; table < PROCESS_LIMIT; ++table) {
-        status = vfs_open_at(&files[table], syscall_active->cwd, path, flags, mode, &slot);
+        status = vfs_open_at(&files[table], cwd, path, flags, mode, &slot);
         if (status == VFS_OK) {
             slot += table * VFS_DESCRIPTOR_COUNT;
             file_refs[slot] = 1;
@@ -961,14 +962,15 @@ static int16_t return_metadata(uint16_t segment, uint16_t pointer, uint16_t volu
 /**
  * @brief Copy metadata for a named object to the caller.
  *
+ * @param[in] cwd Directory anchor for relative paths.
  * @param[in] offset Near offset in caller data.
  * @param[in] pointer Near offset of the caller's result buffer.
  * @param[in] segment Caller's data segment.
  * @param[in] follow Nonzero if symbolic links should be followed.
  * @return Zero on success or a negative errno value.
  */
-static int16_t stat_path(uint16_t offset, uint16_t pointer, uint16_t segment, int follow)
-{
+static int16_t stat_path(uint16_t cwd, uint16_t offset, uint16_t pointer, uint16_t segment,
+                         int follow) {
     struct vfs_metadata metadata;
     const char *path;
     int16_t result = copy_path(segment, offset, &path);
@@ -980,12 +982,29 @@ static int16_t stat_path(uint16_t offset, uint16_t pointer, uint16_t segment, in
     if (pointer == 0 || !user_range(segment, pointer, STAT_BYTES)) {
         return -EFAULT;
     }
-    status = follow ? vfs_stat(&files[0], syscall_active->cwd, path, &metadata)
-                    : vfs_lstat(&files[0], syscall_active->cwd, path, &metadata);
+    status = follow ? vfs_stat(&files[0], cwd, path, &metadata)
+                    : vfs_lstat(&files[0], cwd, path, &metadata);
     if (status != VFS_OK) {
         return vfs_error(status);
     }
     return return_metadata(segment, pointer, DATA_VOLUME_ID, &metadata);
+}
+
+/**
+ * @brief Use an open directory descriptor as the start of a lookup.
+ * @param[in] number Application directory descriptor.
+ * @param[out] cwd Directory inode on success.
+ * @return Zero on success or a negative errno value.
+ */
+static int16_t directory_anchor(uint16_t number, uint16_t *cwd) {
+    const struct app_descriptor *file = find_file(number);
+    if (!file)
+        return -EBADF;
+    if (file->kind != FD_FILE)
+        return -ENOTDIR;
+    enum vfs_status status = vfs_directory_anchor(&files[file->slot / VFS_DESCRIPTOR_COUNT],
+                                                  file->slot % VFS_DESCRIPTOR_COUNT, cwd);
+    return status == VFS_OK ? 0 : vfs_error(status);
 }
 
 /**
@@ -1544,7 +1563,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 2:
         return process_fork(frame);
     case 5:
-        return open_file(bx, cx, dx, ds);
+        return open_file(syscall_active->cwd, bx, cx, dx, ds);
     case 7:
         if (cx != 0 && !user_range(ds, cx, sizeof(uint16_t))) {
             return -EFAULT;
@@ -1561,7 +1580,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 17:
         return set_break(bx, frame);
     case 18:
-        return stat_path(bx, cx, ds, 1);
+        return stat_path(syscall_active->cwd, bx, cx, ds, 1);
     case 20:
         if (bx != 0 && !user_range(ds, bx, sizeof parent)) {
             return -EFAULT;
@@ -1595,7 +1614,7 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     case 55:
         return power_request(bx, cx, dx);
     case 57:
-        return stat_path(bx, cx, ds, 0);
+        return stat_path(syscall_active->cwd, bx, cx, ds, 0);
     case 58:
         return symlink_file(bx, cx, ds);
     case 59:
@@ -1656,6 +1675,15 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         if (!result && number == 269)
             exec_copy_to(ds, cx, &color, sizeof color);
         return result;
+    }
+    case 273:
+    case 274: {
+        uint16_t cwd;
+        int16_t result = directory_anchor(bx, &cwd);
+        if (result < 0)
+            return result;
+        return number == 273 ? open_file(cwd, cx, VFS_DIRECTORY, 0, ds)
+                             : stat_path(cwd, cx, dx, ds, 0);
     }
     default:
         break;

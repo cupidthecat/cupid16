@@ -7,7 +7,7 @@ global open, read, write, close, _execve, brk, _sbrk, _lseek, sync, exit, _exit,
 global fork, wait4, _getpid
 global utime, gettimeofday
 global dup, dup2, pipe, fcntl
-global chdir, _getcwd, _read_directory
+global chdir, _getcwd, _read_directory, _open_directory_at, _lstat_directory_at
 global mkdir, rmdir, rename, rename_noreplace, link, unlink, symlink, readlink
 global stat, lstat, fstat, reboot
 global __cupid16_syscall_result
@@ -51,6 +51,8 @@ native_call media_read, 258, 3
 native_call media_lock, 259, 2
 native_call media_write, 260, 3
 native_call rename_noreplace, 266, 2
+native_call _open_directory_at, 273, 2
+native_call _lstat_directory_at, 274, 3
 
 ; F_DUPFD and F_SETFD take a third word. F_GETFD accepts just fd and command.
 fcntl:

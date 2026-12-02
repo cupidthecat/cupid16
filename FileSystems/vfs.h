@@ -392,6 +392,15 @@ enum vfs_status vfs_open_at(struct vfs_table *table, uint16_t cwd, const char *p
 enum vfs_status vfs_chdir(struct vfs_table *table, uint16_t *cwd, const char *path);
 
 /**
+ * @brief Get the lookup anchor from an open directory stream.
+ * @param[in] table Table holding the descriptor.
+ * @param[in] descriptor Open slot requested with VFS_DIRECTORY.
+ * @param[out] cwd Inode to use for lookup on the same volume.
+ * @return VFS_OK, VFS_BAD_DESCRIPTOR or VFS_NOT_DIRECTORY.
+ */
+enum vfs_status vfs_directory_anchor(struct vfs_table *table, uint16_t descriptor, uint16_t *cwd);
+
+/**
  * @brief Reconstruct the absolute path to a directory.
  *
  * @param[in,out] table Mounted filesystem.

@@ -102,6 +102,16 @@ enum vfs_status vfs_chdir(struct vfs_table *table, uint16_t *cwd, const char *pa
     return status;
 }
 
+enum vfs_status vfs_directory_anchor(struct vfs_table *table, uint16_t descriptor, uint16_t *cwd) {
+    const struct vfs_descriptor *file = file_at(table, descriptor);
+    if (!file)
+        return VFS_BAD_DESCRIPTOR;
+    if (!(file->flags & VFS_DIRECTORY))
+        return VFS_NOT_DIRECTORY;
+    *cwd = file->number;
+    return VFS_OK;
+}
+
 enum vfs_status vfs_getcwd(struct vfs_table *table, uint16_t cwd, char *path, uint16_t size)
 {
     return table->driver != 0 ? table->driver->getcwd(table->volume, cwd, path, size) : VFS_UNMOUNTED;

@@ -9,6 +9,7 @@ from boot import boot, key_event, listen, qmp, read_console, type_keys
 from desktop import ACTIVE, BLACK, BLUE, PROMPT, RED, WHITE, SerialPointer
 from desktop import expect_file_names, expect_labels, expect_pixels
 from desktop_file_actions import shell
+from build_minix import build
 
 
 def modified_key(monitor, modifier, key):
@@ -135,17 +136,43 @@ def check(qemu, image, screen):
             read_console(serial, PROMPT)
 
 
+def check_deep(qemu, nasm, system, work, screen):
+    disk = work / "nested.img"
+    deep = "/home/" + "/".join("x" for _ in range(100))
+    payload = work / "payload"
+    payload.write_bytes(b"deep match\n")
+    build(disk, [(payload, deep + "/Needle.txt")],
+          [(Path("out/apps", n), "/bin/" + n) for n in ("sh", "desktop")],
+          system.with_name("kernel.bin"), nasm)
+    with boot(qemu, disk) as (serial, monitor):
+        read_console(serial, PROMPT)
+        serial.sendall(b"desktop /home\r")
+        expect_pixels(monitor, screen, {(200, 86): ACTIVE})
+        open_find(monitor, screen)
+        enter_query(monitor, screen, "needle")
+        type_keys(monitor, "ret")
+        status(monitor, screen, "End of results.")
+        match_row(monitor, screen, 0, "Needle.txt", "..." + deep[-34:])
+        type_keys(monitor, "ret")
+        expect_pixels(monitor, screen, {(200, 86): ACTIVE})
+        type_keys(monitor, "f7", "up", "up", "ret")
+        expect_labels(monitor, screen, {(170, 126): "Needle.txt"}, ink=WHITE, paper=BLUE)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", default="qemu-system-i386")
+    parser.add_argument("--nasm", default="nasm")
     parser.add_argument("system", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory() as directory:
         work = Path(directory)
         session = work / "find.img"
         shutil.copyfile(args.system, session)
-        check(args.qemu, session, work / "find.ppm")
-    print("Files search, scope, paging, cancellation and stale entries passed.")
+        screen = work / "find.ppm"
+        check(args.qemu, session, screen)
+        check_deep(args.qemu, args.nasm, args.system, work, screen)
+    print("Files search, scope, paging, cancellation, stale entries and deep folders passed.")
 
 
 if __name__ == "__main__":
