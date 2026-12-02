@@ -26,10 +26,12 @@ ps2_mouse_open:
     int 0x15
     jc .done
 
+    push word __kernel_ds
+    pop ds
     xor ax, ax
-    mov [cs:ps2_first], ax
-    mov [cs:ps2_next], ax
-    mov [cs:ps2_overrun], al
+    mov [ps2_first], ax
+    mov [ps2_next], ax
+    mov [ps2_overrun], al
     push cs
     pop es
     mov bx, ps2_mouse_callback
@@ -127,22 +129,26 @@ ps2_mouse_callback:
     cli
     push ax
     push bx
-    mov bx, [cs:ps2_next]
+    push ds
+    push word __kernel_ds
+    pop ds
+    mov bx, [ps2_next]
     mov ax, bx
     add ax, PS2_SLOT_BYTES
     and ax, PS2_LAST_REPORT
-    cmp ax, [cs:ps2_first]
+    cmp ax, [ps2_first]
     je .lost
-    mov [cs:ps2_next], ax
+    mov [ps2_next], ax
     mov al, [bp + 12]
     mov ah, [bp + 10]
-    mov [cs:ps2_queue + bx], ax
+    mov [ps2_queue + bx], ax
     mov al, [bp + 8]
-    mov [cs:ps2_queue + bx + 2], al
+    mov [ps2_queue + bx + 2], al
     jmp .done
 .lost:
-    mov byte [cs:ps2_overrun], 1
+    mov byte [ps2_overrun], 1
 .done:
+    pop ds
     pop bx
     pop ax
     popf

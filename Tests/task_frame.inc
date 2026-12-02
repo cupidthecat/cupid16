@@ -3,16 +3,16 @@
 global task_frame_probe, task_probe_active, task_probe_peer
 
 ; Check the register frame across IRQ0 preemption with interrupts enabled. The
-; peer waits for task_probe_active before setting task_probe_peer. CS
+; peer waits for task_probe_active before setting task_probe_peer. SS
 ; overrides keep kernel state accessible while DS and ES hold test values. AX
 ; returns one on success or zero on a changed frame or timeout.
 task_frame_probe:
     push ds
     push es
     pusha
-    mov ax, [cs:tick_count]
-    mov [cs:probe_tick], ax
-    mov [cs:probe_sp], sp
+    mov ax, [ss:tick_count]
+    mov [ss:probe_tick], ax
+    mov [ss:probe_sp], sp
     mov ax, 0x0040
     mov ds, ax
     mov ax, 0xb800
@@ -25,13 +25,13 @@ task_frame_probe:
     mov di, 0xd1d1
     mov bp, 0xb5b5
     std
-    mov word [cs:task_probe_active], 1
+    mov word [ss:task_probe_active], 1
 .wait:
-    cmp word [cs:task_probe_peer], 0
+    cmp word [ss:task_probe_peer], 0
     jne .check
     push ax
-    mov ax, [cs:tick_count]
-    sub ax, [cs:probe_tick]
+    mov ax, [ss:tick_count]
+    sub ax, [ss:probe_tick]
     cmp ax, 20
     pop ax
     jb .wait
@@ -51,7 +51,7 @@ task_frame_probe:
     jne .fail
     cmp bp, 0xb5b5
     jne .fail
-    cmp sp, [cs:probe_sp]
+    cmp sp, [ss:probe_sp]
     jne .fail
     mov ax, ds
     cmp ax, 0x0040
@@ -69,12 +69,12 @@ task_frame_probe:
 .fail:
     xor ax, ax
 .done:
-    mov [cs:probe_result], ax
+    mov [ss:probe_result], ax
     cld
     popa
     pop es
     pop ds
-    mov ax, [cs:probe_result]
+    mov ax, [ss:probe_result]
     ret
 
 section .bss

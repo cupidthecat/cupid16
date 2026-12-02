@@ -13,12 +13,12 @@ task_build_frame:
     mov sp, ax
     xor ax, ax
     ; Match timer_irq's frame. The first IRET enables interrupts and starts
-    ; task_start with DS and ES set to CS and the task entry offset in BX.
+    ; task_start with kernel data in DS and ES and the entry offset in BX.
     push word 0x0202
     push cs
     push word task_start
-    push cs
-    push cs
+    push ds
+    push ds
     push ax
     push ax
     push ax

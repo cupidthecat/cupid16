@@ -155,29 +155,30 @@ exec_interrupt:
     push ds
     push es
     pusha
+    push word __kernel_ds
+    pop ds
     mov bx, sp
     mov ax, ss
     test ax, ax
     jz .unsupported
-    cmp ax, [cs:process_segment]
+    cmp ax, [process_segment]
     jne .unsupported
     mov ax, [ss:bx + app_frame.cs]
-    cmp ax, [cs:process_code]
+    cmp ax, [process_code]
     je .user_code
     test ax, ax
     jz .unsupported
-    cmp ax, [cs:process_far_code]
+    cmp ax, [process_far_code]
     jne .unsupported
 .user_code:
 
-    mov [cs:exec_user_sp], bx
+    mov [exec_user_sp], bx
     mov bp, [ss:bx + app_frame.ax]
     mov dx, [ss:bx + app_frame.ds]
     mov cx, [ss:bx + app_frame.dx]
     mov si, [ss:bx + app_frame.cx]
     mov di, [ss:bx + app_frame.bx]
-    mov ax, cs
-    mov ds, ax
+    mov ax, ds
     mov es, ax
     mov ss, ax
     mov sp, [exec_kernel_sp]

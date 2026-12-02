@@ -19,7 +19,7 @@ endstruc
 %define SECTORS_PER_TRACK 18
 %define HEADS_PER_CYLINDER 2
 %define FLOPPY_SECTORS 2880
-; Cap the loaded image at 48 KiB. The kernel stack starts near 64 KiB.
+; Both loaders accept a packed code and data payload of at most 48 KiB.
 %define MAX_KERNEL_SECTORS 96
 
 ; Convert the zero-based sector in AX to BIOS coordinates. CH holds the

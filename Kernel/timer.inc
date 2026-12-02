@@ -20,9 +20,9 @@ timer_install:
     xor ax, ax
     mov es, ax
     mov ax, [es:0x08 * 4]
-    mov [bios_irq0], ax
+    mov [cs:bios_irq0], ax
     mov ax, [es:0x08 * 4 + 2]
-    mov [bios_irq0 + 2], ax
+    mov [cs:bios_irq0 + 2], ax
     mov word [es:0x08 * 4], timer_irq
     mov [es:0x08 * 4 + 2], cs
     push ds
@@ -36,16 +36,22 @@ timer_irq:
     push ds
     push es
     pusha
-    inc word [cs:tick_count]
+    push ds
+    push word __kernel_ds
+    pop ds
+    inc word [tick_count]
     jnz .bios
-    inc word [cs:tick_count + 2]
+    inc word [tick_count + 2]
 .bios:
-    inc byte [cs:bios_timer_depth]
+    inc byte [bios_timer_depth]
+    pop ds
     cld
     pushf
     call far [cs:bios_irq0]
     cli
-    dec byte [cs:bios_timer_depth]
+    push word __kernel_ds
+    pop ds
+    dec byte [bios_timer_depth]
     jnz .restore
 
     mov bx, sp
@@ -53,10 +59,10 @@ timer_irq:
     cmp [ss:bx + irq_frame.cs], ax
     jne .application
     mov dx, ss
-    cmp dx, ax
+    cmp dx, __kernel_ds
     jne .restore
-    mov ds, ax
-    mov es, ax
+    push ds
+    pop es
     cld
     push bx
     call task_dispatch
@@ -66,17 +72,17 @@ timer_irq:
     mov dx, ss
     test dx, dx
     jz .restore
-    cmp dx, [cs:process_segment]
+    cmp dx, [process_segment]
     jne .restore
     mov dx, [ss:bx + irq_frame.cs]
-    cmp dx, [cs:process_code]
+    cmp dx, [process_code]
     je .user_code
     test dx, dx
     jz .restore
-    cmp dx, [cs:process_far_code]
+    cmp dx, [process_far_code]
     jne .restore
 .user_code:
-    mov ds, ax
+    mov ax, ds
     mov es, ax
     mov ss, ax
     mov sp, [exec_kernel_sp]
@@ -100,8 +106,10 @@ timer_read:
     popf
     ret
 
+section .irq_vectors progbits alloc noexec align=2
+bios_irq0: dd 0
+
 section .bss
-bios_irq0: resw 2
 tick_count: resw 2
 ; Nesting depth while the chained BIOS IRQ0 routine runs.
 bios_timer_depth: resb 1
