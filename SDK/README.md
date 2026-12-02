@@ -48,7 +48,7 @@ Build the sample font bundle from the extracted SDK.
 python tools/build_resources.py examples/resources/font.json console.c16r
 ```
 
-Each manifest entry gives a nonzero 16-bit `id`, a `type`, and a `file` relative to the manifest. A bundle holds up to 255 assets. The supported types are `font`, `icon`, `pointer`, `string`, `bitmap` and `layout`. The packer converts a font's `.glyphs` source to seven metric bytes followed by glyph scanlines in byte-code order. The other types carry the file's bytes for their consumers to interpret.
+Each manifest entry gives a nonzero 16-bit `id`, a `type`, and a `file` relative to the manifest. A bundle holds up to 255 assets. The supported types are `font`, `icon`, `pointer`, `string`, `bitmap` and `layout`. The packer converts a font's `.glyphs` source to seven metric bytes followed by glyph scanlines in byte-code order. For icon and pointer entries it converts JSON sources and validates C16I images. Other payloads are copied byte for byte.
 
 Version 1 begins with the four bytes `C16R`, a 16-bit version and a 16-bit entry count. Each 16-byte directory record contains a 16-bit ID, a 16-bit kind, a 32-bit absolute file offset, a 32-bit size and the payload's CRC-32. Integers are little-endian. Records are sorted by ID, and payloads follow the directory in that same order without gaps. Each payload holds 1 to 65535 bytes.
 
@@ -57,6 +57,18 @@ Include `<sys/resource.h>` and call `resource_open(path, id, &info)` to retain a
 Call `resource_unlock` for each successful lock and `resource_close` when you are done. Fork gives the child its own set of handles, initially empty. Exec and exit release the old image's claims and pins. An unlocked block can move during compaction. `resource_discard` releases an unlocked payload and keeps its handle open. The next lock reads and checks the payload from the original open file. The kernel can also discard unlocked payloads to make room for an allocation. The cache holds eight assets and sixteen handles across the foreground group. A full cache reports an error.
 
 Install a changed bundle by replacing the file. Existing handles retain the old file description. Changing bytes in place can make an existing handle's checksum fail when it next reloads.
+
+### Icons and pointers
+
+```sh
+python tools/build_resources.py examples/resources/icons.json icons.c16r
+```
+
+In the manifest, point an `icon` or `pointer` entry at the `.c16i` file saved by Icon Editor. You can also use a JSON source like the examples. Each `colors` row contains one hexadecimal digit per pixel. Each `mask` row contains `#` for visible pixels and `.` for hidden pixels. A pointer can give its zero-based anchor as `"hotspot": [x, y]`. The default is the upper-left corner.
+
+A C16I payload starts with the magic `C16I` and eight one-byte fields in order: version (1), kind (1 for icon or 2 for pointer), width, height, hotspot X, hotspot Y, and two reserved zero bytes. Each side is 1 through 32 pixels. An icon's hotspot is zero in both fields. A pointer's hotspot falls inside the image. Palette indices follow in row order, high nibble first. Opacity bits follow the entire color plane, most significant bit first. Both planes continue across row boundaries and pad the last byte with zero bits when needed.
+
+Include `<graphics_sprite.h>` and call `graphics_sprite_load` with the bundle path and resource ID. Draw the result using `graphics_sprite_draw` and a planar canvas. The supplied position is the icon's top-left corner or the pointer's hotspot. Transparent pixels leave the destination intact. The same header exposes encode and decode functions for editable files.
 
 ## Desktop document handlers
 

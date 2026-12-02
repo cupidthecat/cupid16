@@ -1,0 +1,6 @@
+{
+  "assets": [
+    {"id": 1, "type": "icon", "file": "folder.json"},
+    {"id": 2, "type": "pointer", "file": "pointer.json"}
+  ]
+}

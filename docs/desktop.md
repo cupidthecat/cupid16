@@ -85,3 +85,13 @@ Click a Files entry to select it and double-click to open it. The Files shortcut
 The desktop accepts the standard PS/2 mouse in QEMU and on machines with BIOS PS/2 mouse support. On an IBM AT in 86Box, select a Microsoft Serial Mouse and attach it to the second serial port, COM2. Both devices are released when the desktop closes.
 
 The [desktop interaction guide](desktop-interaction/README.md) follows a Files session through a view change, a canceled dialog and an overlapping Clock window. It includes VGA captures and a command to replay the session.
+
+## Icon Editor
+
+Run `iconedit` at the native shell to start a 16×16 icon. Pass an editable `.c16i` file to open it directly. System images include an icon and a pointer you can open with `iconedit --bundle /usr/share/icons.c16r 1` and `iconedit --bundle /usr/share/icons.c16r 2`.
+
+Click a palette color and draw on the grid with the Color tool. Use Mask to show or hide a pixel while keeping its palette index. Hidden cells with a nonzero index show a small color square, and the current pixel's index and visibility appear below the tools. For a pointer, choose Hotspot and select the pixel that should sit at the pointer's position. The light and dark tiles show the actual display size. The edge tile places the icon's corner or pointer's hotspot at its upper-left edge.
+
+Use the mouse or the arrow keys to choose a pixel. Space applies the current tool. Press C, M, or H to choose Color, Mask, or Hotspot, and use the brackets to cycle through colors. Press I or P to choose an icon or pointer. Ctrl+Z undoes the last edit, including an entire drag.
+
+F4 changes the dimensions from 1 through 32 pixels per side. F3 opens a file, F2 saves, and F6 saves under a different name. F5 starts a new icon. Escape returns to the shell. Use a writable disk for saving. The SDK resource packer accepts the saved file as an `icon` or `pointer` entry.
