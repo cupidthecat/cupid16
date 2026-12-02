@@ -75,10 +75,14 @@ def check_unavailable_handlers(qemu, session, screenshot):
 
         type_keys(monitor, "ret")
         expect_labels(monitor, screenshot, {(256, 198): "alphaZ"})
-        type_keys(monitor, "f3", "down", "down", "down", "down", "ret")
+        type_keys(monitor, "f3", "down", "down", "down", "down")
+        expect_labels(monitor, screenshot, {(170, 174): "failure.exit"}, ink=WHITE, paper=BLUE)
+        type_keys(monitor, "ret")
         expect_labels(monitor, screenshot, {(164, 302): "The application closed without replying."},
                       ink=RED)
-        type_keys(monitor, "down", "ret")
+        type_keys(monitor, "down")
+        expect_labels(monitor, screenshot, {(170, 186): "lost.txt"}, ink=WHITE, paper=BLUE)
+        type_keys(monitor, "ret")
         expect_labels(monitor, screenshot, {(164, 302): "The document is gone."}, ink=RED)
         type_keys(monitor, "esc")
         read_console(serial, PROMPT)
