@@ -1,6 +1,6 @@
 /**
  * @file search.c
- * @brief Scan directory names in short slices with one open stream.
+ * @brief Search directories relative to the current stream in short slices.
  */
 #include "search.h"
 
@@ -121,6 +121,30 @@ int file_search_page(struct file_search *search, int direction) {
 }
 
 /**
+ * @brief Verify a new stream's identity and restore a saved position.
+ * @param[in,out] directory Stream to adopt. It closes on failure.
+ * @param[in] inode Expected directory inode.
+ * @param[in] device Expected device.
+ * @param[in] position Offset to restore.
+ * @return The usable stream or null.
+ */
+static DIR *place_stream(DIR *directory, ino_t inode, dev_t device, off_t position) {
+    struct stat info;
+    if (!directory)
+        return 0;
+    if (fstat(dirfd(directory), &info) == 0 && info.st_ino == inode && info.st_dev == device) {
+        if (!position)
+            return directory;
+        errno = 0;
+        seekdir(directory, position);
+        if (!errno)
+            return directory;
+    }
+    closedir(directory);
+    return 0;
+}
+
+/**
  * @brief Reopen the original directory and seek past its visited entries.
  * @param[in,out] search Search with an expected directory and saved position.
  * @return Nonzero if the stream is ready.
@@ -131,17 +155,10 @@ static int open_stream(struct file_search *search) {
         if (lstat(search->path, &info) < 0 || !S_ISDIR(info.st_mode) ||
             info.st_ino != search->inode || info.st_dev != search->device)
             return 0;
-        search->directory = opendir(search->path);
-        if (!search->directory)
-            return 0;
-        if (search->position) {
-            errno = 0;
-            seekdir(search->directory, search->position);
-            if (errno)
-                return 0;
-        }
+        search->directory =
+            place_stream(opendir(search->path), search->inode, search->device, search->position);
     }
-    return 1;
+    return search->directory != 0;
 }
 
 /**
@@ -149,7 +166,7 @@ static int open_stream(struct file_search *search) {
  * @param[in,out] search Current cursor and saved parent positions.
  */
 static void ascend(struct file_search *search) {
-    close_stream(search);
+    DIR *next = 0;
     if (search->depth) {
         const struct search_parent *parent = &search->parents[--search->depth];
         search->length = parent->length;
@@ -157,9 +174,17 @@ static void ascend(struct file_search *search) {
         search->inode = parent->inode;
         search->device = parent->device;
         search->path[search->length] = 0;
+        if (search->directory) {
+            next = place_stream(opendirat(search->directory, ".."), parent->inode, parent->device,
+                                parent->position);
+            if (!next)
+                search->incomplete = 1;
+        }
     } else {
         search->state = SEARCH_DONE;
     }
+    close_stream(search);
+    search->directory = next;
 }
 
 /**
@@ -202,7 +227,7 @@ static void visit(struct file_search *search, const char *name, uint16_t bytes) 
     if (at != search->length)
         search->path[search->length] = '/';
     memcpy(search->path + at, name, bytes + 1u);
-    if (lstat(search->path, &info) < 0) {
+    if (dirlstat(search->directory, name, &info) < 0) {
         search->incomplete = 1;
     } else {
         if (matches(search->pattern, name))
@@ -210,14 +235,19 @@ static void visit(struct file_search *search, const char *name, uint16_t bytes) 
         if (S_ISDIR(info.st_mode)) {
             off_t position = telldir(search->directory);
             if (position >= 0 && search->depth < sizeof search->parents / sizeof *search->parents) {
-                search->parents[search->depth++] =
-                    (struct search_parent){position, search->length, search->inode, search->device};
-                search->length = at + bytes;
-                search->position = 0;
-                search->inode = info.st_ino;
-                search->device = info.st_dev;
-                close_stream(search);
-                return;
+                DIR *child =
+                    place_stream(opendirat(search->directory, name), info.st_ino, info.st_dev, 0);
+                if (child) {
+                    search->parents[search->depth++] = (struct search_parent){
+                        position, search->length, search->inode, search->device};
+                    search->length = at + bytes;
+                    search->position = 0;
+                    search->inode = info.st_ino;
+                    search->device = info.st_dev;
+                    close_stream(search);
+                    search->directory = child;
+                    return;
+                }
             }
             search->incomplete = 1;
         }

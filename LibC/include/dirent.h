@@ -37,6 +37,32 @@ typedef struct directory_stream DIR;
  */
 DIR *opendir(const char *path);
 
+struct stat;
+
+/**
+ * @brief Open a directory relative to a stream's directory.
+ * @param[in] base Stream whose directory anchors a relative path.
+ * @param[in] path Directory path. An absolute path starts at the system root.
+ * @return Owned stream to release with closedir, or null with errno set.
+ */
+DIR *opendirat(DIR *base, const char *path);
+
+/**
+ * @brief Read metadata relative to a stream without following the final symbolic link.
+ * @param[in] base Stream whose directory anchors a relative path.
+ * @param[in] path Path to inspect. An absolute path starts at the system root.
+ * @param[out] info Metadata on success.
+ * @return Zero on success or -1 with errno set.
+ */
+int dirlstat(DIR *base, const char *path, struct stat *info);
+
+/**
+ * @brief Get a stream's underlying descriptor without releasing it.
+ * @param[in] directory Open stream that continues to own the descriptor.
+ * @return Borrowed descriptor. It becomes invalid when the stream closes.
+ */
+int dirfd(DIR *directory);
+
 /**
  * @brief Advance the stream to the next occupied entry.
  *

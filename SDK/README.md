@@ -34,6 +34,8 @@ Include `<sys/video.h>` to acquire a VGA surface with `video_mode(VIDEO_PLANAR)`
 
 The display owner can call `video_read_key` to wait for a physical key. Other ready processes continue to run. Navigation keys carry a BIOS scan code, and ordinary terminal input from a serial connection remains available to the owner.
 
+Use `opendirat` and `dirlstat` with an open directory stream to resolve a relative path without changing the working directory. `dirlstat` returns the metadata of a final symbolic link. `dirfd` lends the stream's descriptor for operations such as `fstat`. Close the stream with `closedir`.
+
 Use `video_poll_key` to check for a queued key during work such as a file copy. It returns one for a key and zero if the keyboard queue is empty. Pointer events stay in their queue.
 
 Use `video_read_event` to wait for either a key or a serial pointer report. The pointer reports relative motion and the current button levels. The event's tick field wraps at 16 bits. Use `video_wait_event` with a tick count to wake on input or on expiry. Check the event type for `VIDEO_EVENT_TIMEOUT` before reading the input fields.

@@ -5,6 +5,7 @@
  */
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -34,6 +35,23 @@ extern int _getcwd(char *buffer, size_t size);
  */
 extern int _read_directory(int fd, struct dirent *entry);
 
+/**
+ * @brief Open a read-only directory relative to an existing directory descriptor.
+ * @param[in] fd Descriptor anchoring a relative path.
+ * @param[in] path NUL-terminated pathname.
+ * @return New descriptor or -1 with errno set.
+ */
+extern int _open_directory_at(int fd, const char *path);
+
+/**
+ * @brief Read metadata relative to a directory without following the final link.
+ * @param[in] fd Open directory descriptor.
+ * @param[in] path NUL-terminated pathname.
+ * @param[out] info Metadata on success.
+ * @return Zero on success or -1 with errno set.
+ */
+extern int _lstat_directory_at(int fd, const char *path, struct stat *info);
+
 _Static_assert(offsetof(struct dirent, d_name) == 10 && sizeof(struct dirent) == 42,
                "Native directory record layout");
 
@@ -42,9 +60,12 @@ char *getcwd(char *buffer, size_t size)
     return _getcwd(buffer, size) < 0 ? 0 : buffer;
 }
 
-DIR *opendir(const char *path)
-{
-    int fd = open(path, O_RDONLY | O_DIRECTORY);
+/**
+ * @brief Wrap a successful open or release its descriptor on allocation failure.
+ * @param[in] fd New directory descriptor or an open error.
+ * @return Owned stream, or null with errno set.
+ */
+static DIR *new_stream(int fd) {
     DIR *directory;
 
     if (fd < 0) {
@@ -52,11 +73,29 @@ DIR *opendir(const char *path)
     }
     directory = malloc(sizeof *directory);
     if (directory == 0) {
+        int error = errno;
         close(fd);
+        errno = error;
         return 0;
     }
     directory->fd = fd;
     return directory;
+}
+
+DIR *opendir(const char *path) {
+    return new_stream(open(path, O_RDONLY | O_DIRECTORY));
+}
+
+DIR *opendirat(DIR *base, const char *path) {
+    return new_stream(_open_directory_at(base->fd, path));
+}
+
+int dirlstat(DIR *base, const char *path, struct stat *info) {
+    return _lstat_directory_at(base->fd, path, info);
+}
+
+int dirfd(DIR *directory) {
+    return directory->fd;
 }
 
 struct dirent *readdir(DIR *directory)
