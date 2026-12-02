@@ -116,13 +116,11 @@ const char *desktop_files_create_folder(struct desktop_files *files, const char 
  */
 const char *desktop_files_rename(struct desktop_files *files, const char *name);
 /**
- * @brief Remove a confirmed entry in the current directory.
- *
- * @param[in] name Single child name shown in the confirmation.
- * @param[in] expected Metadata read from the entry when confirmation opened.
- * @return Null on success, otherwise a borrowed error message.
+ * @brief Check whether a name identifies one ordinary child entry.
+ * @param[in] name NUL-terminated name to check.
+ * @return Nonzero for a nonempty name with no slash and no dot component.
  */
-const char *desktop_files_remove(const char *name, const struct stat *expected);
+int desktop_files_child_name(const char *name);
 
 /**
  * @brief Compare entry identities without following symbolic links.

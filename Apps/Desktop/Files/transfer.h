@@ -1,6 +1,6 @@
 /**
  * @file transfer.h
- * @brief Copy and move entries from the Files window.
+ * @brief Copy, move and delete entries from the Files window.
  */
 #ifndef CUPID16_DESKTOP_FILE_TRANSFER_H
 #define CUPID16_DESKTOP_FILE_TRANSFER_H
@@ -22,5 +22,19 @@
 const char *desktop_transfer(const char *folder, const char *name, const struct stat *expected,
                              const char *destination, int move, int *changed,
                              int (*canceled)(void));
+
+/**
+ * @brief Delete a child, including a folder's descendants on the same volume.
+ *
+ * @param[in] name Single component within the process's working directory.
+ * @param[in] expected Identity observed at selection or confirmation.
+ * @param[out] changed Nonzero if at least one name was removed.
+ * @param[in] canceled Callback checked before writing and between directory entries.
+ * @return Null on success or a borrowed message when deletion stops.
+ * @note A failed preflight leaves the tree intact. A stop after deletion begins can leave a
+ *     partially deleted folder. Symbolic links are removed without opening their targets.
+ */
+const char *desktop_delete(const char *name, const struct stat *expected, int *changed,
+                           int (*canceled)(void));
 
 #endif

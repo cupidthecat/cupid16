@@ -917,8 +917,9 @@ static void dialog_row(const struct graphics_canvas *canvas, int16_t y, const ch
  */
 static void paint_batch_count(const struct graphics_canvas *canvas) {
     char count[11];
-    decimal(count, dialog.completed ? dialog.completed : dialog.batch);
-    dialog_row(canvas, 32, dialog.completed ? "Completed" : "Marked entries", count);
+    int finished = dialog.completed || (dialog.action == FILE_DELETE && dialog.stopped);
+    decimal(count, finished ? dialog.completed : dialog.batch);
+    dialog_row(canvas, 32, finished ? "Completed" : "Marked entries", count);
 }
 
 /**
@@ -1061,7 +1062,12 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
             paint_batch_count(&canvas);
         else
             dialog_row(&canvas, 32, "Delete entry", dialog.name);
-        dialog_row(&canvas, 52, "From folder", files.path);
+        if (dialog.stopped && dialog.partial_delete)
+            dialog_row(&canvas, 52, "Stopped at", dialog.name);
+        else
+            dialog_row(&canvas, 52, "From folder", files.path);
+        if (dialog.includes_folder && !dialog.message)
+            label(&canvas, 12, 76, "Includes files and subfolders.", INK);
         paint_dialog_button(&canvas, FILE_ACCEPT, "Delete");
         paint_dialog_button(&canvas, FILE_DISMISS, "Cancel");
     } else {
@@ -1072,7 +1078,9 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
     }
     if (dialog.message)
         label(&canvas, 12, 76, dialog.message, 4);
-    if (dialog.stopped)
+    if (dialog.partial_delete)
+        label(&canvas, 12, 86, "Part of this folder was deleted.", INK);
+    else if (dialog.stopped)
         dialog_row(&canvas, 86, "Stopped at", dialog.name);
 }
 
@@ -2089,14 +2097,14 @@ static int transfer_canceled(void) {
  */
 static void update_file_dialog(enum dialog_result result) {
     struct video_rect area = dialog_area;
-    if (result == DIALOG_TRANSFER) {
+    if (result == DIALOG_RUN) {
         if (dialog.action == FILE_COPY)
             dialog.message = "Copying. Press Esc to cancel.";
         else
-            dialog.message =
-                dialog.action == FILE_DELETE ? "Deleting." : "Moving. Press Esc to stop.";
+            dialog.message = dialog.action == FILE_DELETE ? "Deleting. Press Esc to stop."
+                                                          : "Moving. Press Esc to stop.";
         redraw(&area);
-        result = file_dialog_transfer(&dialog, &files, transfer_canceled);
+        result = file_dialog_run(&dialog, &files, transfer_canceled);
     }
     if (result == DIALOG_IDLE)
         return;

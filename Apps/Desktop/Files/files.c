@@ -386,12 +386,7 @@ void desktop_files_parent(struct desktop_files *files) {
         files->message = "Cannot open parent directory.";
 }
 
-/**
- * @brief Check whether the name identifies one ordinary child entry.
- * @param[in] name NUL-terminated child name.
- * @return Nonzero for a nonempty name with no slash and no dot component.
- */
-static int is_child_name(const char *name) {
+int desktop_files_child_name(const char *name) {
     return *name && !strchr(name, '/') && strcmp(name, ".") && strcmp(name, "..");
 }
 
@@ -404,7 +399,7 @@ static int is_entered_name(const char *name) {
     const char *nonspace = name;
     while (*nonspace == ' ')
         ++nonspace;
-    return *nonspace && is_child_name(name);
+    return *nonspace && desktop_files_child_name(name);
 }
 
 /**
@@ -512,31 +507,6 @@ void desktop_files_toggle_mark(struct desktop_files *files, unsigned row) {
     }
     memcpy(mark->name, name, strlen(name) + 1u);
     ++files->marked_count;
-}
-
-const char *desktop_files_remove(const char *name, const struct stat *expected) {
-    struct stat now;
-    if (!is_child_name(name))
-        return "Select a file or folder.";
-    if (lstat(name, &now) < 0)
-        return errno == ENOENT ? "This entry is gone." : "Cannot read this entry.";
-    if (!desktop_entry_matches(expected, &now))
-        return "The entry changed. Select it again.";
-    if ((S_ISDIR(now.st_mode) ? rmdir(name) : unlink(name)) < 0) {
-        switch (errno) {
-            case ENOTEMPTY:
-                return "This folder is not empty.";
-            case EROFS:
-                return "This disk is read-only.";
-            case EBUSY:
-                return "This entry is in use.";
-            case ENOENT:
-                return "This entry is gone.";
-            default:
-                return "Cannot delete this entry.";
-        }
-    }
-    return 0;
 }
 
 /** @brief Read a bounded preview and replace control bytes with question marks. */

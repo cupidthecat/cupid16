@@ -1,6 +1,6 @@
 /**
  * @file transfer.c
- * @brief Stage recursive transfers and remove verified originals after cross-volume moves.
+ * @brief Copy, move and delete entries and folder trees from Files.
  */
 #include "transfer.h"
 
@@ -22,13 +22,17 @@ struct level {
     unsigned peer;  ///< Parent path length in the corresponding tree.
 };
 
-/** @brief Storage for one modal transfer, shared by copying and cleanup. */
+/** @brief Storage for one modal file operation. */
 static struct {
     char source[CUPID16_PATH_MAX + 1u];
     char staging[CUPID16_PATH_MAX + 1u];
     char target[CUPID16_PATH_MAX + 1u];
     struct level levels[CUPID16_PATH_MAX / 2u + 1u];
-    uint8_t buffer[1024];
+
+    union {
+        uint8_t buffer[1024];                          ///< Data being copied or compared.
+        ino_t directories[CUPID16_PATH_MAX / 2u + 1u]; ///< Directory identities during Delete.
+    };
 } work;
 
 /** @brief What to do with the entries in a transfer tree. */
@@ -36,6 +40,14 @@ enum tree_action {
     TREE_COPY,    ///< Copy the source into the staging directory.
     TREE_DISCARD, ///< Remove the failed staging directory.
     TREE_REMOVE,  ///< Remove source entries that still match the published copy.
+    TREE_CHECK,   ///< Check a folder before any entry is deleted.
+    TREE_DELETE,  ///< Delete entries from the checked source tree.
+};
+
+/** @brief State shared by the preflight and deletion walks. */
+struct delete_tree {
+    ino_t root;   ///< Inode selected in Files.
+    int *changed; ///< Set after any entry is removed.
 };
 
 /** @brief Append a complete component, leaving the parent unchanged if it will not fit. */
@@ -160,16 +172,31 @@ static int entry_on_volume(const char *path, dev_t device, struct stat *info) {
     return 0;
 }
 
-/** @brief Return the next real child and close the directory before descending. */
-static int read_child(const char *path, dev_t device, off_t *position, char *name) {
+/**
+ * @brief Return the next real child and close the directory before descending.
+ *
+ * @param[in] path Current directory.
+ * @param[in] device Expected device, or zero to accept any volume.
+ * @param[in] identity Expected directory inode during Delete, or null.
+ * @param[in,out] position Slot offset to resume.
+ * @param[out] name Buffer for one extended file name and its terminator.
+ * @param[out] child Child metadata from the open directory during Delete, or null.
+ * @return One for a child, zero at the end, or minus one with errno set.
+ */
+static int read_child(const char *path, dev_t device, const ino_t *identity, off_t *position,
+                      char *name, struct stat *child) {
     struct stat expected, opened;
-    if (device && entry_on_volume(path, device, &expected) < 0)
+    if ((device || identity) && entry_on_volume(path, device, &expected) < 0)
         return -1;
+    if (identity && (!S_ISDIR(expected.st_mode) || expected.st_ino != *identity)) {
+        errno = EBUSY;
+        return -1;
+    }
     DIR *directory = opendir(path);
     if (!directory)
         return -1;
     errno = 0;
-    if (device && fstat(dirfd(directory), &opened) == 0 &&
+    if ((device || identity) && fstat(dirfd(directory), &opened) == 0 &&
         !desktop_entry_matches(&expected, &opened))
         errno = EBUSY;
     if (!errno && *position)
@@ -183,7 +210,7 @@ static int read_child(const char *path, dev_t device, off_t *position, char *nam
     int result = errno ? -1 : 0;
     if (entry) {
         *position = telldir(directory);
-        if (*position < 0)
+        if (*position < 0 || (child && dirlstat(directory, entry->d_name, child) < 0))
             result = -1;
         else {
             memcpy(name, entry->d_name, entry->d_namlen + 1u);
@@ -257,24 +284,44 @@ static int matches_copy(const struct stat *info, dev_t device, int (*canceled)(v
     return 0;
 }
 
-/** @brief Check the path again after reading file data, before deleting its name. */
+/**
+ * @brief Recheck a file after any preceding reads before removing its name.
+ * @param[in] expected Identity, size, time and mode of the entry last checked.
+ * @return Zero after unlinking the source, or minus one with errno set.
+ */
 static int remove_original(const struct stat *expected) {
     struct stat current;
-    if (lstat(work.source, &current) < 0 || !same_version(expected, &current))
+    if (lstat(work.source, &current) < 0)
         return -1;
+    if (!same_version(expected, &current)) {
+        errno = EBUSY;
+        return -1;
+    }
     return unlink(work.source);
 }
 
 /**
- * @brief Walk a transfer tree without pinning descriptors for every nested directory.
+ * @brief Walk a tree with one transient directory stream, even at the maximum depth.
  *
- * Deletion starts again at the first remaining child because removal can change the stream.
+ * Delete keeps slot offsets because writable native directories clear a removed slot in place.
+ * Transfer cleanup can restart at the first remaining entry.
+ *
+ * @param[in] action Walk to perform.
+ * @param[in] device Expected device, or zero when a copy may cross mount points.
+ * @param[in] target Device holding the staged or published copy, when applicable.
+ * @param[in] canceled Callback that reports a pending Escape key.
+ * @param[in,out] deletion Selected root and change flag for a Delete walk, or null.
+ * @return Zero on completion, or minus one with errno set.
  */
-static int walk_tree(enum tree_action action, dev_t device, dev_t target, int (*canceled)(void)) {
+static int walk_tree(enum tree_action action, dev_t device, dev_t target, int (*canceled)(void),
+                     struct delete_tree *deletion) {
     char *path = action == TREE_DISCARD ? work.staging : work.source;
     char *peer = action == TREE_COPY ? work.staging : action == TREE_REMOVE ? work.target : 0;
+    int resume = action == TREE_COPY || deletion;
     unsigned depth = 0;
     off_t position = 0;
+    if (deletion)
+        work.directories[0] = deletion->root;
     for (;;) {
         char name[CUPID16_LONG_NAME_MAX + 1u];
         struct stat info;
@@ -282,18 +329,30 @@ static int walk_tree(enum tree_action action, dev_t device, dev_t target, int (*
             errno = EINTR;
             return -1;
         }
-        int next = read_child(path, device, &position, name);
+        const ino_t *identity = deletion ? &work.directories[depth] : 0;
+        int next = read_child(path, device, identity, &position, name, deletion ? &info : 0);
         if (next < 0)
             return -1;
         if (!next) {
-            if (action != TREE_COPY) {
+            if (action == TREE_COPY) {
+                if (lstat(work.source, &info) < 0 || copy_time(work.staging, &info) < 0)
+                    return -1;
+            } else if (action != TREE_CHECK) {
                 if (action == TREE_REMOVE && (entry_on_volume(path, device, &info) < 0 ||
                                               !matches_copy(&info, target, canceled)))
                     return -1;
+                if (action == TREE_DELETE) {
+                    if (entry_on_volume(path, device, &info) < 0)
+                        return -1;
+                    if (!S_ISDIR(info.st_mode) || info.st_ino != *identity) {
+                        errno = EBUSY;
+                        return -1;
+                    }
+                }
                 if (rmdir(path) < 0)
                     return -1;
-            } else if (lstat(work.source, &info) < 0 || copy_time(work.staging, &info) < 0) {
-                return -1;
+                if (deletion)
+                    *deletion->changed = 1;
             }
             if (!depth)
                 return 0;
@@ -301,14 +360,19 @@ static int walk_tree(enum tree_action action, dev_t device, dev_t target, int (*
             path[parent->path] = 0;
             if (peer)
                 peer[parent->peer] = 0;
-            position = action == TREE_COPY ? parent->position : 0;
+            position = resume ? parent->position : 0;
             continue;
         }
 
         struct level here = {position, strlen(path), peer ? strlen(peer) : 0};
         if (append_name(path, here.path, name) < 0 ||
-            (peer && append_name(peer, here.peer, name) < 0) ||
-            entry_on_volume(path, device, &info) < 0)
+            (peer && append_name(peer, here.peer, name) < 0))
+            return -1;
+        if (deletion && info.st_dev != device) {
+            errno = EXDEV;
+            return -1;
+        }
+        if (!deletion && entry_on_volume(path, device, &info) < 0)
             return -1;
         int created = 0;
         if (action == TREE_COPY && copy_entry(&info, &created, canceled) < 0)
@@ -317,15 +381,19 @@ static int walk_tree(enum tree_action action, dev_t device, dev_t target, int (*
             return -1;
         if (S_ISDIR(info.st_mode)) {
             work.levels[depth++] = here;
+            if (deletion)
+                work.directories[depth] = info.st_ino;
             position = 0;
         } else {
             if ((action == TREE_DISCARD && unlink(path) < 0) ||
-                (action == TREE_REMOVE && remove_original(&info) < 0))
+                ((action == TREE_REMOVE || action == TREE_DELETE) && remove_original(&info) < 0))
                 return -1;
+            if (action == TREE_DELETE)
+                *deletion->changed = 1;
             path[here.path] = 0;
             if (peer)
                 peer[here.peer] = 0;
-            if (action != TREE_COPY)
+            if (!resume)
                 position = 0;
         }
     }
@@ -378,7 +446,7 @@ static const char *stage_copy(const struct stat *info, unsigned prefix, dev_t so
             break;
     }
     if (!result && S_ISDIR(info->st_mode))
-        result = walk_tree(TREE_COPY, source, target, canceled);
+        result = walk_tree(TREE_COPY, source, target, canceled, 0);
     if (!result && canceled()) {
         errno = EINTR;
         result = -1;
@@ -391,7 +459,7 @@ static const char *stage_copy(const struct stat *info, unsigned prefix, dev_t so
     int error = errno;
     work.staging[root] = 0;
     if (created) {
-        int removed = S_ISDIR(info->st_mode) ? walk_tree(TREE_DISCARD, target, 0, canceled)
+        int removed = S_ISDIR(info->st_mode) ? walk_tree(TREE_DISCARD, target, 0, canceled, 0)
                                              : unlink(work.staging);
         if (removed < 0)
             return "Copy incomplete. A .copy- entry may remain.";
@@ -426,7 +494,7 @@ static const char *move_across(const struct stat *info, const struct stat *targe
                 !desktop_entry_matches(info, &current) ||
                 !matches_copy(&current, target->st_dev, canceled) ||
                 (S_ISDIR(info->st_mode)
-                     ? walk_tree(TREE_REMOVE, info->st_dev, target->st_dev, canceled)
+                     ? walk_tree(TREE_REMOVE, info->st_dev, target->st_dev, canceled, 0)
                      : remove_original(&current)) < 0)
                 message = "Copied. Source removal stopped.";
         }
@@ -497,4 +565,66 @@ const char *desktop_transfer(const char *folder, const char *name, const struct 
     if (errno != EXDEV || info.st_dev == target.st_dev)
         return transfer_error(errno);
     return move_across(&info, &target, prefix, changed, canceled);
+}
+
+/**
+ * @brief Describe why Delete stopped.
+ * @param[in] error Error from the operation.
+ * @return Borrowed text for the Delete dialog.
+ */
+static const char *delete_error(int error) {
+    switch (error) {
+        case EINTR:
+            return "Deletion stopped.";
+        case ENOENT:
+            return "This entry is gone.";
+        case ENOTEMPTY:
+            return "The folder changed. Select it again.";
+        case EROFS:
+        case EBUSY:
+        case EXDEV:
+        case ENAMETOOLONG:
+            return transfer_error(error);
+        default:
+            return "Cannot delete this entry.";
+    }
+}
+
+const char *desktop_delete(const char *name, const struct stat *expected, int *changed,
+                           int (*canceled)(void)) {
+    struct stat info;
+    *changed = 0;
+    if (!desktop_files_child_name(name))
+        return "Select a file or folder.";
+    if (lstat(name, &info) < 0)
+        return delete_error(errno);
+    if (!desktop_entry_matches(expected, &info))
+        return delete_error(EBUSY);
+    if (canceled())
+        return delete_error(EINTR);
+    memcpy(work.source, name, strlen(name) + 1u);
+
+    if (!S_ISDIR(info.st_mode)) {
+        if (remove_original(&info) < 0)
+            return delete_error(errno);
+    } else {
+        struct stat parent;
+        if (lstat(".", &parent) < 0)
+            return delete_error(errno);
+        if (info.st_dev != parent.st_dev)
+            return delete_error(EXDEV);
+        struct mount_info volume;
+        if (get_mount(info.st_dev - 1u, &volume) != 1 || volume.device != info.st_dev ||
+            (volume.flags & MOUNT_UNAVAILABLE))
+            return "This disk is unavailable.";
+        if (volume.flags & MOUNT_READ_ONLY)
+            return delete_error(EROFS);
+
+        struct delete_tree deletion = {info.st_ino, changed};
+        if (walk_tree(TREE_CHECK, info.st_dev, 0, canceled, &deletion) < 0 ||
+            walk_tree(TREE_DELETE, info.st_dev, 0, canceled, &deletion) < 0)
+            return delete_error(errno);
+    }
+    *changed = 1;
+    return 0;
 }

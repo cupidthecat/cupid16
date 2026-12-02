@@ -68,8 +68,7 @@ def check_entries(qemu, session, screenshot):
             expect_file_names(monitor, screenshot, files)
 
             confirm("full")
-            type_keys(monitor, "tab", "ret")
-            expect_folder_error(monitor, screenshot, "This folder is not empty.")
+            expect_labels(monitor, screenshot, {(145, 220): "Includes files and subfolders."})
             type_keys(monitor, "ret")
             expect_file_names(monitor, screenshot, files)
             type_keys(monitor, "down", "down")
@@ -109,6 +108,25 @@ def check_entries(qemu, session, screenshot):
             type_keys(monitor, "esc")
             read_console(serial, PROMPT)
 
+            for line in ("mkdir -p /tmp/remove/tree/deep /tmp/remove/tree/other",
+                         "echo erase > /tmp/remove/tree/deep/leaf",
+                         "ln -s /tmp/ops/full /tmp/remove/tree/link",
+                         "echo keep > /tmp/remove/keep", "echo erase > /tmp/remove/z-last"):
+                assert shell(serial, line) == b"", line
+            serial.sendall(b"desktop /tmp/remove\r")
+            expect_pixels(monitor, screenshot, {(200, 86): ACTIVE})
+            pointer = SerialPointer(channel)
+            pointer.wait_ready(monitor, screenshot)
+            type_keys(monitor, "f7", "up", "up", "ret")
+            expect_file_names(monitor, screenshot, ["tree", "keep", "z-last"])
+            type_keys(monitor, "spc", "down", "down", "spc", "delete")
+            expect_labels(monitor, screenshot, {(145, 176): "Marked entries", (235, 176): "2",
+                                                 (145, 220): "Includes files and subfolders."})
+            click(247, 247)
+            expect_file_names(monitor, screenshot, ["keep"])
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+
             assert shell(serial, f"mkdir -p {long_folder}") == b""
             assert shell(serial, f"cd {long_folder}") == b""
             assert shell(serial, "echo blank > '   '") == b""
@@ -127,6 +145,8 @@ def check_entries(qemu, session, screenshot):
         assert set(shell(serial, "ls /tmp/ops").splitlines()) == {b"full", b"alias", b"shortcut"}
         assert shell(serial, "cat /tmp/ops/alias") == b"hello\r\n"
         assert shell(serial, "cat /tmp/ops/full/note") == b"keep\r\n"
+        assert shell(serial, "ls /tmp/remove") == b"keep\r\n"
+        assert shell(serial, "cat /tmp/remove/keep") == b"keep\r\n"
         assert shell(serial, f"ls {long_folder}") == b""
         serial.sendall(b"exit\r")
         read_console(serial, MONITOR)
@@ -147,7 +167,7 @@ def main():
         session = Path(work) / "files.img"
         shutil.copyfile(args.system, session)
         check_entries(args.qemu, session, Path(work) / "files.ppm")
-    print("Files properties, delete confirmation, error handling and reboot checks passed.")
+    print("Files properties, folder deletion, error handling and reboot checks passed.")
 
 
 if __name__ == "__main__":
