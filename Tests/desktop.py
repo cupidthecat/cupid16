@@ -428,8 +428,9 @@ def check_create_folder(qemu, system, screenshot):
             expect_pixels(monitor, screenshot, {(145, 150): ACTIVE})
             cursor.move(240, 247)
             cursor.click()
-            expect_pixels(monitor, screenshot, {(145, 150): DESK})
-            type_keys(monitor, "up", "up")
+            expect_labels(monitor, screenshot, {(170, 150): "zoo 2"}, ink=WHITE, paper=BLUE)
+            cursor.move(350, 129)
+            cursor.click()
             expect_file_names(monitor, screenshot, ["Cake", "taken", "zoo 2"])
 
             type_keys(monitor, "f8")
