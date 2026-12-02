@@ -33,7 +33,8 @@ enum edit_action {
 /** @brief Current selection and document. */
 struct editor {
     struct graphics_sprite image; ///< Editable document.
-    unsigned x, y;                ///< Selected pixel within the image.
+    unsigned x;                   ///< Selected column within the image.
+    unsigned y;                   ///< Selected row within the image.
     unsigned color;               ///< Palette index applied by the Color tool.
     enum edit_tool tool;          ///< Operation applied by Space or the primary button.
     const char *path;             ///< Borrowed display name or pathname.

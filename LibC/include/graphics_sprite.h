@@ -22,8 +22,10 @@ enum sprite_kind {
 /** @brief Editable pixel and mask planes in row order. */
 struct graphics_sprite {
     uint8_t kind;                  ///< A sprite_kind value.
-    uint8_t width, height;         ///< Dimensions from 1 through SPRITE_LIMIT.
-    uint8_t hot_x, hot_y;          ///< Pointer hotspot, or zero for an icon.
+    uint8_t width;                 ///< Width from 1 through SPRITE_LIMIT pixels.
+    uint8_t height;                ///< Height from 1 through SPRITE_LIMIT pixels.
+    uint8_t hot_x;                 ///< Hotspot column, or zero for an icon.
+    uint8_t hot_y;                 ///< Hotspot row, or zero for an icon.
     uint8_t colors[SPRITE_PIXELS]; ///< VGA palette indices from 0 through 15.
     uint8_t mask[SPRITE_PIXELS];   ///< Zero hides the pixel and one shows it.
 };
