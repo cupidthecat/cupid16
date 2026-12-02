@@ -57,6 +57,8 @@ The VFS keeps a volume driver separate from the descriptor table. Each open desc
 
 The native mount table covers directories by inode. A pathname enters the attached filesystem when it reaches a mount point. `..` at a mounted root leads to the parent of that mount point. Absolute symbolic links start at the boot volume, while relative links start in the directory containing the link. Open descriptions and working directories retain their volume identities. An unmount requires all descriptions, working directories and nested mounts to be released first. External MINIX volumes each keep one cached block and one bitmap sector, and commit writes before returning to the caller.
 
+A writable system diskette can cache up to 16 sectors in 8 KiB of conventional memory. The cache is optional and requires a working BIOS diskette change check. Writes finish through BIOS and invalidate the corresponding cached sector so a subsequent read can check the on-disk bytes. A detected diskette change makes the mount unavailable until it is closed.
+
 Each FAT mount shares the volume parser used by the `fat` utility. It keeps one allocation sector and one directory or payload sector, plus positions for the last directory and file traversed. A directory is identified by its starting cluster and a regular file by its short directory record. The VFS keeps 32-bit inode identifiers. `readdir_long` returns longer names while the existing directory calls retain their record layouts.
 
 Each foreground application starts with its own descriptor table. Its file handles share the mounted volume and keep their own positions. A launch with `runw` can open writable handles when the volume is clean. Exit closes the application's handles. Filesystem repair requires a separate checker.

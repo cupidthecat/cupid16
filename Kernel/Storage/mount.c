@@ -6,6 +6,7 @@
 #include "../../LibC/include/sys/mount.h"
 #include "Fat/vfs_fat.h"
 #include "minix.h"
+#include "root_disk.h"
 #include "rtc.h"
 
 #define EXTERNAL_VOLUMES (CUPID16_MOUNT_LIMIT - 1u)
@@ -66,6 +67,8 @@ int mount_next(uint16_t after, struct mount_info *info) {
             !((const struct minix_volume *)table->volume)->write_sector)
             info->flags = MOUNT_READ_ONLY;
         if (!slot) {
+            if (mount_ready(0) != VFS_OK)
+                info->flags |= MOUNT_UNAVAILABLE;
             info->source[0] = 'r';
             info->source[1] = 'o';
             info->source[2] = 'o';
@@ -115,7 +118,7 @@ static enum vfs_status medium_ready(struct mounted_volume *volume) {
 
 enum vfs_status mount_ready(uint16_t volume) {
     if (!volume)
-        return VFS_OK;
+        return root_disk_ready() ? VFS_OK : VFS_IO;
     if (!mount_table(volume))
         return VFS_UNMOUNTED;
     return medium_ready(&volumes[volume - 1u]);
