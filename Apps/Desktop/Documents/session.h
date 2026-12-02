@@ -52,8 +52,15 @@ int document_waiting(void);
 
 /**
  * @brief Disconnect an application whose last window closed.
- * @param[in] id Manifest identifier, or null to disconnect every application.
+ * @param[in] id Manifest identifier, or null to drain all children at desktop exit.
  */
 void document_disconnect(const char *id);
+
+/**
+ * @brief Retire an idle helper if both document slots are occupied.
+ * @pre No application is waiting for a reply. The desktop owns the display.
+ * @note Document windows keep their content and reconnect on the next request.
+ */
+void document_make_room(void);
 
 #endif

@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <sys/video.h>
 #include <sys/wait.h>
 
 #define DOCUMENT_SESSIONS 2u
@@ -238,9 +239,30 @@ int document_waiting(void) {
     return exchange.session != 0;
 }
 
+/**
+ * @brief Close the pipes and give the child time to exit on EOF.
+ * @param[in,out] session Child connection to retire.
+ */
+static void drain_session(struct document_session *session) {
+    disconnect(session);
+    struct video_event event;
+    for (unsigned i = 0; session->child && i < 8; ++i) {
+        if (video_wait_event(&event, 1) < 0)
+            break;
+        disconnect(session);
+    }
+}
+
 void document_disconnect(const char *id) {
     for (unsigned slot = 0; slot < DOCUMENT_SESSIONS; ++slot) {
-        if (!id || !strcmp(sessions[slot].app.id, id))
+        if (!id)
+            drain_session(&sessions[slot]);
+        else if (!strcmp(sessions[slot].app.id, id))
             disconnect(&sessions[slot]);
     }
+}
+
+void document_make_room(void) {
+    if (sessions[0].child && sessions[1].child)
+        drain_session(&sessions[0]);
 }

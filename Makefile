@@ -11,7 +11,7 @@ OBJCOPY16 ?= ia16-elf-objcopy
 READELF16 ?= ia16-elf-readelf
 AR16 ?= ia16-elf-ar
 HOST_CC ?= cc
-NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch mount umount fat textedit hexview desktop iconedit
+NATIVE_PROGRAMS := cat sh ls mkdir rmdir rm ln mv date touch mount umount fat textedit hexview desktop iconedit clipbook
 NATIVE_BINARIES := $(addprefix out/apps/,$(NATIVE_PROGRAMS))
 SYSTEM_PROGRAMS := $(foreach app,$(NATIVE_PROGRAMS),--program out/apps/$(app) /bin/$(app))
 APP_MANIFESTS := $(wildcard Installed/usr/share/apps/*)
@@ -223,7 +223,7 @@ out/%/cupid16.img: out/%/kernel.bin Boot/floppy.asm Include/boot.inc Tools/build
 -include $(wildcard out/release/*.d out/debug/*.d out/release/$(KERNEL_MOUSE_DIR)/*.d \
                     out/debug/$(KERNEL_MOUSE_DIR)/*.d out/release/Video/*.d out/debug/Video/*.d \
                     out/release/Events/*.d out/debug/Events/*.d out/release/Resources/*.d out/debug/Resources/*.d \
-                    out/sdk/*.d out/apps/*.d out/apps/iconedit-obj/*.d \
+                    out/sdk/*.d out/apps/*.d out/apps/iconedit-obj/*.d out/apps/clipbook-obj/*.d \
                     out/apps/desktop-obj/*.d out/apps/desktop-obj/*/*.d out/host/*.d)
 
 out/sdk/crt0.o out/sdk/syscalls.o out/sdk/video_syscalls.o out/sdk/event_timer.o out/sdk/resource_syscalls.o out/sdk/clipboard_syscalls.o out/sdk/memory.o: out/sdk/%.o: LibC/%.asm Makefile
@@ -295,6 +295,12 @@ $(ICON_EDITOR_OBJECTS): out/apps/iconedit-obj/%.o: Apps/IconEditor/%.c Makefile 
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
+CLIP_BOOK_OBJECTS := $(addprefix out/apps/clipbook-obj/,main.o book.o view.o)
+
+$(CLIP_BOOK_OBJECTS): out/apps/clipbook-obj/%.o: Apps/ClipBook/%.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
 out/host/libc-app.o: Tests/libc_app.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
@@ -361,6 +367,7 @@ sh_objects := out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o
 fat_objects := out/apps/fat-main.o out/apps/fat-fat.o out/apps/fat-names.o out/apps/fat-write.o
 desktop_objects := $(DESKTOP_OBJECTS)
 iconedit_objects := $(ICON_EDITOR_OBJECTS) out/apps/desktop-obj/Controls/text_field.o
+clipbook_objects := $(CLIP_BOOK_OBJECTS) out/apps/desktop-obj/Controls/text_field.o
 
 define link_program
 out/apps/$(1).elf out/apps/$(1).map &: $(or $($(1)_objects),out/apps/$(1).o) out/sdk/crt0.o out/sdk/libc.a Build/app.ld
@@ -429,8 +436,8 @@ audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUD
 	$(PYTHON) Tools/audit_cpu.py --nasm "$(NASM)" --ar "$(AR16)" --build out/debug --build out/release \
 		--startup out/sdk/crt0.o --library out/sdk/libc.a $(NATIVE_BINARIES) $(AUDIT_PROBES)
 
-.PHONY: test-host test-video test-timers test-resources test-icon-editor test-document-store test-document-filters test-clipboard test-desktop-release test-desktop-debug test-fat test-mounts test-boot test-minix test-programs test-sdk
-test: audit test-boot test-minix test-desktop-release test-desktop-debug test-programs test-fat test-mounts test-video test-timers test-resources test-icon-editor test-document-store test-document-filters test-clipboard test-sdk test-host
+.PHONY: test-host test-video test-timers test-resources test-icon-editor test-document-store test-document-filters test-clipboard test-clip-book test-desktop-release test-desktop-debug test-fat test-mounts test-boot test-minix test-programs test-sdk
+test: audit test-boot test-minix test-desktop-release test-desktop-debug test-programs test-fat test-mounts test-video test-timers test-resources test-icon-editor test-document-store test-document-filters test-clipboard test-clip-book test-sdk test-host
 
 out/host/root-disk-test: Tests/root_disk.c Kernel/Storage/root_disk.c Kernel/Storage/root_disk.h Kernel/arena.h Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
@@ -470,6 +477,10 @@ test-document-filters: out/release/kernel.bin out/debug/kernel.bin out/apps/sh o
 test-clipboard: release debug out/release/hard-disk.img out/host/clipboard-app.aout
 	$(PYTHON) Tests/desktop_clipboard.py --qemu "$(QEMU)" --program out/host/clipboard-app.aout \
 		--system out/release/hard-disk.img out/release/cupid16.img out/debug/cupid16.img
+
+test-clip-book: out/release/hard-disk.img out/release/cupid16.img
+	$(PYTHON) Tests/clip_book.py --qemu "$(QEMU)" --system out/release/hard-disk.img \
+		--floppy out/release/cupid16.img --program out/apps/clipbook --shell out/apps/sh
 
 test-desktop-release test-desktop-debug: test-desktop-%: out/%/desktop-system.img out/%/desktop-hard-disk.img out/%/system.img out/%/hard-disk.img
 	$(PYTHON) Tests/desktop.py --nasm "$(NASM)" --qemu "$(QEMU)" \

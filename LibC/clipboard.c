@@ -1,8 +1,22 @@
 /**
  * @file clipboard.c
- * @brief Match clipboard offers with a client's accepted formats.
+ * @brief Check shared data formats and match offers with accepted formats.
  */
 #include <sys/clipboard.h>
+
+int clipboard_bitmap_valid(const void *data, uint16_t bytes) {
+    const uint8_t *bitmap = data;
+    if (bytes < CLIPBOARD_BITMAP_HEADER)
+        return 0;
+    unsigned width = bitmap[0], height = bitmap[1];
+    if (!width || width > CLIPBOARD_BITMAP_SIDE || !height || height > CLIPBOARD_BITMAP_SIDE ||
+        bytes != CLIPBOARD_BITMAP_HEADER + width * height)
+        return 0;
+    for (unsigned i = CLIPBOARD_BITMAP_HEADER; i < bytes; ++i)
+        if (bitmap[i] > 15 && bitmap[i] != CLIPBOARD_BITMAP_CLEAR)
+            return 0;
+    return 1;
+}
 
 uint16_t clipboard_negotiate(uint16_t format, uint16_t offered,
                              const struct clipboard_acceptance *target, uint16_t count) {

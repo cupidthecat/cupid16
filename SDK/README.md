@@ -48,6 +48,8 @@ Read with `clipboard_read`. A zero capacity requests only the format, length and
 
 The built-in text format uses printable ASCII, tabs and LF line breaks. The file-list format starts with a four-byte `clipboard_file_list` header, followed by a 20-byte `clipboard_file` and NUL-terminated absolute path for each item. Record lengths include that terminator and all integer fields use little endian. The identity fields let the recipient detect changes before acting. Applications can agree on opaque formats using IDs starting at `CLIPBOARD_PRIVATE`.
 
+`CLIPBOARD_BITMAP` starts with one byte each for width and height, from 1 through 32. The following `width * height` bytes hold pixels in top-down row order. Use indices 0 through 15 from the default VGA palette and 255 for transparency. Call `clipboard_bitmap_valid` before drawing or editing received data. Icon Editor and Clip Book both use this format.
+
 Use `clipboard_negotiate` with the formats and actions supported by a drop site. It returns an agreed copy or move, or zero for refusal. A move authorizes removal only after the target publishes its result. Files leaves refused entries in a pending move list and consumes completed ones using a conditional update. The desktop tracks pointer drags separately from the system clipboard so a drop can be rejected or canceled while the earlier item stays available.
 
 ## Resource bundles

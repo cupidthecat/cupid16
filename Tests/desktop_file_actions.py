@@ -148,8 +148,8 @@ def check_entries(qemu, session, screenshot):
             click(247, 247)
             expect_pixels(monitor, screenshot, {(145, 150): DESK})
             click(23, 17)
-            expect_labels(monitor, screenshot, {(22, 104): "Exit to shell"})
-            click(68, 107)
+            expect_labels(monitor, screenshot, {(22, 104): "Clip Book", (22, 122): "Exit to shell"})
+            click(68, 125)
             read_console(serial, PROMPT)
 
     with boot(qemu, session) as (serial, monitor):

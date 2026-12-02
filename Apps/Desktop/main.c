@@ -18,6 +18,7 @@
 #include <sys/event_timer.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 
 /** @brief Desktop and window geometry in the 640 by 480 mode. */
@@ -98,6 +99,7 @@ enum launch_action {
     LAUNCH_FILES,
     LAUNCH_CLOCK,
     LAUNCH_APPLICATIONS,
+    LAUNCH_CLIPBOOK,
     LAUNCH_EXIT,
     LAUNCH_COUNT
 };
@@ -527,8 +529,8 @@ static void paint_path_tail(const struct graphics_canvas *canvas, int16_t x, int
 static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struct video_rect area,
                        uint8_t count, uint8_t selected) {
     static const struct menu_label launcher[LAUNCH_COUNT] = {
-        {"Running Applications", ">"}, {"Files", "F1"},       {"Clock", "F2"},
-        {"Applications", ">"},         {"Exit to shell", ""},
+        {"Running Applications", ">"}, {"Files", "F1"},   {"Clock", "F2"},
+        {"Applications", ">"},         {"Clip Book", ""}, {"Exit to shell", ""},
     };
     static const struct menu_label commands[WIN_ACTION_COUNT] = {
         [WIN_RESTORE] = {"Restore", "F5"},   [WIN_MOVE] = {"Move", ""},
@@ -2311,6 +2313,38 @@ static void request_exit(void) {
     }
 }
 
+/** @brief Give Clip Book the display and redraw this session when it closes. */
+static void run_clipbook(void) {
+    if (document_waiting()) {
+        files.message = "Wait for the document operation to finish.";
+        show_window(WINDOW_FILES);
+        redraw(&windows[WINDOW_FILES].area);
+        return;
+    }
+    document_make_room();
+    if (video_mode(VIDEO_RESTORE) < 0) {
+        failed = 1;
+        return;
+    }
+    pid_t child = fork();
+    if (!child) {
+        char *const args[] = {"clipbook", 0};
+        execve("/bin/clipbook", args, 0);
+        _exit(1);
+    }
+    int state;
+    int open_failed = child < 0 || waitpid(child, &state, 0) != child || state;
+    if (video_mode(VIDEO_PLANAR) < 0) {
+        failed = 1;
+        return;
+    }
+    if (open_failed) {
+        files.message = "Could not open Clip Book.";
+        show_window(WINDOW_FILES);
+    }
+    redraw(0);
+}
+
 /**
  * @brief Run the selected menu command.
  * @param[in] kind Menu that owns the row.
@@ -2335,6 +2369,8 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
         set_menu(MENU_NONE, 0);
         if (row == LAUNCH_EXIT)
             request_exit();
+        else if (row == LAUNCH_CLIPBOOK)
+            run_clipbook();
         else if (row == LAUNCH_FILES)
             show_files();
         else

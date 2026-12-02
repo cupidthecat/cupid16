@@ -44,7 +44,7 @@ int16_t clipboard_store(const struct clipboard_item *offer, uint16_t segment, ui
         payload = 0;
     } else {
         if (!bytes || bytes > CLIPBOARD_BYTES ||
-            (format > CLIPBOARD_FILES && format < CLIPBOARD_PRIVATE))
+            (format > CLIPBOARD_BITMAP && format < CLIPBOARD_PRIVATE))
             return -EINVAL;
         if (!payload) {
             payload = arena_alloc_movable(&kernel_arena, CLIPBOARD_BYTES / 16u, CLIPBOARD_OWNER);
