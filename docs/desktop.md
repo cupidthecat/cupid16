@@ -22,6 +22,9 @@ Enter `desktop` at the native shell. Use `desktop /etc` to start the file browse
 | Arrow keys | Move among icons. Up and Down move through lists and scroll the preview. |
 | Page Up or Page Down | Move to the previous or next page in Files. |
 | Enter or Backspace | In Files, open the selection or go to the parent directory. |
+| Ctrl+P | In Files, preview the selected file. |
+| Ctrl+S | Save changes in Text Editor. |
+| Ctrl+W | Discard unsaved changes and close the document window. |
 | R | Read the hardware clock immediately when Clock has focus. |
 | Escape | Dismiss an open menu or return to the shell. |
 
@@ -55,7 +58,13 @@ Open File → Find Files or press Ctrl+F. Type part of a filename, then press En
 
 Results show the entry and its containing folder. Page Up and Page Down or the Previous and Next buttons change pages. Choose a match with the arrow keys or the mouse. Enter, Show in Files, or a double-click opens its folder and selects the match in the current display and sort mode. Tab switches between the query and the results. Escape or Stop ends a scan and keeps the matches already shown. Escape closes the window when the scan is idle.
 
-Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Opening a regular file shows a read-only preview of its first 1,024 bytes. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
+Click Up beside the path to open the parent folder. The scrollbar arrows move the selection by one entry, and clicking the track above or below the marker changes pages. Navigation starts in the directory you pass or inherits the shell's current directory. The shell's working directory stays the same when you exit.
+
+Press Enter or double-click a file to open it in its installed application. When several applications accept the extension, Files lets you choose one. Use Ctrl+P for the read-only preview at any time. Files also opens that preview for types without a handler. The preview shows the first 1,024 bytes.
+
+Text Editor opens `.txt`, `.md`, and `.log` files in one window. Use the arrow keys or click a line to move the insertion point. Press Ctrl+S to save. The editor preserves Unix and DOS line endings. It can edit up to 2,048 characters of ASCII text. Files with mixed line endings, binary data, or multiple hard links open for reading. Hex Viewer opens `.bin`, `.hex`, and `.log` files in separate windows and displays the first 512 bytes in hex.
+
+Open an installed application from **Cupid16 → Applications**. The Text Editor shortcut opens the same window as the launcher. Choose **Running Applications** to switch between open document windows.
 
 Click the left title-bar button to open a window's system menu. The two buttons on the right minimize the window and toggle its maximized size. Double-click the title itself to maximize the window or restore its previous bounds. Drag the title to move a normal window or drag a border or corner to resize it. The outline shows where the window will land. Release the button to apply the change, or press Escape while dragging to cancel.
 

@@ -30,6 +30,30 @@ The headers in `include` document the available calls for files, processes, heap
 
 Use `fcntl(fd, F_DUPFD, minimum)` to duplicate an open descriptor at or above a chosen number. The descriptors share the file position. Each has its own close-on-exec flag, which can be read with `F_GETFD` and set with `F_SETFD`. A new duplicate starts with the flag clear. Fork copies the flags into the child.
 
+Pipe endpoints start in blocking mode. Use `fcntl(fd, F_SETFL, O_NONBLOCK)` to make a pipe operation return `EAGAIN` when no bytes can be transferred. `F_GETFL` reports the access mode and the nonblocking setting. All descriptors for the same end share that setting. A large write can return a partial count. A small write still requires room for the whole record.
+
+## Desktop document handlers
+
+Install the native executable with execute permission. Add a registration with a unique filename of up to 14 bytes under `/usr/share/apps`. Remove the registration to remove the handler from Files and the launcher. Files reads the registrations when opening a document. The launcher also reloads them when its menu opens.
+
+A version 1 registration has five lines, each ending with a newline.
+
+```text
+1
+Text Editor
+/bin/textedit
+reuse
+txt md log
+```
+
+The second line is the display label of up to 24 bytes. The third is the executable's absolute path. The fourth is `reuse` for one application window or `document` for one window per file. The last line lists lowercase extensions separated by spaces, without leading dots. Use an empty line for a launcher-only application. The desktop offers up to six applicable registrations in filename order.
+
+Include `<sys/document.h>` for the request and reply formats. The desktop starts the handler with its executable path as `argv[0]`. Read requests from standard input and send replies on standard output. The desktop sends the complete request header, then the path including its NUL terminator, then any data bytes. Return a reply header followed by its display bytes. Check `fstat` after opening the path and verify its device and inode against the request. Return the file's metadata for a successful open or save. A handler can serve several sequential requests before standard input reaches EOF. Keep ordinary text out of the protocol streams.
+
+The desktop draws the returned text using LF line separators. It allows up to three document windows backed by up to two handler processes. If a handler exits or stops responding, Files reports the failed request and remains usable.
+
+## Graphics and input
+
 Include `<sys/video.h>` to acquire a VGA surface with `video_mode(VIDEO_PLANAR)` or `video_mode(VIDEO_INDEXED)`. Use `video_fill` with a signed pixel rectangle and a palette index. The kernel clips the rectangle to the display. Call `video_mode(VIDEO_RESTORE)` when finished. The kernel also restores the text page if the owner exits or starts a different program.
 
 The display owner can call `video_read_key` to wait for a physical key. Other ready processes continue to run. Navigation keys carry a BIOS scan code, and ordinary terminal input from a serial connection remains available to the owner.

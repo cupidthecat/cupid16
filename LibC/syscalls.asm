@@ -60,7 +60,7 @@ native_call umount, 276, 1
 native_call _read_directory_long, 277, 2
 native_call get_mount, 278, 2
 
-; F_DUPFD and F_SETFD take a third word. F_GETFD accepts just fd and command.
+; F_DUPFD, F_SETFD and F_SETFL take a third word from the cdecl stack.
 fcntl:
     push bp
     mov bp, sp
@@ -68,10 +68,13 @@ fcntl:
     mov bx, [bp + 4]
     mov cx, [bp + 6]
     xor dx, dx
+    test cx, cx
+    jz .argument
     cmp cx, 2
-    ja .invoke
-    cmp cx, 1
-    je .invoke
+    je .argument
+    cmp cx, 4
+    jne .invoke
+.argument:
     mov dx, [bp + 8]
 .invoke:
     mov ax, 50

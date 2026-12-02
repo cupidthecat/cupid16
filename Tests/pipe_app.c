@@ -269,6 +269,42 @@ static int check_pipeline(void)
 }
 
 /**
+ * @brief Check shared status, bounded writes and EOF in nonblocking mode.
+ * @return Zero on success or the failing check's exit status.
+ */
+static int check_nonblocking(void) {
+    int ends[2];
+    int reader;
+    uint8_t bytes[sizeof sequence];
+    if (pipe(ends) < 0 || fcntl(ends[0], F_GETFL) != O_RDONLY ||
+        fcntl(ends[1], F_GETFL) != O_WRONLY || (reader = dup(ends[0])) < 0)
+        return 38;
+    pid_t child = fork();
+    if (child == 0)
+        _exit(fcntl(reader, F_SETFL, O_NONBLOCK) == 0 ? 0 : 1);
+    if (child < 0 || !exited(child, 0) || fcntl(ends[0], F_GETFL) != O_NONBLOCK ||
+        fcntl(ends[1], F_GETFL) != O_WRONLY || fcntl(ends[1], F_SETFL, O_NONBLOCK) < 0 ||
+        read(reader, bytes, 1) != -1 || errno != EAGAIN || read(reader, bytes, 0) != 0)
+        return 39;
+
+    ssize_t capacity = write(ends[1], sequence, sizeof sequence);
+    if (capacity <= 1 || capacity >= (ssize_t)sizeof sequence || write(ends[1], "z", 1) != -1 ||
+        errno != EAGAIN || read(reader, bytes, 1) != 1 || bytes[0] != 0 ||
+        write(ends[1], "zz", 2) != -1 || errno != EAGAIN ||
+        read(ends[0], bytes, sizeof bytes) != capacity - 1)
+        return 40;
+    for (int i = 1; i < capacity; ++i) {
+        if (bytes[i - 1] != sequence[i])
+            return 41;
+    }
+    if (close(ends[1]) < 0 || read(reader, bytes, 1) != 0 || close(reader) < 0 ||
+        close(ends[0]) < 0 || pipe(ends) < 0 || fcntl(ends[0], F_GETFL) != O_RDONLY ||
+        fcntl(ends[1], F_GETFL) != O_WRONLY || close(ends[0]) < 0 || close(ends[1]) < 0)
+        return 42;
+    return 0;
+}
+
+/**
  * @brief Exercise both endpoints and then pipe data through a second
  * executable.
  *
@@ -284,7 +320,8 @@ int main(void)
     }
     if ((status = check_descriptors()) != 0 || (status = check_capacity()) != 0 ||
         (status = check_blocked_read()) != 0 || (status = check_large_write(0)) != 0 ||
-        (status = check_large_write(1)) != 0 || (status = check_atomic_write()) != 0) {
+        (status = check_large_write(1)) != 0 || (status = check_atomic_write()) != 0 ||
+        (status = check_nonblocking()) != 0) {
         return status;
     }
     PRINT_MARKER("Pipe streams passed\n");

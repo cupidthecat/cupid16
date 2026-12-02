@@ -572,6 +572,8 @@ int16_t process_pipe(struct pipe_io *io, uint16_t frame)
     struct process *process = &processes[current];
     int16_t result = pipe_transfer(io);
 
+    if (result == PIPE_PENDING && pipe_nonblocking(io->slot, io->direction))
+        result = io->done ? (int16_t)io->done : -EAGAIN;
     if (result != PIPE_PENDING) {
         process_service_pipes();
         return result;

@@ -3,11 +3,14 @@
  * @brief Compose the desktop and route keyboard and pointer events.
  */
 #include "Clock/dial.h"
+#include "Documents/host.h"
+#include "Documents/session.h"
 #include "Files/dialog.h"
 #include "Files/files.h"
 #include "Files/search.h"
 #include "Windows/bounds.h"
 
+#include <errno.h>
 #include <graphics.h>
 #include <string.h>
 #include <sys/mount.h>
@@ -63,11 +66,21 @@ enum desk_bounds {
     SHORTCUT_X = 550,
     SHORTCUT_Y = 12,
     SHORTCUT_WIDTH = 76,
-    SHORTCUT_HEIGHT = 36
+    SHORTCUT_HEIGHT = 36,
+    DOCUMENT_TEXT_X = 12,
+    DOCUMENT_TEXT_Y = 36,
+    APPLICATION_MENU_WIDTH = 198
 };
 
 /** @brief Native windows in the desktop's stacking list. */
-enum window_id { WINDOW_FILES, WINDOW_CLOCK, WINDOW_PREVIEW, WINDOW_FIND, WINDOW_COUNT };
+enum window_id {
+    WINDOW_FILES,
+    WINDOW_CLOCK,
+    WINDOW_PREVIEW,
+    WINDOW_FIND,
+    WINDOW_DOCUMENT,
+    WINDOW_COUNT = WINDOW_DOCUMENT + DESKTOP_DOCUMENT_WINDOWS
+};
 
 /** @brief Double-click targets following the file rows in the pointer history. */
 enum pointer_target {
@@ -77,7 +90,14 @@ enum pointer_target {
 };
 
 /** @brief Launch menu actions in display order. */
-enum launch_action { LAUNCH_RUNNING, LAUNCH_FILES, LAUNCH_CLOCK, LAUNCH_EXIT, LAUNCH_COUNT };
+enum launch_action {
+    LAUNCH_RUNNING,
+    LAUNCH_FILES,
+    LAUNCH_CLOCK,
+    LAUNCH_APPLICATIONS,
+    LAUNCH_EXIT,
+    LAUNCH_COUNT
+};
 
 /** @brief Commands in a window's system menu. */
 enum window_action {
@@ -95,6 +115,8 @@ enum menu_kind {
     MENU_NONE,
     MENU_LAUNCHER,
     MENU_RUNNING,
+    MENU_APPLICATIONS,
+    MENU_OPEN_WITH,
     MENU_WINDOW,
     MENU_FILE_ACTIONS,
     MENU_FILE_DISPLAY,
@@ -134,11 +156,17 @@ static const struct video_rect files_shortcut = {
     SHORTCUT_WIDTH,
     SHORTCUT_HEIGHT,
 };
+static const struct video_rect editor_shortcut = {456, SHORTCUT_Y, 84, SHORTCUT_HEIGHT};
 
 /** @brief Current popup and any selected minimized icon. */
 static struct desktop_menu popup;
 /** @brief Mount paths held while the Drives menu is open. */
 static struct mount_info drives[CUPID16_MOUNT_LIMIT];
+static struct document_catalog applications;
+static char selected_document[CUPID16_PATH_MAX + 1u];
+static struct stat selected_document_info;
+static uint16_t desktop_tick;
+static uint8_t editor_installed;
 static int16_t selected_icon = -1;
 /** @brief The exit action ends the current desktop session. */
 static uint8_t exit_requested;
@@ -152,10 +180,9 @@ struct desktop_window {
 
 /** @brief Windows hosted by this desktop process. */
 static struct desktop_window windows[WINDOW_COUNT] = {
-    {.area = {156, 80, 300, 250}},
-    {.area = {392, 51, 228, 118}},
-    {.area = {244, 164, 342, 228}},
-    {.area = {174, 134, 444, 244}},
+    {.area = {156, 80, 300, 250}},  {.area = {392, 51, 228, 118}},  {.area = {244, 164, 342, 228}},
+    {.area = {174, 134, 444, 244}}, {.area = {203, 143, 386, 244}}, {.area = {224, 164, 386, 244}},
+    {.area = {244, 184, 386, 244}},
 };
 /** @brief Open windows, bottom to top. The last window has keyboard focus. */
 static uint8_t stacking[WINDOW_COUNT];
@@ -284,6 +311,8 @@ static const char *window_title(uint8_t id) {
         [WINDOW_CLOCK] = "Clock",
         [WINDOW_FIND] = "Find Files",
     };
+    if (id >= WINDOW_DOCUMENT)
+        return document_window(id - WINDOW_DOCUMENT)->title;
     return id == WINDOW_PREVIEW ? files.title : titles[id];
 }
 
@@ -369,6 +398,16 @@ static void paint_desk(const struct graphics_canvas *canvas) {
     fill(canvas, x + 3, y + 14, 16, 1, SHADOW);
     fill(canvas, SHORTCUT_X + 21, SHORTCUT_Y + 25, 34, 10, LIGHT);
     label(canvas, SHORTCUT_X + 23, SHORTCUT_Y + 26, "Files", INK);
+    if (editor_installed) {
+        int16_t x = editor_shortcut.x + 30;
+        fill(canvas, x, y + 2, 22, 22, LIGHT);
+        bevel(canvas, x, y + 2, 22, 22, PANEL, INK);
+        fill(canvas, x + 4, y + 8, 13, 1, SELECT);
+        fill(canvas, x + 4, y + 12, 13, 1, SHADOW);
+        fill(canvas, x + 4, y + 16, 8, 1, SHADOW);
+        fill(canvas, editor_shortcut.x + 7, SHORTCUT_Y + 25, 68, 10, LIGHT);
+        label(canvas, editor_shortcut.x + 9, SHORTCUT_Y + 26, "Text Editor", INK);
+    }
     for (id = 0; id < WINDOW_COUNT; ++id) {
         if (windows[id].minimized)
             paint_minimized(canvas, id);
@@ -407,6 +446,8 @@ static int menu_enabled(enum menu_kind kind, unsigned row) {
                 return 1;
         return 0;
     }
+    if (kind == MENU_LAUNCHER && row == LAUNCH_APPLICATIONS)
+        return applications.count != 0;
     if (kind == MENU_WINDOW) {
         if (row == WIN_RESTORE)
             return windows[popup.owner].maximized;
@@ -430,10 +471,8 @@ static void paint_path_tail(const struct graphics_canvas *canvas, int16_t x, int
 static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struct video_rect area,
                        uint8_t count, uint8_t selected) {
     static const struct menu_label launcher[LAUNCH_COUNT] = {
-        {"Running Applications", ">"},
-        {"Files", "F1"},
-        {"Clock", "F2"},
-        {"Exit to shell", ""},
+        {"Running Applications", ">"}, {"Files", "F1"},       {"Clock", "F2"},
+        {"Applications", ">"},         {"Exit to shell", ""},
     };
     static const struct menu_label commands[WIN_ACTION_COUNT] = {
         [WIN_RESTORE] = {"Restore", "F5"},   [WIN_MOVE] = {"Move", ""},
@@ -483,6 +522,8 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
         } else if (kind == MENU_FILE_DRIVES) {
             item.caption = drives[row].source;
             item.hint = drives[row].flags & MOUNT_READ_ONLY ? "RO" : "";
+        } else if (kind == MENU_APPLICATIONS || kind == MENU_OPEN_WITH) {
+            item.caption = applications.apps[row].label;
         } else
             item.caption = window_title(popup.running[row]);
         if (row == selected) {
@@ -1243,6 +1284,51 @@ static void paint_preview(const struct graphics_canvas *canvas, const struct vid
           files.truncated ? "First 1024 bytes   Up/Down scroll" : "Read-only   Up/Down scroll", 0);
 }
 
+/** @brief Return the number of character cells in a document row. */
+static unsigned document_columns(const struct video_rect *window) {
+    return (window->width - 2 * DOCUMENT_TEXT_X) / FONT_CELL;
+}
+
+/** @brief Return the number of document rows above the status line. */
+static unsigned document_rows(const struct video_rect *window) {
+    return (window->height - DOCUMENT_TEXT_Y - 20) / LINE_HEIGHT;
+}
+
+/** @brief Draw text, insertion point and status in a hosted application window. */
+static void paint_document(const struct graphics_canvas *canvas, const struct video_rect *window,
+                           unsigned slot, int focused) {
+    const struct document_view *view = document_window(slot);
+    unsigned columns = document_columns(window), end, start = 0;
+    unsigned row = 0, column = 0;
+    unsigned caret = document_caret(view, columns, &column);
+    int16_t y = DOCUMENT_TEXT_Y;
+    fill(canvas, 7, 30, window->width - 14, window->height - 52, LIGHT);
+    for (; row < view->first_row && start <= view->length; ++row)
+        start = document_line(view, start, columns, &end);
+    for (; row < view->first_row + document_rows(window) && start <= view->length;
+         ++row, y += LINE_HEIGHT) {
+        unsigned next = document_line(view, start, columns, &end);
+        label_bytes(canvas, DOCUMENT_TEXT_X, y, view->content + start, end - start, INK);
+        if (focused && (view->flags & DOCUMENT_EDITABLE) && row == caret) {
+            unsigned cell = column < columns ? column : columns - 1u;
+            fill(canvas, DOCUMENT_TEXT_X + cell * FONT_CELL, y + 8, FONT_CELL - 1, 1, INK);
+        }
+        start = next;
+    }
+    const char *notice = view->notice;
+    if (!notice) {
+        if (!view->path[0])
+            notice = "Open a document from Files.";
+        else if (view->dirty)
+            notice = "Modified. Ctrl+S saves.";
+        else if (view->flags & DOCUMENT_EDITABLE)
+            notice = "Ctrl+S Save";
+        else
+            notice = view->flags & DOCUMENT_TRUNCATED ? "Showing part of this file." : "Read-only";
+    }
+    filename(canvas, DOCUMENT_TEXT_X, window->height - 16, notice, columns, INK);
+}
+
 /** @brief Interactive controls on a window title bar. */
 enum caption_button { CAPTION_MENU, CAPTION_MINIMIZE, CAPTION_MAXIMIZE, CAPTION_COUNT };
 
@@ -1312,6 +1398,9 @@ static void paint_window(struct graphics_canvas canvas, uint8_t id, int focused)
         case WINDOW_FIND:
             paint_search(&canvas, window);
             break;
+        default:
+            paint_document(&canvas, window, id - WINDOW_DOCUMENT, focused);
+            break;
     }
 }
 
@@ -1356,8 +1445,9 @@ static void redraw(const struct video_rect *damage) {
         if (intersect(canvas.clip, windows[stacking[i]].area, &window.clip))
             paint_visible(window, i, i + 1u);
     }
-    if (popup.kind == MENU_RUNNING)
-        paint_menu(canvas, MENU_LAUNCHER, launcher_rows(), LAUNCH_COUNT, LAUNCH_RUNNING);
+    if (popup.kind == MENU_RUNNING || popup.kind == MENU_APPLICATIONS)
+        paint_menu(canvas, MENU_LAUNCHER, launcher_rows(), LAUNCH_COUNT,
+                   popup.kind == MENU_RUNNING ? LAUNCH_RUNNING : LAUNCH_APPLICATIONS);
     else if (popup.kind == MENU_FILE_SORT)
         paint_menu(canvas, MENU_FILE_DISPLAY, file_display_rows(), DISPLAY_ROWS, DISPLAY_SORT);
     if (popup.kind != MENU_NONE)
@@ -1442,9 +1532,15 @@ static void show_window(uint8_t id) {
 }
 
 /** @brief Remove the focused window from the stack and repaint exposed regions. */
-static void hide_window(uint8_t minimize) {
-    uint8_t id = stacking[--shown];
+static void hide_window(uint8_t minimize, uint8_t discard) {
+    uint8_t id = stacking[shown - 1u];
     struct desktop_window *window = &windows[id];
+    if (!minimize && id >= WINDOW_DOCUMENT &&
+        !document_close_window(id - WINDOW_DOCUMENT, discard)) {
+        redraw(&window->area);
+        return;
+    }
+    --shown;
     struct video_rect damage = window->area;
     if (minimize) {
         struct video_rect icon = minimized_icon(id);
@@ -1471,10 +1567,9 @@ static void hide_window(uint8_t minimize) {
 
 /** @brief Smallest supported width and height for each window body. */
 static const struct video_rect minimum_size[WINDOW_COUNT] = {
-    {.width = 292, .height = 234},
-    {.width = 172, .height = 100},
-    {.width = 224, .height = 100},
-    {.width = 408, .height = 234},
+    {.width = 292, .height = 234}, {.width = 172, .height = 100}, {.width = 224, .height = 100},
+    {.width = 408, .height = 234}, {.width = 274, .height = 112}, {.width = 274, .height = 112},
+    {.width = 274, .height = 112},
 };
 
 /**
@@ -1541,14 +1636,91 @@ static void adjust(uint8_t id, uint8_t key) {
     place(id, next);
 }
 
-/** @brief Open the selected directory entry and display the preview if available. */
-static void open_selection(void) {
+static void set_menu(enum menu_kind kind, uint8_t owner);
+
+/** @brief Raise a document window or repaint its replaced contents. */
+static void show_document(unsigned slot) {
+    uint8_t id = WINDOW_DOCUMENT + slot;
+    if (shown && stacking[shown - 1u] == id)
+        redraw(&windows[id].area);
+    else
+        show_window(id);
+}
+
+/** @brief Show an application launch error or the status of an accepted request. */
+static void launch_document(const struct document_app *app, const char *path,
+                            const struct stat *info) {
+    unsigned slot;
+    const char *error = document_open_window(app, path, info, desktop_tick, &slot);
+    files.message = error ? error : (slot == DESKTOP_DOCUMENT_WINDOWS ? "Opening document." : 0);
+    if (error)
+        show_window(WINDOW_FILES);
+    if (windows[WINDOW_FILES].open)
+        redraw(&windows[WINDOW_FILES].area);
+    if (slot < DESKTOP_DOCUMENT_WINDOWS)
+        show_document(slot);
+}
+
+/** @brief Use the installed handler to open or raise the Text Editor shortcut. */
+static void open_editor_shortcut(void) {
+    struct document_app editor;
+    if (document_catalog_find(&editor, "textedit")) {
+        launch_document(&editor, 0, 0);
+    } else {
+        editor_installed = 0;
+        redraw(&editor_shortcut);
+    }
+}
+
+/** @brief Preview the selected file or navigate to its directory. */
+static void preview_selection(void) {
     if (desktop_files_open(&files)) {
         preview_row = 0;
         show_window(WINDOW_PREVIEW);
     } else {
         redraw(&windows[WINDOW_FILES].area);
     }
+}
+
+/** @brief Open a directory, or dispatch a selected regular file by name. */
+static void open_selection(void) {
+    if (files.count && files.path[0] == '/') {
+        const char *name = files.entries[files.selected].name;
+        int has_suffix = strchr(name, '.') != 0;
+        int type = has_suffix ? stat(name, &selected_document_info) : -1;
+        if (type < 0 && has_suffix && errno == ENOENT) {
+            files.message = "The document is gone.";
+            redraw(&windows[WINDOW_FILES].area);
+            return;
+        }
+        if (type == 0 && S_ISREG(selected_document_info.st_mode)) {
+            document_catalog_load(&applications, name);
+            if (applications.count) {
+                unsigned prefix = strlen(files.path);
+                unsigned separator = files.path[prefix - 1u] != '/';
+                unsigned length = strlen(name);
+                if (prefix + separator + length > CUPID16_PATH_MAX) {
+                    files.message = "The document path is too long.";
+                    redraw(&windows[WINDOW_FILES].area);
+                    return;
+                }
+                memcpy(selected_document, files.path, prefix);
+                if (separator)
+                    selected_document[prefix++] = '/';
+                memcpy(selected_document + prefix, name, length + 1u);
+                if (applications.count == 1) {
+                    launch_document(&applications.apps[0], selected_document,
+                                    &selected_document_info);
+                } else {
+                    files.message = "Choose an application.";
+                    redraw(&windows[WINDOW_FILES].area);
+                    set_menu(MENU_OPEN_WITH, WINDOW_FILES);
+                }
+                return;
+            }
+        }
+    }
+    preview_selection();
 }
 
 /** @brief Repaint changed row highlights and the scroll controls. */
@@ -1704,7 +1876,7 @@ static int search_key(const struct video_key *key) {
         if (search->state == SEARCH_RUNNING)
             search_command(FIND_STOP);
         else
-            hide_window(0);
+            hide_window(0, 0);
     } else if (key->character == '\r') {
         search_command(find.editing ? FIND_HERE : FIND_SHOW);
     } else if (key->character == 4) {
@@ -1783,7 +1955,7 @@ static void navigate(uint8_t id, const struct video_key *key) {
 
 /** @brief Return the visual extent of the active popup, including its parent menu. */
 static struct video_rect menu_extent(void) {
-    if (popup.kind == MENU_RUNNING)
+    if (popup.kind == MENU_RUNNING || popup.kind == MENU_APPLICATIONS)
         return enclosing(launcher_rows(), popup.area);
     if (popup.kind == MENU_FILE_SORT)
         return enclosing(file_display_rows(), popup.area);
@@ -1796,9 +1968,12 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
     enum menu_kind from = popup.kind;
     popup = (struct desktop_menu){.kind = kind, .owner = owner};
     if (kind == MENU_LAUNCHER) {
+        document_catalog_load(&applications, 0);
         popup.count = LAUNCH_COUNT;
         popup.area = launcher_rows();
-        if (!menu_enabled(kind, LAUNCH_RUNNING))
+        if (from == MENU_APPLICATIONS && applications.count)
+            popup.selected = LAUNCH_APPLICATIONS;
+        else if (!menu_enabled(kind, LAUNCH_RUNNING))
             popup.selected = LAUNCH_FILES;
     } else if (kind == MENU_WINDOW) {
         struct video_rect area = windows[owner].area;
@@ -1814,6 +1989,17 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
                 popup.running[popup.count++] = id;
         popup.area = (struct video_rect){LAUNCH_X + LAUNCH_WIDTH - 1, LAUNCH_Y + LAUNCH_TITLE,
                                          LAUNCH_WIDTH, popup.count * LAUNCH_ROW + 2};
+    } else if (kind == MENU_APPLICATIONS || kind == MENU_OPEN_WITH) {
+        const struct video_rect *window = &windows[WINDOW_FILES].area;
+        popup.count = applications.count;
+        int16_t height = popup.count * LAUNCH_ROW + 2;
+        popup.area = (struct video_rect){
+            kind == MENU_APPLICATIONS
+                ? LAUNCH_X + LAUNCH_WIDTH - 1
+                : clamp(window->x + 16, 0, SCREEN_WIDTH - APPLICATION_MENU_WIDTH),
+            kind == MENU_APPLICATIONS ? LAUNCH_Y + LAUNCH_TITLE + LAUNCH_APPLICATIONS * LAUNCH_ROW
+                                      : clamp(window->y + 68, 0, SCREEN_HEIGHT - height),
+            APPLICATION_MENU_WIDTH, height};
     } else if (kind == MENU_FILE_ACTIONS) {
         const struct video_rect *window = &windows[WINDOW_FILES].area;
         struct video_rect button = file_action_button(window);
@@ -1860,6 +2046,10 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
         redraw(&damage);
     } else if (previous.width) {
         redraw(&previous);
+    }
+    if (from == MENU_OPEN_WITH && kind == MENU_NONE) {
+        files.message = 0;
+        redraw(&windows[WINDOW_FILES].area);
     }
 }
 
@@ -1917,6 +2107,17 @@ static void update_file_dialog(enum dialog_result result) {
     redraw(&area);
 }
 
+/** @brief Return to the shell after resolving any edited documents. */
+static void request_exit(void) {
+    unsigned slot = document_dirty_window();
+    if (slot < DESKTOP_DOCUMENT_WINDOWS) {
+        document_close_window(slot, 0);
+        show_document(slot);
+    } else {
+        exit_requested = 1;
+    }
+}
+
 /**
  * @brief Run the selected menu command.
  * @param[in] kind Menu that owns the row.
@@ -1929,14 +2130,18 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
         uint8_t window = popup.running[row];
         set_menu(MENU_NONE, 0);
         show_window(window);
+    } else if (kind == MENU_APPLICATIONS || kind == MENU_OPEN_WITH) {
+        set_menu(MENU_NONE, 0);
+        launch_document(&applications.apps[row], kind == MENU_OPEN_WITH ? selected_document : 0,
+                        kind == MENU_OPEN_WITH ? &selected_document_info : 0);
     } else if (kind == MENU_LAUNCHER) {
-        if (row == LAUNCH_RUNNING) {
-            set_menu(MENU_RUNNING, 0);
+        if (row == LAUNCH_RUNNING || row == LAUNCH_APPLICATIONS) {
+            set_menu(row == LAUNCH_RUNNING ? MENU_RUNNING : MENU_APPLICATIONS, 0);
             return;
         }
         set_menu(MENU_NONE, 0);
         if (row == LAUNCH_EXIT)
-            exit_requested = 1;
+            request_exit();
         else
             show_window(row == LAUNCH_FILES ? WINDOW_FILES : WINDOW_CLOCK);
     } else if (kind == MENU_WINDOW) {
@@ -1951,7 +2156,7 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
             placement.step = 10;
             redraw(&placement_hint);
         } else
-            hide_window(row == WIN_MINIMIZE);
+            hide_window(row == WIN_MINIMIZE, 0);
     } else if (kind == MENU_FILE_ACTIONS) {
         if (row == FILE_FIND) {
             set_menu(MENU_NONE, 0);
@@ -1994,12 +2199,13 @@ static void menu_key(const struct video_key *key) {
     int right = !key->character && key->scan == 0x4d;
     int left = !key->character && key->scan == 0x4b;
     enum menu_kind parent = MENU_NONE;
-    if (popup.kind == MENU_RUNNING)
+    if (popup.kind == MENU_RUNNING || popup.kind == MENU_APPLICATIONS)
         parent = MENU_LAUNCHER;
     else if (popup.kind == MENU_FILE_SORT)
         parent = MENU_FILE_DISPLAY;
     if (key->character == '\r' ||
-        (right && ((popup.kind == MENU_LAUNCHER && popup.selected == LAUNCH_RUNNING) ||
+        (right && ((popup.kind == MENU_LAUNCHER &&
+                    (popup.selected == LAUNCH_RUNNING || popup.selected == LAUNCH_APPLICATIONS)) ||
                    (popup.kind == MENU_FILE_DISPLAY && popup.selected == DISPLAY_SORT)))) {
         choose_menu(popup.kind, popup.selected);
     } else if (key->character == 27 || (parent != MENU_NONE && left)) {
@@ -2055,7 +2261,7 @@ static void dispatch(const struct video_key *key) {
             files.message = 0;
             redraw(&windows[WINDOW_FILES].area);
         } else {
-            exit_requested = 1;
+            request_exit();
         }
     } else if (!key->character && key->scan == 0x44) {
         set_menu(MENU_LAUNCHER, 0);
@@ -2067,10 +2273,14 @@ static void dispatch(const struct video_key *key) {
         uint8_t top = stacking[shown - 1u];
         if (key->character == 7 && top == WINDOW_FILES) {
             set_menu(MENU_FILE_DRIVES, top);
+        } else if (key->character == 16 && top == WINDOW_FILES) {
+            preview_selection();
         } else if (key->character == '\t') {
             show_window(stacking[0]);
+        } else if (key->character == 23 && top >= WINDOW_DOCUMENT) {
+            hide_window(0, 1);
         } else if (!key->character && (key->scan == 0x3d || key->scan == 0x3e)) {
-            hide_window(key->scan == 0x3e);
+            hide_window(key->scan == 0x3e, 0);
         } else if (!key->character && key->scan == 0x3f) {
             toggle_maximize(top);
         } else if (!key->character && key->scan == 0x40) {
@@ -2085,6 +2295,11 @@ static void dispatch(const struct video_key *key) {
             open_file_dialog(FILE_RENAME);
         } else if (!key->character && key->scan == 0x53 && top == WINDOW_FILES) {
             open_file_dialog(FILE_DELETE);
+        } else if (top >= WINDOW_DOCUMENT) {
+            const struct video_rect *area = &windows[top].area;
+            if (document_window_key(top - WINDOW_DOCUMENT, key, document_columns(area),
+                                    document_rows(area), desktop_tick))
+                redraw(area);
         } else if (key->character && strchr("wasdzx", key->character)) {
             adjust(top, key->character);
         } else {
@@ -2193,7 +2408,7 @@ static void click_frame(uint8_t id, int16_t x, int16_t y, uint8_t edges, uint16_
                 if (button == CAPTION_MENU)
                     set_menu(MENU_WINDOW, id);
                 else if (button == CAPTION_MINIMIZE)
-                    hide_window(1);
+                    hide_window(1, 0);
                 else
                     toggle_maximize(id);
                 return;
@@ -2283,11 +2498,12 @@ static void click_menu(void) {
         choose_menu(popup.kind, row);
         return;
     }
-    if (popup.kind == MENU_RUNNING) {
+    if (popup.kind == MENU_RUNNING || popup.kind == MENU_APPLICATIONS) {
         struct video_rect parent = launcher_rows();
         row = menu_row(&parent, LAUNCH_COUNT);
         if (row >= 0) {
-            if (row == LAUNCH_RUNNING)
+            int16_t open = popup.kind == MENU_RUNNING ? LAUNCH_RUNNING : LAUNCH_APPLICATIONS;
+            if (row == open)
                 set_menu(MENU_LAUNCHER, 0);
             else
                 choose_menu(MENU_LAUNCHER, row);
@@ -2478,6 +2694,8 @@ static void click_pointer(uint16_t tick) {
             set_menu(MENU_LAUNCHER, 0);
         else if (pointer_inside(&files_shortcut))
             show_window(WINDOW_FILES);
+        else if (editor_installed && pointer_inside(&editor_shortcut))
+            open_editor_shortcut();
         pointer.click_ready = 0;
         return;
     }
@@ -2494,6 +2712,15 @@ static void click_pointer(uint16_t tick) {
     }
     if (id == WINDOW_FIND) {
         click_search(area, x, y, tick);
+        return;
+    }
+    if (id >= WINDOW_DOCUMENT && x >= DOCUMENT_TEXT_X && x < area->width - DOCUMENT_TEXT_X &&
+        y >= DOCUMENT_TEXT_Y &&
+        (unsigned)(y - DOCUMENT_TEXT_Y) / LINE_HEIGHT < document_rows(area)) {
+        unsigned row = (y - DOCUMENT_TEXT_Y) / LINE_HEIGHT;
+        unsigned column = (x - DOCUMENT_TEXT_X) / FONT_CELL;
+        if (document_window_point(id - WINDOW_DOCUMENT, row, column, document_columns(area)))
+            redraw(area);
         return;
     }
     if (id != WINDOW_FILES || click_file_controls(area, x, y)) {
@@ -2602,17 +2829,22 @@ int main(int argc, char **argv) {
 
         int ticking = windows[WINDOW_CLOCK].open && !windows[WINDOW_CLOCK].minimized;
         int searching = find.search.state == SEARCH_RUNNING;
-        uint16_t ticks = searching ? 1 : (ticking ? CLOCK_CHECK_TICKS : 0);
+        uint16_t ticks = searching || document_waiting() ? 1 : (ticking ? CLOCK_CHECK_TICKS : 0);
         // The first mixed wait initializes the shared keyboard and mouse controller.
         if (video_wait_event(&event, first_frame ? 1 : ticks) < 0) {
             failed = 1;
             break;
         }
+        desktop_tick = event.tick;
         if (first_frame) {
             first_frame = 0;
             last_check = event.tick;
             clock_stamp = time(0);
             redraw(0);
+            struct document_app editor;
+            editor_installed = document_catalog_find(&editor, "textedit");
+            if (editor_installed)
+                redraw(&editor_shortcut);
         } else if (ticking && (uint16_t)(event.tick - last_check) >= CLOCK_CHECK_TICKS) {
             last_check = event.tick;
             refresh_clock();
@@ -2621,11 +2853,30 @@ int main(int argc, char **argv) {
             move_pointer(&event.data.pointer, event.tick);
         } else if (event.type == VIDEO_EVENT_KEY) {
             key = event.data.key;
-            if (!dialog_area.width && key.character >= 'A' && key.character <= 'Z')
+            int editing =
+                shown && stacking[shown - 1u] >= WINDOW_DOCUMENT && popup.kind == MENU_NONE;
+            if (!dialog_area.width && !editing && key.character >= 'A' && key.character <= 'Z')
                 key.character += 'a' - 'A';
             if (key.character == 0xe0)
                 key.character = 0;
             dispatch(&key);
+        }
+        unsigned document;
+        int raise_document;
+        const char *open_error = document_update_windows(desktop_tick, &document, &raise_document);
+        if (open_error || raise_document) {
+            files.message = open_error;
+            if (open_error)
+                show_window(WINDOW_FILES);
+            if (windows[WINDOW_FILES].open)
+                redraw(&windows[WINDOW_FILES].area);
+        }
+        if (document < DESKTOP_DOCUMENT_WINDOWS) {
+            const struct desktop_window *window = &windows[WINDOW_DOCUMENT + document];
+            if (raise_document)
+                show_document(document);
+            else if (!window->minimized)
+                redraw(&window->area);
         }
         if (searching && find.search.state == SEARCH_RUNNING && last_search != event.tick &&
             !exit_requested) {
@@ -2638,6 +2889,7 @@ int main(int argc, char **argv) {
             }
         }
     }
+    document_disconnect(0);
     file_search_stop(&find.search);
     video_mode(VIDEO_RESTORE);
     return failed ? 1 : 0;

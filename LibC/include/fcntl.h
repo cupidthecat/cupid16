@@ -39,7 +39,7 @@
  */
 #define O_APPEND 02000
 /**
- * @brief ABI flag for nonblocking access, accepted by the open handler.
+ * @brief Return immediately when a pipe operation would wait.
  */
 #define O_NONBLOCK 04000
 /**
@@ -53,19 +53,24 @@
 #define F_GETFD 1
 /** @brief Set the flags on this descriptor. */
 #define F_SETFD 2
+/** @brief Read a pipe end's access mode and nonblocking status. */
+#define F_GETFL 3
+/** @brief Set or clear O_NONBLOCK on a pipe end. */
+#define F_SETFL 4
 /** @brief Release the descriptor when its owner successfully replaces its image. */
 #define FD_CLOEXEC 1
 
 /**
- * @brief Duplicate a descriptor or read or set its close-on-exec flag.
+ * @brief Duplicate a descriptor or read or set its descriptor or pipe flags.
  *
  * Fork copies the flag. A new duplicate starts with the flag clear.
+ * Pipe status is shared by descriptors of the same end across dup and fork.
  *
  * @param[in] fd Open descriptor.
- * @param[in] command F_DUPFD, F_GETFD or F_SETFD.
- * @param[in] ... Minimum descriptor for F_DUPFD or flag word for F_SETFD.
- * @return Descriptor number for F_DUPFD, flag word for F_GETFD, zero for
- *     F_SETFD, or -1 with errno set on failure.
+ * @param[in] command F_DUPFD, F_GETFD, F_SETFD, F_GETFL or F_SETFL.
+ * @param[in] ... Minimum descriptor for F_DUPFD or flag word for a set command.
+ * @return Descriptor number for F_DUPFD, flag word for a get command, zero
+ *     for a set command, or -1 with errno set on failure.
  */
 int fcntl(int fd, int command, ...);
 

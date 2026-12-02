@@ -14,12 +14,13 @@ PT_LOAD = 1
 PT_GNU_STACK = 0x6474E551
 CODE_FLAGS = 5
 DATA_FLAGS = 6
-DEFAULT_STACK_AND_HEAP = 8192
+DEFAULT_STACK_BYTES = 4096
+DEFAULT_HEAP_BYTES = 4096
 MAX_STARTUP_BYTES = 112
 DATA_LIMIT = 0xFFF0
 
 
-def split_image(elf):
+def split_image(elf, heap_bytes=DEFAULT_HEAP_BYTES):
     if len(elf) < ELF_HEADER.size:
         raise ValueError("ELF header is incomplete")
     ident, kind, machine, version, entry, phoff, _, _, ehsize, phsize, phcount, *_ = (
@@ -48,7 +49,9 @@ def split_image(elf):
     data, data_bytes = segments[DATA_FLAGS]
     if not entry < code_bytes <= 0xFFFF or len(code) != code_bytes:
         raise ValueError("The entry point and code must fit in the code segment")
-    if data_bytes + DEFAULT_STACK_AND_HEAP + MAX_STARTUP_BYTES > DATA_LIMIT:
+    if not 0 < heap_bytes < DATA_LIMIT:
+        raise ValueError("The heap reservation must be between 1 and 65519 bytes")
+    if data_bytes + DEFAULT_STACK_BYTES + heap_bytes + MAX_STARTUP_BYTES > DATA_LIMIT:
         raise ValueError("Data, BSS, heap, and stack exceed the data segment")
     return code, data, data_bytes - len(data), entry
 
@@ -57,11 +60,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--heap-bytes", type=int, help="Override the default 4096-byte heap")
     args = parser.parse_args()
     try:
-        code, data, bss, entry = split_image(args.elf.read_bytes())
+        heap = DEFAULT_HEAP_BYTES if args.heap_bytes is None else args.heap_bytes
+        code, data, bss, entry = split_image(args.elf.read_bytes(), heap)
         header = AOUT_HEADER.pack(AOUT_SPLIT_I_D, AOUT_HEADER.size, 0, 1, len(code), len(data),
-                                  bss, entry, 0, 0, 0)
+                                  bss, entry, args.heap_bytes or 0, 0, 0)
         with TemporaryDirectory(dir=args.output.parent) as temporary:
             image = Path(temporary) / "program.aout"
             image.write_bytes(header + code + data)

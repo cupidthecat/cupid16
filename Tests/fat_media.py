@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from boot import HARD_DISK_GEOMETRY, boot, read_console, type_keys
 from desktop import ACTIVE, BLUE, PAPER, WHITE, expect_labels, expect_pixels
-from desktop_find import open_find
+from desktop_find import modified_key, open_find
 
 PROMPT = b"sh$ "
 GEOMETRY = (615, 8, 17)
@@ -410,7 +410,7 @@ def check_mounted_desktop(qemu, system, work, disk):
         assert command(serial, "mount -r hd0:2 /mnt") == b""
         serial.sendall(b"desktop /mnt/VIEW\r")
         expect_pixels(monitor, screen, {(200, 86): ACTIVE})
-        type_keys(monitor, "ret")
+        modified_key(monitor, "ctrl", "p")
         expect_labels(monitor, screen, {(256, 198): "Readable on two filesystems."})
         type_keys(monitor, "f4")
         type_keys(monitor, "f9")

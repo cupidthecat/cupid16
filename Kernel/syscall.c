@@ -483,6 +483,16 @@ static int16_t control_descriptor(uint16_t fd, uint16_t command, uint16_t argume
         case F_SETFD:
             file->flags = argument & FD_CLOEXEC;
             return 0;
+        case F_GETFL:
+            if (!is_pipe(file))
+                return -EINVAL;
+            return (endpoint(file) == PIPE_WRITE ? O_WRONLY : O_RDONLY) |
+                   (pipe_nonblocking(file->slot, endpoint(file)) ? O_NONBLOCK : 0);
+        case F_SETFL:
+            if (!is_pipe(file))
+                return -EINVAL;
+            pipe_set_nonblocking(file->slot, endpoint(file), argument & O_NONBLOCK);
+            return 0;
         default:
             return -EINVAL;
     }
