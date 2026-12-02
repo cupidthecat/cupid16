@@ -4,6 +4,7 @@
  */
 #include "cache.h"
 #include "../../FileSystems/vfs.h"
+#include "../../Include/crc32.h"
 #include "../../LibC/include/errno.h"
 #include "../arena.h"
 
@@ -99,21 +100,6 @@ int16_t resource_bind(struct syscall_state *owner, uint8_t file,
     return last_handle;
 }
 
-/** @brief Feed a contiguous filesystem span into the CRC-32. */
-static uint32_t checksum_bytes(uint32_t crc, const uint8_t *data, uint16_t bytes) {
-    static const uint32_t nibble[16] = {
-        0x00000000UL, 0x1db71064UL, 0x3b6e20c8UL, 0x26d930acUL, 0x76dc4190UL, 0x6b6b51f4UL,
-        0x4db26158UL, 0x5005713cUL, 0xedb88320UL, 0xf00f9344UL, 0xd6d6a3e8UL, 0xcb61b38cUL,
-        0x9b64c2b0UL, 0x86d3d2d4UL, 0xa00ae278UL, 0xbdbdf21cUL,
-    };
-    while (bytes--) {
-        crc ^= *data++;
-        crc = (crc >> 4) ^ nibble[crc & 15u];
-        crc = (crc >> 4) ^ nibble[crc & 15u];
-    }
-    return crc;
-}
-
 /** @brief Load the payload without moving the position on the backing description. */
 static int fill_asset(const struct asset *asset, uint16_t segment) {
     const struct vfs_descriptor *file = resource_file(asset->file);
@@ -128,7 +114,7 @@ static int fill_asset(const struct asset *asset, uint16_t segment) {
             return -EIO;
         if (count > asset->range.bytes - copied)
             count = asset->range.bytes - copied;
-        crc = checksum_bytes(crc, data, count);
+        crc = crc32_update(crc, data, count);
         exec_copy_to(segment, copied, data, count);
         copied += count;
     }

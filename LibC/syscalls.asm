@@ -9,7 +9,7 @@ global utime, gettimeofday
 global dup, dup2, pipe, fcntl
 global chdir, _getcwd, _read_directory, _open_directory_at, _lstat_directory_at
 global _read_directory_long
-global mkdir, rmdir, rename, rename_noreplace, link, unlink, symlink, readlink
+global mkdir, rmdir, rename, rename_noreplace, rename_if_current, link, unlink, symlink, readlink
 global stat, lstat, fstat, reboot
 global __cupid16_syscall_result
 global media_read, media_lock, media_write
@@ -59,6 +59,7 @@ native_call mount, 275, 3
 native_call umount, 276, 1
 native_call _read_directory_long, 277, 2
 native_call get_mount, 278, 2
+native_call rename_if_current, 285, 3
 
 ; F_DUPFD, F_SETFD and F_SETFL take a third word from the cdecl stack.
 fcntl:

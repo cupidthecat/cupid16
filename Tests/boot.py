@@ -111,9 +111,9 @@ def boot(qemu, image, data_image=None, data_writable=False, system_writable=Fals
                     process.kill()
 
 
-def read_console(serial, suffix):
+def read_console(serial, suffix, timeout=TIMEOUT):
     buffer = bytearray()
-    deadline = time.monotonic() + TIMEOUT
+    deadline = time.monotonic() + timeout
     while not buffer.endswith(suffix):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
