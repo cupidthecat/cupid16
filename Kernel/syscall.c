@@ -2007,6 +2007,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
             (dx && (!cx || !user_range(ds, cx, dx))))
             return -EFAULT;
         return clipboard_fetch(ds, bx, cx, dx);
+    case 288:
+        return process_terminate_child(bx);
     default:
         break;
     }

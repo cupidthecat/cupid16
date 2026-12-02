@@ -57,10 +57,11 @@ int document_waiting(void);
 void document_disconnect(const char *id);
 
 /**
- * @brief Retire an idle helper if both document slots are occupied.
- * @pre No application is waiting for a reply. The desktop owns the display.
+ * @brief Retire enough idle helpers to leave the given number of document processes.
+ * @param[in] remaining Number of application transport slots left for documents.
+ * @pre The desktop owns the display and has no pending document exchange.
  * @note Document windows keep their content and reconnect on the next request.
  */
-void document_make_room(void);
+void document_limit_helpers(unsigned remaining);
 
 #endif

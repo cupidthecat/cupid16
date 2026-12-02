@@ -145,6 +145,14 @@ int desktop_files_child_name(const char *name);
 int desktop_path_append(char *path, unsigned length, const char *name);
 
 /**
+ * @brief Find the end of the parent name in a canonical absolute path.
+ * @param[in] path Path including a final component.
+ * @param[in] length Length of the path in bytes.
+ * @return Length of the parent prefix, including the slash for the root.
+ */
+unsigned desktop_parent_length(const char *path, unsigned length);
+
+/**
  * @brief Compare entry identities without following symbolic links.
  * @param[in] a First metadata snapshot.
  * @param[in] b Second metadata snapshot.

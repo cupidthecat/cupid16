@@ -757,9 +757,12 @@ _Noreturn void process_replace(const struct exec_image *image)
     exec_resume();
 }
 
-_Noreturn void process_exit(uint16_t status)
-{
-    struct process *process = &processes[current];
+/**
+ * @brief Finish a process and release the resources owned by its active syscall state.
+ * @param[in,out] process Process whose syscall state has been selected.
+ * @param[in] status Low byte of the process exit code.
+ */
+static void exit_process(struct process *process, uint16_t status) {
     struct process *parent = find_process(process->parent);
 
     status &= 0xffu;
@@ -776,5 +779,23 @@ _Noreturn void process_exit(uint16_t status)
     } else {
         process->state = PROCESS_FREE;
     }
+}
+
+int16_t process_terminate_child(int16_t pid) {
+    struct process *child = find_process(pid);
+    if (!child || child->parent != processes[current].pid)
+        return -ECHILD;
+    if (child->state != PROCESS_ZOMBIE) {
+        struct syscall_state *saved = syscall_active;
+        syscall_active = &child->calls;
+        exit_process(child, 1);
+        syscall_active = saved;
+    }
+    child->state = PROCESS_FREE;
+    return 0;
+}
+
+_Noreturn void process_exit(uint16_t status) {
+    exit_process(&processes[current], status);
     resume_processes();
 }

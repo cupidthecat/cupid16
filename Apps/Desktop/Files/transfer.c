@@ -15,19 +15,12 @@
 #include <unistd.h>
 #include <utime.h>
 
-/** @brief Saved directory position and path lengths for the parent of a subtree. */
-struct level {
-    off_t position; ///< Offset of the next directory record.
-    unsigned path;  ///< Parent path length in the walked tree.
-    unsigned peer;  ///< Parent path length in the corresponding tree.
-};
-
 /** @brief Storage for one modal file operation. */
 static struct {
     char source[CUPID16_PATH_MAX + 1u];
     char staging[CUPID16_PATH_MAX + 1u];
     char target[CUPID16_PATH_MAX + 1u];
-    struct level levels[CUPID16_PATH_MAX / 2u + 1u];
+    off_t positions[CUPID16_PATH_MAX / 2u + 1u]; ///< Resume offsets of descended directories.
 
     union {
         uint8_t buffer[1024];                          ///< Data being copied or compared.
@@ -342,17 +335,17 @@ static int walk_tree(enum tree_action action, dev_t device, dev_t target, int (*
             }
             if (!depth)
                 return 0;
-            const struct level *parent = &work.levels[--depth];
-            path[parent->path] = 0;
+            path[desktop_parent_length(path, strlen(path))] = 0;
             if (peer)
-                peer[parent->peer] = 0;
-            position = resume ? parent->position : 0;
+                peer[desktop_parent_length(peer, strlen(peer))] = 0;
+            --depth;
+            position = resume ? work.positions[depth] : 0;
             continue;
         }
 
-        struct level here = {position, strlen(path), peer ? strlen(peer) : 0};
-        if (desktop_path_append(path, here.path, name) < 0 ||
-            (peer && desktop_path_append(peer, here.peer, name) < 0))
+        unsigned path_end = strlen(path), peer_end = peer ? strlen(peer) : 0;
+        if (desktop_path_append(path, path_end, name) < 0 ||
+            (peer && desktop_path_append(peer, peer_end, name) < 0))
             return -1;
         if (deletion && info.st_dev != device) {
             errno = EXDEV;
@@ -366,7 +359,7 @@ static int walk_tree(enum tree_action action, dev_t device, dev_t target, int (*
         if (action == TREE_REMOVE && !matches_copy(&info, target, canceled))
             return -1;
         if (S_ISDIR(info.st_mode)) {
-            work.levels[depth++] = here;
+            work.positions[depth++] = position;
             if (deletion)
                 work.directories[depth] = info.st_ino;
             position = 0;
@@ -376,9 +369,9 @@ static int walk_tree(enum tree_action action, dev_t device, dev_t target, int (*
                 return -1;
             if (action == TREE_DELETE)
                 *deletion->changed = 1;
-            path[here.path] = 0;
+            path[path_end] = 0;
             if (peer)
-                peer[here.peer] = 0;
+                peer[peer_end] = 0;
             if (!resume)
                 position = 0;
         }

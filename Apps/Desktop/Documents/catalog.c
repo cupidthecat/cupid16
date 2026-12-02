@@ -116,6 +116,8 @@ static int read_app(struct document_app *app, const char *id, const char *name, 
         app->policy = DOCUMENT_REUSE_WINDOW;
     else if (!strcmp(policy, "document"))
         app->policy = DOCUMENT_NEW_WINDOW;
+    else if (!name && !strcmp(policy, "window") && !strcmp(types, "-"))
+        app->policy = DOCUMENT_WINDOWED_APP;
     else
         return 0;
     if (stat(executable, &info) < 0 || !S_ISREG(info.st_mode) || !(info.st_mode & 0111u))

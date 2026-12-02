@@ -458,6 +458,12 @@ int desktop_files_child_name(const char *name) {
     return *name && !strchr(name, '/') && strcmp(name, ".") && strcmp(name, "..");
 }
 
+unsigned desktop_parent_length(const char *path, unsigned length) {
+    while (length > 1 && path[length] != '/')
+        --length;
+    return length;
+}
+
 int desktop_path_append(char *path, unsigned length, const char *name) {
     unsigned bytes = strlen(name);
     unsigned slash = length && path[length - 1u] != '/';
