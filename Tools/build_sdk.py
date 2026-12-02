@@ -15,11 +15,13 @@ def build(output, headers):
         "target.mk": Path("SDK/target.mk"),
         "examples/hello/hello.c": Path("SDK/examples/hello/hello.c"),
         "examples/hello/Makefile": Path("SDK/examples/hello/Makefile"),
+        "examples/resources/font.json": Path("SDK/examples/resources/font.json"),
         "lib/app.ld": Path("Build/app.ld"),
         "lib/crt0.o": Path("out/sdk/crt0.o"),
         "lib/libc.a": Path("out/sdk/libc.a"),
         "tools/build_aout.py": Path("Tools/build_aout.py"),
         "tools/build_font.py": Path("Tools/build_font.py"),
+        "tools/build_resources.py": Path("Tools/build_resources.py"),
         "tools/install-ia16.sh": Path("Tools/install-ia16.sh"),
         "fonts/console.glyphs": Path("Resources/Fonts/console.glyphs"),
     }

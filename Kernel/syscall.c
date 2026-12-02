@@ -9,6 +9,7 @@
 #include "../LibC/include/sys/event_timer.h"
 #include "../LibC/include/sys/mount.h"
 #include "Input/Mouse/mouse.h"
+#include "Resources/cache.h"
 #include "exec.h"
 #include "power.h"
 #include "process.h"
@@ -664,6 +665,59 @@ static enum vfs_status route_path(struct mount_location cwd, const char *path,
 static uint16_t file_volume(const struct app_descriptor *file) {
     return mount_number(vfs_descriptor_mount(&files[file->slot / VFS_DESCRIPTOR_COUNT],
                                              file->slot % VFS_DESCRIPTOR_COUNT));
+}
+
+const struct vfs_descriptor *resource_file(uint8_t slot) {
+    return &files[slot / VFS_DESCRIPTOR_COUNT].files[slot % VFS_DESCRIPTOR_COUNT];
+}
+
+void resource_file_hold(uint8_t slot) {
+    ++file_refs[slot];
+}
+
+void resource_file_drop(uint8_t slot) {
+    struct app_descriptor file = {.kind = FD_FILE, .slot = slot};
+    close_file(&file);
+}
+
+int16_t resource_file_ready(uint8_t slot) {
+    enum vfs_status status = mount_ready(mount_number(resource_file(slot)->mount));
+    return status == VFS_OK ? 0 : vfs_error(status);
+}
+
+/**
+ * @brief Validate an asset range before the cache retains its backing descriptor.
+ * @param[in] descriptor Descriptor in the calling process.
+ * @param[in] pointer Near address of the requested range.
+ * @param[in] segment Caller's data segment.
+ * @return Positive handle or negative errno.
+ */
+static int16_t bind_resource(uint16_t descriptor, uint16_t pointer, uint16_t segment) {
+    const struct app_descriptor *file = find_file(descriptor);
+    if (!file || file->kind != FD_FILE)
+        return -EBADF;
+    if (!pointer || !user_range(segment, pointer, sizeof(struct resource_range)))
+        return -EFAULT;
+
+    uint8_t slot = file->slot;
+    struct vfs_table *table = &files[slot / VFS_DESCRIPTOR_COUNT];
+    uint16_t index = slot % VFS_DESCRIPTOR_COUNT;
+    if (!vfs_can_read(table, index))
+        return -EBADF;
+    int16_t ready = resource_file_ready(slot);
+    if (ready < 0)
+        return ready;
+    struct vfs_metadata info;
+    enum vfs_status status = vfs_fstat(table, index, &info);
+    if (status != VFS_OK)
+        return vfs_error(status);
+
+    struct resource_range range;
+    exec_copy_from(&range, segment, pointer, sizeof range);
+    if ((info.mode & 0170000u) != 0100000u || !range.bytes || range.offset > info.size ||
+        info.size - range.offset < range.bytes)
+        return -EINVAL;
+    return resource_bind(syscall_active, slot, &range);
 }
 
 /**
@@ -1906,6 +1960,17 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         if (!bx || !user_range(ds, bx, sizeof(struct timer_event)))
             return -EFAULT;
         return process_read_timer(bx, frame, cx & EVENT_TIMER_NONBLOCK);
+    case 283:
+        return bind_resource(bx, cx, ds);
+    case 284: {
+        struct resource_view view;
+        if (cx == RESOURCE_LOCK && (!dx || !user_range(ds, dx, sizeof view)))
+            return -EFAULT;
+        int16_t result = resource_control(syscall_active, bx, cx, &view);
+        if (!result && cx == RESOURCE_LOCK)
+            exec_copy_to(ds, dx, &view, sizeof view);
+        return result;
+    }
     default:
         break;
     }

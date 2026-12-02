@@ -33,6 +33,11 @@ def main():
         with ZipFile(args.archive) as archive:
             archive.extractall(work)
         kit = work / "cupid16-sdk"
+        bundles = [work / "first.c16r", work / "second.c16r"]
+        for bundle in bundles:
+            subprocess.run([sys.executable, "tools/build_resources.py",
+                            "examples/resources/font.json", bundle], cwd=kit, check=True)
+        assert bundles[0].read_bytes() == bundles[1].read_bytes()
         project = work / "my application"
         shutil.copytree(kit / "examples/hello", project)
         (project / "hello.c").rename(project / "greeting.c")
