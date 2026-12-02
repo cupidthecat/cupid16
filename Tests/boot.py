@@ -1148,30 +1148,7 @@ def check_packed_programs(qemu, boot_images, work, application, shell):
     assert image.read_bytes() == original
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--nasm", required=True)
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--minix-check", type=Path, required=True)
-    parser.add_argument("--app", type=Path, required=True)
-    parser.add_argument("--file-app", type=Path, required=True)
-    parser.add_argument("--cat", type=Path, required=True)
-    parser.add_argument("--libc-app", type=Path, required=True)
-    parser.add_argument("--pipe-app", type=Path, required=True)
-    parser.add_argument("--sh", type=Path, required=True)
-    parser.add_argument("--ls", type=Path, required=True)
-    parser.add_argument("--write-app", type=Path, required=True)
-    parser.add_argument("--dir-app", type=Path, required=True)
-    parser.add_argument("--mkdir", type=Path, required=True)
-    parser.add_argument("--rmdir", type=Path, required=True)
-    parser.add_argument("--system-root", type=Path, required=True)
-    parser.add_argument("--system-release", type=Path, required=True)
-    parser.add_argument("--system-debug", type=Path, required=True)
-    parser.add_argument("--hard-disk-release", type=Path, required=True)
-    parser.add_argument("--hard-disk-debug", type=Path, required=True)
-    parser.add_argument("release", type=Path)
-    parser.add_argument("debug", type=Path)
-    args = parser.parse_args()
+def check_boot(args):
     check_console(args.qemu, args.release, full=True)
     print("Release console, keyboard, serial input, IRQ0, and arena reporting passed")
     check_console(args.qemu, args.debug, debug=True, full=True)
@@ -1200,6 +1177,11 @@ def main():
         print("Image layout, reproducibility, and multi-track loading passed")
         check_corruption(args.qemu, args.release, work)
         print("Corrupt payload rejection passed")
+
+
+def check_programs(args):
+    with TemporaryDirectory(prefix="cupid16-") as temporary:
+        work = Path(temporary)
         check_files(args.qemu, args.release, work, args.minix_check, args.app.read_bytes(),
                     args.file_app.read_bytes())
         print("MINIX file commands, a.out execution, native file syscalls, and reboot persistence passed")
@@ -1228,6 +1210,37 @@ def main():
         print("Packed near text and data, malformed streams, and execve cleanup passed")
         check_relocated_programs(args.nasm, args.qemu, (args.release, args.debug), work)
         print("Relocations, far calls, IRQ0 dispatch and image replacement passed in both builds")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", choices=("all", "boot", "programs"), default="all")
+    parser.add_argument("--nasm", required=True)
+    parser.add_argument("--qemu", required=True)
+    parser.add_argument("--minix-check", type=Path, required=True)
+    parser.add_argument("--app", type=Path, required=True)
+    parser.add_argument("--file-app", type=Path, required=True)
+    parser.add_argument("--cat", type=Path, required=True)
+    parser.add_argument("--libc-app", type=Path, required=True)
+    parser.add_argument("--pipe-app", type=Path, required=True)
+    parser.add_argument("--sh", type=Path, required=True)
+    parser.add_argument("--ls", type=Path, required=True)
+    parser.add_argument("--write-app", type=Path, required=True)
+    parser.add_argument("--dir-app", type=Path, required=True)
+    parser.add_argument("--mkdir", type=Path, required=True)
+    parser.add_argument("--rmdir", type=Path, required=True)
+    parser.add_argument("--system-root", type=Path, required=True)
+    parser.add_argument("--system-release", type=Path, required=True)
+    parser.add_argument("--system-debug", type=Path, required=True)
+    parser.add_argument("--hard-disk-release", type=Path, required=True)
+    parser.add_argument("--hard-disk-debug", type=Path, required=True)
+    parser.add_argument("release", type=Path)
+    parser.add_argument("debug", type=Path)
+    args = parser.parse_args()
+    if args.suite in ("all", "boot"):
+        check_boot(args)
+    if args.suite in ("all", "programs"):
+        check_programs(args)
 
 
 if __name__ == "__main__":
