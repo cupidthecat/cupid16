@@ -40,6 +40,14 @@ Include `<graphics.h>` to draw in a canvas initialized for the active mode. Set 
 
 Pass an array of local vertices to `graphics_polygon` for an outline or `graphics_fill_polygon` for a solid shape. Both close the last edge automatically. Use `GRAPHICS_EVEN_ODD` to leave a hole where two loops overlap. With `GRAPHICS_NONZERO`, loops in the same direction keep the overlap filled. Reverse the inner loop to cut a hole. Filled shapes include their top and left edges, so adjacent rectangles can share an edge without painting it twice.
 
+Use `graphics_transfer` to scroll or combine a rectangle already on screen. Both positions use canvas coordinates. The source can lie outside the canvas clip. Pixels must exist on screen at the source and inside the clip at the destination. Overlapping rectangles work in every direction. Choose `VIDEO_COPY`, `VIDEO_AND`, `VIDEO_OR` or `VIDEO_XOR` to operate on palette indices.
+
+Use `graphics_capture` to save a tile before drawing over it. Allocate a near buffer with room for the rectangle and its row padding. Clipping leaves the corresponding bytes untouched. Wrap the saved bytes in a `graphics_image` and pass it to `graphics_blit` to restore the tile.
+
+Pass four local points to `graphics_curve` for a cubic Bezier stroke. The first and last points are the endpoints. The two middle points control the tangents. The curve uses the canvas origin, clip and palette.
+
+Use `video_get_palette` and `video_set_palette` with a pixel index and a `video_rgb` triple. Each component ranges from 0 to 63. Changing a color updates pixels already on the screen. A mode switch loads the BIOS palette for the new mode.
+
 Use `graphics_text` and `graphics_measure_text` with `graphics_default_font` to draw or measure fixed-cell labels. The default font covers printable ASCII. Other bytes use its question mark, and LF starts a new line.
 
 To compile a custom font, use `python tools/build_font.py font.glyphs font.c --symbol menu_font`. The first line gives the width, height, character advance, line advance, first and last byte codes, and replacement byte code in decimal. Each glyph line gives the decimal byte code followed by one hexadecimal value per row. The highest bit within the declared width is the leftmost pixel. See `fonts/console.glyphs` for a complete font.

@@ -60,6 +60,19 @@ static uint16_t text_cursor;
 /** @brief Arena ownership tag for the text page. */
 #define VIDEO_OWNER 0x5647u
 
+/** @brief Access the DAC entry for a pixel index, using the attribute map in planar mode. */
+extern void vga_palette(uint16_t index, struct video_rgb *color, uint16_t write, uint16_t planar);
+
+int16_t screen_palette(uint16_t index, struct video_rgb *color, int write) {
+    if (!graphics_active)
+        return -EPERM;
+    if (index >= (graphics_active == VIDEO_PLANAR ? 16u : 256u) ||
+        (write && (color->red > 63 || color->green > 63 || color->blue > 63)))
+        return -EINVAL;
+    vga_palette(index, color, write, graphics_active == VIDEO_PLANAR);
+    return 0;
+}
+
 /** @brief Restore the saved text and release its arena block. */
 static void restore_text(void) {
     if (text_segment) {

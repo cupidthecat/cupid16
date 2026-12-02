@@ -43,6 +43,23 @@ int video_write_row(const struct video_row *row, const uint8_t *pixels) {
     return 0;
 }
 
+int video_read_row(const struct video_row *row, uint8_t *pixels) {
+    assert(row->y < HEIGHT && row->x + row->count <= WIDTH);
+    memcpy(pixels, actual[row->y] + row->x, row->count);
+    return 0;
+}
+
+/** @brief Record the device request to check the mapping after clipping. */
+static struct video_transfer transfer;
+static unsigned transfer_calls;
+
+int video_transfer(const struct video_transfer *area, enum video_mix mix) {
+    assert(mix == VIDEO_COPY);
+    transfer = *area;
+    ++transfer_calls;
+    return 0;
+}
+
 /** @brief Leave a pixel only if it lies inside the configured screen clip. */
 static void plot(const struct video_rect *clip, int32_t x, int32_t y) {
     if (x >= clip->x && x < clip->x + clip->width && y >= clip->y && y < clip->y + clip->height)
@@ -276,12 +293,72 @@ static void check_polygons(void) {
     assert(graphics_fill_polygon(&canvas, limits, 4, GRAPHICS_NONZERO, 7) == -1 && errno == EINVAL);
 }
 
+/** @brief Check degenerate curves, reversed control points and errors from the line renderer. */
+static void check_curves(void) {
+    struct graphics_canvas canvas;
+    const struct graphics_point arch[] = {{0, 0}, {20, 16}, {40, 16}, {60, 0}};
+    const struct graphics_point reverse[] = {arch[3], arch[2], arch[1], arch[0]};
+    const struct graphics_point dot[4] = {{4, 3}, {4, 3}, {4, 3}, {4, 3}};
+    assert(!graphics_init(&canvas, VIDEO_PLANAR));
+    memset(actual, 0, sizeof actual);
+    assert(!graphics_curve(&canvas, arch, 7));
+    assert(actual[0][0] && actual[12][30] && actual[0][60]);
+    memcpy(expected, actual, sizeof expected);
+    memset(actual, 0, sizeof actual);
+    assert(!graphics_curve(&canvas, reverse, 7));
+    assert(!memcmp(actual, expected, sizeof actual));
+    assert(!graphics_curve(&canvas, dot, 7) && actual[3][4] == 7);
+    fail_fill = 1;
+    assert(graphics_curve(&canvas, arch, 7) < 0 && errno == EIO);
+    graphics_origin(&canvas, (struct graphics_point){INT16_MIN, INT16_MAX});
+    assert(!graphics_curve(&canvas, arch, 7));
+    fail_fill = 0;
+    assert(graphics_curve(&canvas, NULL, 7) < 0 && errno == EINVAL);
+    assert(graphics_curve(&canvas, arch, 16) < 0 && errno == EINVAL);
+}
+
+/** @brief Check coupled source and destination clipping after translation. */
+static void check_transfer(void) {
+    struct graphics_canvas canvas;
+    const struct video_rect clip = {7, 5, 12, 8};
+    struct video_rect source = {-6, -2, 25, 16};
+    struct graphics_point at = {2, 3};
+    assert(!graphics_init(&canvas, VIDEO_INDEXED));
+    assert(!graphics_clip(&canvas, &clip));
+    graphics_origin(&canvas, (struct graphics_point){2, 1});
+    assert(!graphics_transfer(&canvas, &source, at, VIDEO_COPY));
+    uint8_t saved[16];
+    struct video_rect part = {4, 3, 3, 3};
+    memset(actual, 7, sizeof actual);
+    memset(saved, 99, sizeof saved);
+    assert(!graphics_capture(&canvas, &part, saved, 5, sizeof saved));
+    for (unsigned i = 0; i < sizeof saved; ++i)
+        assert(saved[i] == (i == 6 || i == 7 || i == 11 || i == 12 ? 7 : 99));
+    assert(graphics_capture(&canvas, &part, saved, 5, 12) < 0 && errno == EINVAL);
+    assert(transfer_calls == 1 && transfer.x == 8 && transfer.y == 5);
+    assert(transfer.source.x == 0 && transfer.source.y == 0);
+    assert(transfer.source.width == 11 && transfer.source.height == 8);
+    source.x = 312;
+    source.y = 196;
+    assert(!graphics_transfer(&canvas, &source, at, VIDEO_COPY));
+    assert(transfer_calls == 2 && transfer.x == 7 && transfer.y == 5);
+    assert(transfer.source.x == 317 && transfer.source.y == 198);
+    assert(transfer.source.width == 3 && transfer.source.height == 2);
+    graphics_origin(&canvas, (struct graphics_point){INT16_MIN, INT16_MAX});
+    source.x = INT16_MIN;
+    source.y = INT16_MAX;
+    assert(!graphics_transfer(&canvas, &source, at, VIDEO_COPY) && transfer_calls == 2);
+    assert(graphics_transfer(&canvas, &source, at, (enum video_mix) - 1) < 0 && errno == EINVAL);
+}
+
 /** @brief Run host checks without a VGA device. */
 int main(void) {
     check_lines();
     check_bitmaps();
     check_text();
     check_polygons();
-    puts("Clipped lines, polygon coverage, bitmaps and text passed.");
+    check_transfer();
+    check_curves();
+    puts("Clipped lines and curves, polygons, bitmaps, screen transfers and text passed.");
     return 0;
 }

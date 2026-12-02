@@ -98,7 +98,7 @@ out/debug/task_test.o: Tests/task.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
-KERNEL_OBJECTS = entry.o arena.o task.o $(1) video.o $(KERNEL_MOUSE_DIR)/mouse.o \
+KERNEL_OBJECTS = entry.o arena.o task.o $(1) video.o Video/transfer.o $(KERNEL_MOUSE_DIR)/mouse.o \
                  $(KERNEL_MOUSE_DIR)/mouse_packet.o files.o minix.o minix_disk.o minix_path.o \
                  vfs.o exec.o process.o pipe.o syscall.o tty.o power.o rtc.o
 
@@ -159,6 +159,10 @@ out/%/power.o: Kernel/power.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
 
+out/%/Video/transfer.o: Kernel/Video/transfer.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
+
 out/%/video.o: Kernel/video.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(KERNEL_CFLAGS) -MMD -MP -c -o $@ $<
@@ -179,15 +183,16 @@ out/%/cupid16.img: out/%/kernel.bin Boot/floppy.asm Include/boot.inc Tools/build
 .SECONDARY:
 .DELETE_ON_ERROR:
 -include $(wildcard out/release/*.d out/debug/*.d out/release/$(KERNEL_MOUSE_DIR)/*.d \
-                    out/debug/$(KERNEL_MOUSE_DIR)/*.d out/sdk/*.d out/apps/*.d \
+                    out/debug/$(KERNEL_MOUSE_DIR)/*.d out/release/Video/*.d out/debug/Video/*.d \
+                    out/sdk/*.d out/apps/*.d \
                     out/apps/desktop-obj/*.d out/apps/desktop-obj/*/*.d out/host/*.d)
 
-out/sdk/crt0.o out/sdk/syscalls.o out/sdk/memory.o: out/sdk/%.o: LibC/%.asm Makefile
+out/sdk/crt0.o out/sdk/syscalls.o out/sdk/video_syscalls.o out/sdk/memory.o: out/sdk/%.o: LibC/%.asm Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(NASM) -I Include/ -f elf32 -o $@ $<
 	$(NASM) -I Include/ -f elf32 -M -MP -MF $(@:.o=.d) -MT $@ $<
 
-out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_polygon.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o: out/sdk/%.o: LibC/%.c Makefile SDK/target.mk
+out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_curve.o out/sdk/graphics_polygon.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o: out/sdk/%.o: LibC/%.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
@@ -197,7 +202,7 @@ out/sdk/default_font.c: Tools/build_font.py Resources/Fonts/console.glyphs Makef
 out/sdk/default_font.o: out/sdk/default_font.c Makefile SDK/target.mk
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/sdk/libc.a: out/sdk/syscalls.o out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/memory.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_polygon.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o out/sdk/default_font.o
+out/sdk/libc.a: out/sdk/syscalls.o out/sdk/video_syscalls.o out/sdk/seek.o out/sdk/break.o out/sdk/heap.o out/sdk/exec.o out/sdk/memory.o out/sdk/process.o out/sdk/time.o out/sdk/directory.o out/sdk/string.o out/sdk/graphics.o out/sdk/graphics_line.o out/sdk/graphics_curve.o out/sdk/graphics_polygon.o out/sdk/graphics_bitmap.o out/sdk/graphics_text.o out/sdk/default_font.o
 	$(AR16) rcsD $@ $^
 
 out/apps/cat.o out/apps/ls.o out/apps/rm.o out/apps/ln.o out/apps/mv.o out/apps/touch.o out/apps/date.o: out/apps/%.o: Apps/%.c Makefile SDK/target.mk
@@ -240,11 +245,15 @@ out/host/dir-app.o: Tests/dir_app.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
+out/host/video-redraw.o: Tests/video_redraw.c Makefile SDK/target.mk
+	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
+	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
+
 out/host/video-app.o: Tests/video_app.c Makefile SDK/target.mk
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(CC16) $(APP_CFLAGS) -MMD -MP -c -o $@ $<
 
-out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf out/host/video-app.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
+out/host/libc-app.elf out/host/pipe-app.elf out/host/write-app.elf out/host/dir-app.elf out/host/video-app.elf out/host/video-redraw.elf: %.elf: %.o out/sdk/crt0.o out/sdk/libc.a Build/app.ld
 	$(LD16) -m elf_i386 -z noexecstack -T Build/app.ld -o $@ $(filter %.o %.a,$^)
 
 sh_objects := out/apps/sh-main.o out/apps/sh-parse.o out/apps/sh-vars.o
@@ -276,7 +285,7 @@ out/%/manifest.json: $(addprefix out/%/,$(IMAGE_NAMES)) out/%/kernel.bin out/%/k
                      $(NATIVE_BINARIES) $(APP_ELFS) $(APP_MAPS) Tools/build_manifest.py
 	$(PYTHON) Tools/build_manifest.py $@ $(filter-out %.py,$^)
 
-out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout out/host/video-app.aout: %.aout: %.elf Tools/build_aout.py
+out/host/libc-app.aout out/host/pipe-app.aout out/host/write-app.aout out/host/dir-app.aout out/host/video-app.aout out/host/video-redraw.aout: %.aout: %.elf Tools/build_aout.py
 	$(PYTHON) Tools/build_aout.py $< $@
 
 out/host/minix-test: Tests/minix.c FileSystems/minix.c FileSystems/minix_disk.c FileSystems/minix_disk.h FileSystems/minix_path.c FileSystems/minix.h FileSystems/minix_internal.h FileSystems/vfs.c FileSystems/vfs.h Makefile
@@ -299,7 +308,7 @@ out/host/fat-write-test: Tests/fat_write.c Apps/Fat/fat.c Apps/Fat/write.c Apps/
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Apps/Fat -o $@ $(filter %.c,$^)
 
-out/host/graphics-test: Tests/graphics.c LibC/graphics.c LibC/graphics_line.c LibC/graphics_polygon.c LibC/graphics_bitmap.c LibC/graphics_text.c LibC/graphics_internal.h LibC/include/graphics.h LibC/include/sys/video.h Makefile
+out/host/graphics-test: Tests/graphics.c LibC/graphics.c LibC/graphics_line.c LibC/graphics_curve.c LibC/graphics_polygon.c LibC/graphics_bitmap.c LibC/graphics_text.c LibC/graphics_internal.h LibC/include/graphics.h LibC/include/sys/video.h Makefile
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -idirafter LibC/include -o $@ $(filter %.c,$^)
 
@@ -308,7 +317,7 @@ out/host/mouse-test: Tests/mouse.c Kernel/$(KERNEL_MOUSE_DIR)/mouse_packet.c \
 	$(PYTHON) -c "from pathlib import Path; Path('$(@D)').mkdir(parents=True, exist_ok=True)"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I Kernel -o $@ $(filter %.c,$^)
 
-AUDIT_PROBES := $(addprefix out/host/,app.aout file-app.aout libc-app.aout pipe-app.aout write-app.aout dir-app.aout video-app.aout)
+AUDIT_PROBES := $(addprefix out/host/,app.aout file-app.aout libc-app.aout pipe-app.aout write-app.aout dir-app.aout video-app.aout video-redraw.aout)
 
 .PHONY: audit
 audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUDIT_PROBES) sdk

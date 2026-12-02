@@ -70,11 +70,24 @@ For the debug hard disk run, attach the first ISA IDE disk with 615 cylinders, f
 
 | Area | Status | Observed result and limits |
 | --- | --- | --- |
-| Drawing and bitmap text | Partially verified | Both QEMU builds check translated and clipped rectangles, lines, polygons, strided bitmaps, transparency and font pixels in both modes. Host tests compare line and polygon coverage against pixel samplers and reject invalid font resources. Next, check overlapping screen-to-screen transfers. |
+| Drawing and bitmap text | Verified in emulation | Both QEMU profiles check clipped lines, curves, filled polygons, bitmaps and glyphs in both modes. Framebuffer tests cover overlapping copy, AND, OR and XOR, saved tiles and palette changes to visible pixels. The emulated AT ran the redraw benchmark below. |
 | Keyboard and display ownership | Verified | In both QEMU builds a child runs while the owner waits for a key. The owner receives navigation and printable keys. Close, exit and exec restore the text page and the monitor accepts keyboard input again. |
 | Desktop, Files and Clock | Partially verified | The release AT changed file views, sorted entries, previewed text and returned to the shell. The UTC clock advanced without input. Both QEMU builds check clock hands, focus, paging, window movement and overlapping repaints. Files, Clock and Preview share one process. Next, switch focus between independently running graphical applications. |
 | Graphical toolkit and native apps | In progress | The desktop has built-in controls. Shared controls, document applications and installation are tracked in the [roadmap](roadmap.md). |
 | Networking, packages and game port | Not started | The [roadmap](roadmap.md) lists the acceptance workloads for each phase. |
+
+## VGA redraws on the 6 MHz AT
+
+The release kernel ran 32 updates per workload in 86Box 6.0 build 9001 on an IBM AT with 640 KiB and ISA VGA. The selection workload fills a 160×12 row and draws the nine-character label `Documents`. The scroll workload also moves a 160×72 pane up by 12 pixels before drawing the exposed row. The program reads the guest timer at tick boundaries and excludes the final wait tick.
+
+| Workload | Planar 640×480 | Indexed 320×200 |
+| --- | ---: | ---: |
+| 32 selection redraws | 16 ticks | 17 ticks |
+| 32 scrolls and row redraws | 20 ticks | 42 ticks |
+
+One tick is about 55 ms. The aligned planar copy moves all four planes together using the VGA latches. Packed copies and aligned planar copies use no row buffer. Other planar transfers stage 162 bytes of pixel data, and indexed bitwise transfers stage up to 640 bytes. The GCC-IA16 stack report gives the curve routine a 414-byte frame including its bounded subdivision stack. A captured tile occupies one byte per pixel plus caller-selected row padding. Neither benchmark allocates a screen-sized bitmap.
+
+To repeat the measurement, build `out/host/video-redraw.aout` and install it as `/bin/redraw` on a test volume. Run it from the native shell. The four tick counts appear after text mode returns.
 
 ## Repeating three compatibility checks
 

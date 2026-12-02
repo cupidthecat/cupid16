@@ -109,6 +109,48 @@ int graphics_fill(const struct graphics_canvas *canvas, const struct video_rect 
 int graphics_line(const struct graphics_canvas *canvas, struct graphics_point first,
                   struct graphics_point last, uint16_t color);
 
+/**
+ * @brief Copy or combine screen pixels between two local rectangles.
+ *
+ * Clip the source to the screen and the destination to the canvas. Clipping
+ * preserves the displacement between matching pixels. Overlap is allowed.
+ *
+ * @param[in] canvas Initialized canvas for the active display.
+ * @param[in] source Source rectangle in local coordinates.
+ * @param[in] at Local position of the destination's upper-left corner.
+ * @param[in] mix Bitwise operation on palette indices.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_transfer(const struct graphics_canvas *canvas, const struct video_rect *source,
+                      struct graphics_point at, enum video_mix mix);
+
+/**
+ * @brief Draw a cubic Bezier curve clipped to the canvas.
+ * @param[in] canvas Initialized canvas for the active display.
+ * @param[in] points Start, two control points and end in local coordinates.
+ * @param[in] color Palette index in the active mode.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_curve(const struct graphics_canvas *canvas, const struct graphics_point points[4],
+                   uint16_t color);
+
+/**
+ * @brief Save visible pixels into a caller-owned, byte-indexed bitmap.
+ *
+ * Each destination row starts at the specified stride. Clipped pixels and
+ * padding retain their previous values. The saved bitmap can be drawn with
+ * graphics_blit() after the window contents change.
+ *
+ * @param[in] canvas Initialized canvas for the active display.
+ * @param[in] area Local rectangle to capture.
+ * @param[out] pixels Near buffer for the unclipped rectangle.
+ * @param[in] stride Byte distance between consecutive rows.
+ * @param[in] bytes Available buffer size.
+ * @return Zero on success or -1 with errno set.
+ */
+int graphics_capture(const struct graphics_canvas *canvas, const struct video_rect *area,
+                     uint8_t *pixels, uint16_t stride, uint16_t bytes);
+
 /** @brief Rules for deciding which parts of a closed path to fill. */
 enum graphics_fill_rule {
     GRAPHICS_EVEN_ODD, ///< Fill where a ray crosses an odd number of edges.

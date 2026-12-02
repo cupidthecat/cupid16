@@ -26,6 +26,23 @@ void vga_write_row(uint16_t offset, uint16_t segment, uint16_t source, uint16_t 
  */
 int16_t screen_mode(uint16_t mode);
 
+/**
+ * @brief Read or write a hardware palette entry after checking its index and components.
+ * @param[in] index Pixel index in the active graphics mode.
+ * @param[in,out] color Kernel buffer for a VGA color.
+ * @param[in] write Nonzero to write the supplied color.
+ * @return Zero on success or a negative error code.
+ */
+int16_t screen_palette(uint16_t index, struct video_rgb *color, int write);
+
+/**
+ * @brief Read a nonempty, validated span into user memory as byte indices.
+ * @param[in] row Visible scanline span.
+ * @param[in] segment User data segment.
+ * @param[in] pixels Offset of the writable near buffer.
+ */
+void screen_read_row(const struct video_row *row, uint16_t segment, uint16_t pixels);
+
 /** @brief Restore the mode saved at the beginning of the drawing session. */
 void screen_restore(void);
 
@@ -36,5 +53,13 @@ void screen_restore(void);
  * @return Zero on success or a negative native error code.
  */
 int16_t screen_fill(const struct video_rect *area, uint16_t color);
+
+/**
+ * @brief Transfer pixels after the syscall has checked display ownership.
+ * @param[in] area Screen coordinates copied from the caller.
+ * @param[in] mix Operation on the source and destination indices.
+ * @return Zero on success or a negative error for an invalid rectangle or operation.
+ */
+int16_t screen_transfer(const struct video_transfer *area, uint16_t mix);
 
 #endif

@@ -18,12 +18,15 @@ static int fill(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
 /** @brief Verify a child cannot switch or draw on the parent's display. */
 static int check_owner(void) {
     int status;
+    struct video_rgb color;
+    const struct video_transfer area = {{0, 0, 1, 1}, 1, 0};
     pid_t child = fork();
     if (child < 0)
         return 0;
     if (child == 0)
         _exit(!(video_mode(VIDEO_INDEXED) < 0 && errno == EBUSY && fill(0, 0, 1, 1, 0) < 0 &&
-                errno == EPERM));
+                errno == EPERM && video_transfer(&area, VIDEO_COPY) < 0 && errno == EPERM &&
+                video_get_palette(0, &color) < 0 && errno == EPERM));
     return waitpid(child, &status, 0) == child && status == 0;
 }
 
@@ -44,6 +47,17 @@ static int canvas_frame(uint16_t mode) {
            graphics_line(&canvas, (struct graphics_point){18, 18}, (struct graphics_point){0, 0},
                          10) == 0 &&
            graphics_blit(&canvas, (struct graphics_point){5, 9}, &image) == 0;
+}
+
+/** @brief Draw part of a cubic arch whose x coordinate advances uniformly. */
+static int curve_frame(uint16_t mode) {
+    const struct graphics_point arch[] = {{0, 0}, {10, 16}, {20, 16}, {30, 0}};
+    const struct video_rect clip = {252, 80, 23, 16};
+    struct graphics_canvas canvas;
+    if (graphics_init(&canvas, mode) || graphics_clip(&canvas, &clip))
+        return 0;
+    graphics_origin(&canvas, (struct graphics_point){249, 80});
+    return graphics_curve(&canvas, arch, 15) == 0;
 }
 
 /** @brief Draw two nested contours with each fill rule and a separate concave outline. */
@@ -83,6 +97,82 @@ static int text_frame(uint16_t mode) {
                          sizeof sample, 15) == 0;
 }
 
+/** @brief Exercise byte-aligned copies in both directions and a one-pixel planar edge. */
+static int aligned_frame(void) {
+    const struct video_transfer moves[] = {{{200, 176, 24, 6}, 208, 176},
+                                           {{208, 178, 24, 5}, 200, 177},
+                                           {{200, 177, 24, 5}, 208, 179},
+                                           {{210, 179, 1, 2}, 209, 180}};
+    for (int y = 0; y < 9; ++y)
+        for (int x = 0; x < 32; ++x)
+            if (fill(200 + x, 176 + y, 1, 1, (x + 3 * y + x / 8) & 15))
+                return 0;
+    for (unsigned i = 0; i < sizeof moves / sizeof *moves; ++i)
+        if (video_transfer(&moves[i], VIDEO_COPY))
+            return 0;
+    return 1;
+}
+
+/** @brief Save a clipped, unaligned tile and restore it at a different screen position. */
+static int capture_frame(uint16_t mode) {
+    uint8_t pixels[36];
+    const struct video_rect tile = {201, 176, 10, 3}, clip = {203, 177, 7, 2};
+    const struct graphics_image image = {pixels, sizeof pixels, 10, 3, 12, -1};
+    struct graphics_canvas canvas;
+    for (unsigned i = 0; i < sizeof pixels; ++i)
+        pixels[i] = 14;
+    return !graphics_init(&canvas, mode) && !graphics_clip(&canvas, &clip) &&
+           !graphics_capture(&canvas, &tile, pixels, 12, sizeof pixels) &&
+           !graphics_clip(&canvas, 0) &&
+           !graphics_blit(&canvas, (struct graphics_point){255, 182}, &image);
+}
+
+/** @brief Change the color of an existing pixel through its logical palette index. */
+static int palette_frame(uint16_t mode) {
+    uint16_t index = mode == VIDEO_PLANAR ? 6 : 229;
+    uint16_t limit = mode == VIDEO_PLANAR ? 16 : 256;
+    const struct video_rgb green = {0, 63, 0}, invalid = {0, 64, 0};
+    struct video_rgb saved, actual;
+    return fill(260, 175, 2, 2, index) == 0 && video_get_palette(index, &saved) == 0 &&
+           video_set_palette(limit, &green) < 0 && errno == EINVAL &&
+           video_set_palette(index, &invalid) < 0 && errno == EINVAL &&
+           video_get_palette(index, 0) < 0 && errno == EFAULT &&
+           video_get_palette(index, &actual) == 0 && actual.red == saved.red &&
+           actual.green == saved.green && actual.blue == saved.blue &&
+           video_set_palette(index, &green) == 0 && video_get_palette(index, &actual) == 0 &&
+           actual.red == 0 && actual.green == 63 && actual.blue == 0;
+}
+
+/** @brief Draw overlapping transfers with each mix and keep a color key for the framebuffer test.
+ */
+static int transfer_frame(uint16_t mode) {
+    struct graphics_canvas canvas;
+    const struct video_transfer invalid = {{0, 0, 12, 2}, 315, 479};
+    uint8_t pixels[32];
+    struct graphics_image image = {pixels, sizeof pixels, 32, 1, 32, -1};
+    const struct video_rect source = {2, 1, 22, 6};
+    const struct graphics_point dest[] = {{5, 3}, {1, 0}, {5, 1}, {2, 2}};
+    if (!aligned_frame() || !capture_frame(mode) || !curve_frame(mode) ||
+        graphics_init(&canvas, mode) || video_transfer(&invalid, VIDEO_COPY) != -1 ||
+        errno != EINVAL || video_transfer(0, VIDEO_COPY) != -1 || errno != EFAULT)
+        return 0;
+    for (int mix = VIDEO_COPY; mix <= VIDEO_XOR; ++mix) {
+        graphics_origin(&canvas, (struct graphics_point){16 + 39 * mix, 161});
+        for (int y = 0; y < 10; ++y) {
+            for (int x = 0; x < 32; ++x)
+                pixels[x] = (x * 7 + y * 3) & (mode == VIDEO_PLANAR ? 15 : 63);
+            if (graphics_blit(&canvas, (struct graphics_point){0, y}, &image))
+                return 0;
+        }
+        if (graphics_transfer(&canvas, &source, dest[mix], mix))
+            return 0;
+    }
+    for (int x = 0; x < (mode == VIDEO_PLANAR ? 16 : 64); ++x)
+        if (fill(16 + x, 174, 1, 1, x))
+            return 0;
+    return 1;
+}
+
 /** @brief Draw expected planar edge cases and wait for the screenshot test. */
 static int planar_frame(void) {
     char gate;
@@ -94,7 +184,8 @@ static int planar_frame(void) {
         fill(-3, 200, 5, 12, 2) || fill(630, 470, 32000, 32000, 14) ||
         fill(32000, 100, 32000, 20, 15))
         return 0;
-    return canvas_frame(VIDEO_PLANAR) && text_frame(VIDEO_PLANAR) && polygon_frame(VIDEO_PLANAR) &&
+    return palette_frame(VIDEO_PLANAR) && transfer_frame(VIDEO_PLANAR) &&
+           canvas_frame(VIDEO_PLANAR) && text_frame(VIDEO_PLANAR) && polygon_frame(VIDEO_PLANAR) &&
            write(STDOUT_FILENO, "planar ready\n", 13) == 13 && read(STDIN_FILENO, &gate, 1) == 1;
 }
 
@@ -110,7 +201,8 @@ static int indexed_frame(void) {
     row.count = 1;
     if (video_write_row(&row, 0) != -1 || errno != EFAULT)
         return 0;
-    return canvas_frame(VIDEO_INDEXED) && text_frame(VIDEO_INDEXED) &&
+    return palette_frame(VIDEO_INDEXED) && transfer_frame(VIDEO_INDEXED) &&
+           canvas_frame(VIDEO_INDEXED) && text_frame(VIDEO_INDEXED) &&
            polygon_frame(VIDEO_INDEXED) && write(STDOUT_FILENO, "indexed ready\n", 14) == 14 &&
            read(STDIN_FILENO, &gate, 1) == 1;
 }

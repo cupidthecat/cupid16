@@ -52,13 +52,23 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
         inode(number, 0o40755, len(data), links, [block])
         zone(block, data)
 
-    def regular_file(number, first_block, mode, data, indirect=None):
-        blocks = list(range(first_block, first_block + (len(data) + BLOCK - 1) // BLOCK))
+    # Fixed directory and sparse-file fixtures use zones below 202. The
+    # welcome file occupies the last zone to exercise end-of-media reads.
+    next_zone = 202
+
+    def regular_file(number, mode, data):
+        nonlocal next_zone
+        count = (len(data) + BLOCK - 1) // BLOCK
+        end = next_zone + count
+        if count > 7 + 512 or end + (count > 7) > ZONES - 1:
+            raise ValueError("Fixture files exceed the test volume")
+        blocks = list(range(next_zone, end))
+        next_zone = end
         pointers = blocks
-        if len(blocks) > 7:
-            if indirect is None or blocks[-1] >= indirect or len(blocks) > 7 + 512:
-                raise ValueError("Fixture file exceeds its reserved blocks")
-            zone(indirect, struct.pack(f"<{len(blocks) - 7}H", *blocks[7:]))
+        if count > 7:
+            indirect = next_zone
+            next_zone += 1
+            zone(indirect, struct.pack(f"<{count - 7}H", *blocks[7:]))
             pointers = blocks[:7] + [indirect]
         inode(number, mode, len(data), 1, pointers)
         for index, block in enumerate(blocks):
@@ -79,62 +89,59 @@ def image(application=None, file_application=None, native_cat=None, libc_applica
                  ("badentry", bad_entry), ("extended", extended), ("oversized", oversized)]
         for index, (name, contents) in enumerate(files):
             number = 14 + index
-            block = 60 + index
-            inode(number, 0o100755, len(contents), 1, [block])
-            zone(block, contents)
+            regular_file(number, 0o100755, contents)
             root.append((number, name))
     if file_application is not None:
-        inode(20, 0o100755, len(file_application), 1, [66])
-        zone(66, file_application)
+        regular_file(20, 0o100755, file_application)
         root.append((20, "fileio"))
     etc = [(2, "."), (1, ".."), (0, ""), (3, "welcome"), (5, "empty"), (6, "sparse"),
            (9, "edge"), (10, "single-edge"), (11, "wide")]
     binaries = [(21, "."), (1, "..")]
     if native_cat is not None:
-        regular_file(22, 68, 0o100755, native_cat)
+        regular_file(22, 0o100755, native_cat)
         binaries.append((22, "cat"))
-        regular_file(24, 82, 0o100644, STREAM)
+        regular_file(24, 0o100644, STREAM)
         etc.append((24, "stream"))
     if native_sh is not None:
-        regular_file(29, 116, 0o100755, native_sh, indirect=148)
+        regular_file(29, 0o100755, native_sh)
         binaries.append((29, "sh"))
-        regular_file(30, 149, 0o100644, SCRIPT)
+        regular_file(30, 0o100644, SCRIPT)
         etc.append((30, "demo"))
     if native_ls is not None:
-        regular_file(32, 163, 0o100755, native_ls)
+        regular_file(32, 0o100755, native_ls)
         binaries.append((32, "ls"))
     if native_mkdir is not None:
-        regular_file(40, 183, 0o100755, native_mkdir)
+        regular_file(40, 0o100755, native_mkdir)
         binaries.append((40, "mkdir"))
     if native_rmdir is not None:
-        regular_file(41, 190, 0o100755, native_rmdir)
+        regular_file(41, 0o100755, native_rmdir)
         binaries.append((41, "rmdir"))
     has_bin = len(binaries) > 2
     if has_bin:
         directory(21, 67, 2, binaries)
         root.append((21, "bin"))
     if libc_application is not None:
-        regular_file(23, 75, 0o100755, libc_application)
+        regular_file(23, 0o100755, libc_application)
         root.append((23, "libc-check"))
         legacy = bytearray(libc_application)
         struct.pack_into("<H", legacy, 6, 0)
         struct.pack_into("<H", legacy, 24, 8192)
-        regular_file(25, 88, 0o100755, legacy)
+        regular_file(25, 0o100755, legacy)
         root.append((25, "heap-legacy"))
         wide = bytearray(libc_application)
         struct.pack_into("<H", wide, 24, 0xFFF0)
-        regular_file(26, 95, 0o100755, wide)
+        regular_file(26, 0o100755, wide)
         root.append((26, "heap-wide"))
-        regular_file(27, 102, 0o100755, libc_application[:-1])
+        regular_file(27, 0o100755, libc_application[:-1])
         root.append((27, "exec-short"))
     if pipe_application is not None:
-        regular_file(28, 109, 0o100755, pipe_application)
+        regular_file(28, 0o100755, pipe_application)
         root.append((28, "pipe-check"))
     if write_application is not None:
-        regular_file(31, 156, 0o100755, write_application)
+        regular_file(31, 0o100755, write_application)
         root.append((31, "write-check"))
     if dir_application is not None:
-        regular_file(33, 220, 0o100755, dir_application, indirect=240)
+        regular_file(33, 0o100755, dir_application)
         target = b"/etc/welcome"
         inode(42, 0o120777, len(target), 1, [197])
         zone(197, target)

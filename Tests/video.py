@@ -59,6 +59,43 @@ def confirm_draw(monitor, path, mode):
     assert sample(102, 90) == sample(101, 99) == sample(103, 99) == sample(102, 105) == single
     assert sample(101, 90) == sample(100, 92) == sample(104, 92) == sample(102, 98) == background
 
+    for x in range(249, 280):
+        ink = [y for y in range(80, 96) if sample(x, y) != background]
+        if 252 <= x < 275:
+            t = (x - 249) / 30
+            assert ink and all(abs(y - (80 + 48 * t * (1 - t))) <= 1.5 for y in ink)
+            assert all(sample(x, y) == single for y in ink)
+        else:
+            assert not ink
+    assert sample(260, 175) == (0, 255, 0)
+    assert sample(259, 175) == sample(262, 175) == background
+    mask = 15 if mode == "planar" else 63
+    palette = [sample(16 + i, 174) for i in range(mask + 1)]
+    for mix, (dx, dy) in enumerate(((5, 3), (1, 0), (5, 1), (2, 2))):
+        start = 16 + 39 * mix
+        for y in range(10):
+            for x in range(32):
+                dest = (x * 7 + y * 3) & mask
+                if dx <= x < dx + 22 and dy <= y < dy + 6:
+                    source = ((x - dx + 2) * 7 + (y - dy + 1) * 3) & mask
+                    dest = (source, source & dest, source | dest, source ^ dest)[mix]
+                assert sample(start + x, 161 + y) == palette[dest], (mode, mix, x, y)
+
+    patch = [[(x + 3 * y + x // 8) & 15 for x in range(32)] for y in range(9)]
+    for sx, sy, w, h, dx, dy in ((0, 0, 24, 6, 8, 0), (8, 2, 24, 5, 0, 1),
+                                  (0, 1, 24, 5, 8, 3), (10, 3, 1, 2, 9, 4)):
+        saved = [row[sx:sx + w] for row in patch[sy:sy + h]]
+        for i, row in enumerate(saved):
+            patch[dy + i][dx:dx + w] = row
+    for y, row in enumerate(patch):
+        assert all(sample(200 + x, 176 + y) == palette[index] for x, index in enumerate(row))
+        assert sample(199, 176 + y) == sample(232, 176 + y) == background
+
+    for y in range(3):
+        for x in range(10):
+            index = patch[y][1 + x] if 2 <= x < 9 and y >= 1 else 14
+            assert sample(255 + x, 182 + y) == palette[index]
+
     for offset in (0, 50):
         for y in range(119, 134):
             for x in range(123, 168):

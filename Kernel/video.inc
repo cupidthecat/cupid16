@@ -75,6 +75,9 @@ vga_planar_enable:
     out dx, ax
     ret
 
+%include "Video/palette.inc"
+%include "Video/transfer.inc"
+
 ; Fill an unmasked or bit-masked stripe. The cdecl arguments are video
 ; offset, bytes per row, row count, bit mask and palette index. A masked
 ; stripe is one byte wide. The row stride is 80 bytes. ES is preserved.
