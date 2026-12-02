@@ -328,6 +328,8 @@ class SerialPointer(RelativePointer):
         flags = 0x40 | ((dx >> 6) & 3) | ((dy >> 4) & 12)
         if buttons & 1:
             flags |= 0x20
+        if buttons & 2:
+            flags |= 0x10
         for byte in (flags, dx & 63, dy & 63):
             self.channel.sendall(bytes([byte]))
             time.sleep(0.011)
@@ -381,11 +383,17 @@ def check_create_folder(qemu, system, screenshot):
             expect_pixels(monitor, screenshot, {(145, 150): ACTIVE, (440, 202): WHITE, (500, 55): PAPER})
             type_keys(monitor, "t", "a", "k", "e", "n", "ret")
             expect_folder_error(monitor, screenshot, "That name is already in use.")
-            type_keys(monitor, "home", "delete", "end", "backspace", "home")
+            type_keys(monitor, "home", "delete")
+            expect_labels(monitor, screenshot, {(249, 199): "aken"}, paper=WHITE)
+            type_keys(monitor, "end", "backspace")
+            expect_labels(monitor, screenshot, {(249, 199): "ake"}, paper=WHITE)
+            type_keys(monitor, "home")
+            expect_pixels(monitor, screenshot, {(248, 198): BLACK})
             qmp(monitor, "input-send-event", events=[
                 key_event("shift", True), key_event("c", True),
                 key_event("c", False), key_event("shift", False),
             ])
+            expect_labels(monitor, screenshot, {(249, 199): "Cake"}, paper=WHITE)
             type_keys(monitor, "tab", "ret")
             expect_pixels(monitor, screenshot, {(145, 150): DESK})
             type_keys(monitor, "f7")

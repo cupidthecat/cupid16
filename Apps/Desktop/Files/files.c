@@ -228,6 +228,7 @@ void desktop_files_begin(struct desktop_files *files, const char *path) {
     int error = chdir(path) < 0;
     files->view = FILES_ICONS;
     files->order = FILE_ORDER_NAME;
+    files->marked_count = 0;
     list_directory(files);
     if (error)
         files->message = "Cannot open starting directory.";
@@ -289,10 +290,12 @@ int desktop_files_move(struct desktop_files *files, int16_t distance) {
 }
 
 void desktop_files_parent(struct desktop_files *files) {
-    if (chdir("..") == 0)
+    if (chdir("..") == 0) {
+        files->marked_count = 0;
         list_directory(files);
-    else
+    } else {
         files->message = "Cannot open parent directory.";
+    }
 }
 
 /**
@@ -377,15 +380,59 @@ const char *desktop_files_rename(struct desktop_files *files, const char *name) 
     return 0;
 }
 
-const char *desktop_files_remove(struct desktop_files *files, const char *name,
-                                 const struct stat *expected) {
+int desktop_entry_matches(const struct stat *a, const struct stat *b) {
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
+           (a->st_mode & S_IFMT) == (b->st_mode & S_IFMT);
+}
+
+/**
+ * @brief Locate a mark by name, independently of the visible page.
+ * @param[in] files Open folder listing.
+ * @param[in] name Entry name in that folder.
+ * @return Mark index, or the count if the name is absent.
+ */
+static unsigned mark_index(const struct desktop_files *files, const char *name) {
+    unsigned i;
+    for (i = 0; i < files->marked_count; ++i)
+        if (!strcmp(files->marks[i].name, name))
+            break;
+    return i;
+}
+
+int desktop_files_marked(const struct desktop_files *files, const char *name) {
+    return mark_index(files, name) < files->marked_count;
+}
+
+void desktop_files_toggle_mark(struct desktop_files *files, unsigned row) {
+    const char *name = files->entries[row].name;
+    unsigned i = mark_index(files, name);
+    files->message = 0;
+    if (i < files->marked_count) {
+        for (; i + 1 < files->marked_count; ++i)
+            files->marks[i] = files->marks[i + 1];
+        --files->marked_count;
+        return;
+    }
+    if (files->marked_count == DESKTOP_MARK_LIMIT) {
+        files->message = "Up to 32 entries can be marked.";
+        return;
+    }
+    struct desktop_file_mark *mark = &files->marks[i];
+    if (lstat(name, &mark->info) < 0) {
+        files->message = "Cannot mark this entry.";
+        return;
+    }
+    memcpy(mark->name, name, strlen(name) + 1u);
+    ++files->marked_count;
+}
+
+const char *desktop_files_remove(const char *name, const struct stat *expected) {
     struct stat now;
     if (!is_child_name(name))
         return "Select a file or folder.";
     if (lstat(name, &now) < 0)
         return errno == ENOENT ? "This entry is gone." : "Cannot read this entry.";
-    if (expected->st_dev != now.st_dev || expected->st_ino != now.st_ino ||
-        (expected->st_mode & S_IFMT) != (now.st_mode & S_IFMT))
+    if (!desktop_entry_matches(expected, &now))
         return "The entry changed. Select it again.";
     if ((S_ISDIR(now.st_mode) ? rmdir(name) : unlink(name)) < 0) {
         switch (errno) {
@@ -401,7 +448,6 @@ const char *desktop_files_remove(struct desktop_files *files, const char *name,
                 return "Cannot delete this entry.";
         }
     }
-    list_directory(files);
     return 0;
 }
 
@@ -451,6 +497,7 @@ int desktop_files_open(struct desktop_files *files) {
     name = files->entries[files->selected].name;
     if (stat(name, &info) == 0) {
         if (S_ISDIR(info.st_mode) && chdir(name) == 0) {
+            files->marked_count = 0;
             list_directory(files);
             return 0;
         }

@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from boot import PROMPT as MONITOR
 from boot import boot, listen, read_console, system_entry, system_inode, system_pointers, type_keys
-from desktop import ACTIVE, PROMPT, SerialPointer, expect_file_names, expect_folder_error
+from desktop import ACTIVE, DESK, PROMPT, SerialPointer, expect_file_names, expect_folder_error
 from desktop import expect_labels, expect_pixels
 from desktop_file_actions import shell
 from build_minix import build
@@ -168,6 +168,70 @@ def check_full(qemu, nasm, kernel, work, screen):
         assert shell(serial, "ls /src/tree/nested") == b"data\r\n"
 
 
+def check_marks(qemu, session, screen):
+    with (listen() as mouse,
+          boot(qemu, session, second_serial=mouse, system_writable=True) as (serial, monitor)):
+        channel, _ = mouse.accept()
+        with channel:
+            read_console(serial, PROMPT)
+            tails = [f"file{i:02d}" for i in range(14)]
+            verify_shell(serial, {
+                "mkdir -p /tmp/marks /tmp/batch /tmp/batch-moved": b"",
+                "cd /tmp/marks": b"",
+                "touch " + " ".join(tails): b"",
+                "echo original > /tmp/batch/file13": b"",
+            })
+            start_desktop(serial, monitor, screen, "/tmp/marks")
+            expect_file_names(monitor, screen, tails[:12])
+            pointer = SerialPointer(channel)
+            pointer.wait_ready(monitor, screen)
+            type_keys(monitor, "spc")
+            expect_labels(monitor, screen, {(164, 316): "1 marked"})
+            type_keys(monitor, "pgdn")
+            expect_file_names(monitor, screen, tails[12:])
+            pointer.move(209, 141)
+            pointer.send(0, 0, 2)
+            pointer.send(0, 0, 0)
+            expect_labels(monitor, screen, {(164, 316): "2 marked"})
+            pointer.move(500, 320)
+            type_keys(monitor, "pgup")
+            expect_file_names(monitor, screen, tails[:12])
+            type_keys(monitor, "f8", "up", "up", "ret")
+            expect_labels(monitor, screen, {(145, 176): "Marked entries", (235, 176): "2"})
+            enter_destination(monitor, screen, "/tmp/batch")
+            type_keys(monitor, "ret")
+            expect_folder_error(monitor, screen, "The destination already has that name.")
+            expect_labels(monitor, screen, {(145, 176): "Completed", (235, 176): "1",
+                                              (235, 230): "file13"})
+            type_keys(monitor, "ret")
+            expect_labels(monitor, screen, {(164, 316): "1 marked"})
+            expect_file_names(monitor, screen, tails[:12])
+
+            type_keys(monitor, "spc", "f8", "up", "ret")
+            expect_labels(monitor, screen, {(235, 176): "2"})
+            enter_destination(monitor, screen, "/tmp/batch-moved")
+            type_keys(monitor, "ret")
+            expect_file_names(monitor, screen, tails[1:13])
+            type_keys(monitor, "spc", "down", "spc", "delete")
+            expect_labels(monitor, screen, {(235, 176): "2"})
+            type_keys(monitor, "ret")
+            expect_pixels(monitor, screen, {(145, 150): DESK})
+            expect_labels(monitor, screen, {(164, 316): "2 marked"})
+            type_keys(monitor, "delete", "tab", "ret")
+            expect_file_names(monitor, screen, tails[3:13])
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+
+    with boot(qemu, session) as (serial, _):
+        read_console(serial, PROMPT)
+        verify_shell(serial, {
+            "ls /tmp/marks": b"".join(name.encode("ascii") + b"\r\n" for name in tails[3:13]),
+            "ls /tmp/batch": b"file13\r\nfile00\r\n",
+            "cat /tmp/batch/file13": b"original\r\n",
+            "ls /tmp/batch-moved": b"file13\r\nfile00\r\n",
+        })
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", default="qemu-system-i386")
@@ -181,7 +245,9 @@ def main():
         shutil.copyfile(args.system, session)
         check_transfer(args.qemu, session, screen)
         check_full(args.qemu, args.nasm, args.system.with_name("kernel.bin"), work, screen)
-    print("Files recursive copy, move, cancellation, destination errors and reboot passed.")
+        shutil.copyfile(args.system, session)
+        check_marks(args.qemu, session, screen)
+    print("Files recursive transfers, marked entries, errors and reboot passed.")
 
 
 if __name__ == "__main__":

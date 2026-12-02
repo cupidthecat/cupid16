@@ -353,8 +353,11 @@ static struct video_rect launcher_rows(void) {
  * @return Nonzero when the command can run.
  */
 static int menu_enabled(enum menu_kind kind, unsigned row) {
-    if (kind == MENU_FILE_ACTIONS && row != FILE_CREATE_FOLDER)
-        return files.count != 0;
+    if (kind == MENU_FILE_ACTIONS && row != FILE_CREATE_FOLDER) {
+        if (row == FILE_COPY || row == FILE_MOVE || row == FILE_DELETE)
+            return files.count || files.marked_count;
+        return files.count && (row != FILE_RENAME || !files.marked_count);
+    }
     if (kind == MENU_LAUNCHER && row == LAUNCH_RUNNING) {
         for (unsigned id = 0; id < WINDOW_COUNT; ++id)
             if (windows[id].open)
@@ -721,20 +724,30 @@ static void paint_files(const struct graphics_canvas *canvas, const struct video
             continue;
         if (files.view == FILES_ICONS) {
             paint_file_icon(canvas, cell, entry, selected);
-            continue;
+        } else {
+            if (selected)
+                fill(canvas, cell.x, cell.y, cell.width, cell.height, SELECT);
+            filename(canvas, cell.x + 4, cell.y + 2, entry->name, limit, selected ? LIGHT : INK);
+            if (files.view == FILES_DETAILS)
+                paint_file_details(canvas, bar.x, cell.y + 2, entry, selected ? LIGHT : INK);
         }
-        if (selected)
-            fill(canvas, cell.x, cell.y, cell.width, cell.height, SELECT);
-        filename(canvas, cell.x + 4, cell.y + 2, entry->name, limit, selected ? LIGHT : INK);
-        if (files.view == FILES_DETAILS)
-            paint_file_details(canvas, bar.x, cell.y + 2, entry, selected ? LIGHT : INK);
+        if (desktop_files_marked(&files, entry->name))
+            fill(canvas, cell.x + 1, cell.y + 2, 2, cell.height > 14 ? 10 : cell.height - 4, GOLD);
     }
     paint_file_scroll(canvas, bar);
     if (files.message)
         label(canvas, 8, window->height - 28, files.message, 4);
     else if (files.more)
         label(canvas, 8, window->height - 28, "More entries below", SELECT);
-    label(canvas, 8, window->height - 14, "Arrows select   Enter open   Backspace parent", INK);
+    if (files.marked_count) {
+        char count[11];
+        unsigned length = decimal(count, files.marked_count);
+        label(canvas, 8, window->height - 14, count, INK);
+        label(canvas, 8 + length * FONT_CELL, window->height - 14,
+              " marked   Space toggle   Esc clear", INK);
+    } else {
+        label(canvas, 8, window->height - 14, "Arrows select   Space mark   Enter open", INK);
+    }
 }
 
 /**
@@ -795,7 +808,21 @@ static void dialog_row(const struct graphics_canvas *canvas, int16_t y, const ch
     }
 }
 
-/** @brief Return the first displayed character of a field with the caret in view. */
+/**
+ * @brief Show the group size or the count committed before an error.
+ * @param[in] canvas Dialog canvas.
+ */
+static void paint_batch_count(const struct graphics_canvas *canvas) {
+    char count[11];
+    decimal(count, dialog.completed ? dialog.completed : dialog.batch);
+    dialog_row(canvas, 32, dialog.completed ? "Completed" : "Marked entries", count);
+}
+
+/**
+ * @brief Scroll a field horizontally to keep its caret visible.
+ * @param[in] area Field bounds inside its dialog.
+ * @return Index of the first character to display.
+ */
 static uint16_t field_first(const struct video_rect *area) {
     uint16_t cells = (area->width - 9) / FONT_CELL;
     return dialog.field.cursor > cells ? dialog.field.cursor - cells : 0;
@@ -810,7 +837,10 @@ static void paint_name_field(const struct graphics_canvas *canvas) {
     struct video_rect name = dialog_control(FILE_FIELD);
     int renaming = dialog.action == FILE_RENAME;
     if (file_dialog_is_transfer(&dialog)) {
-        dialog_row(canvas, 32, "Selected entry", dialog.name);
+        if (dialog.batch)
+            paint_batch_count(canvas);
+        else
+            dialog_row(canvas, 32, "Selected entry", dialog.name);
         label(canvas, 12, name.y + 5, "Destination", INK);
     } else {
         dialog_row(canvas, 32, renaming ? "Current Name" : "Current Folder",
@@ -908,7 +938,10 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
         return;
     }
     if (dialog.action == FILE_DELETE) {
-        dialog_row(&canvas, 32, "Delete entry", dialog.name);
+        if (dialog.batch)
+            paint_batch_count(&canvas);
+        else
+            dialog_row(&canvas, 32, "Delete entry", dialog.name);
         dialog_row(&canvas, 52, "From folder", files.path);
         paint_dialog_button(&canvas, FILE_ACCEPT, "Delete");
         paint_dialog_button(&canvas, FILE_DISMISS, "Cancel");
@@ -920,6 +953,8 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
     }
     if (dialog.message)
         label(&canvas, 12, 76, dialog.message, 4);
+    if (dialog.stopped)
+        dialog_row(&canvas, 86, "Stopped at", dialog.name);
 }
 
 /** @brief Hardware time shared by all clipped paints of the clock. */
@@ -1378,7 +1413,10 @@ static void open_parent(void) {
 /** @brief Route navigation to the file browser or the preview with focus. */
 static void navigate(uint8_t id, const struct video_key *key) {
     if (id == WINDOW_FILES) {
-        if (key->character == '\b')
+        if (key->character == ' ' && files.count) {
+            desktop_files_toggle_mark(&files, files.selected);
+            redraw(&windows[WINDOW_FILES].area);
+        } else if (key->character == '\b')
             open_parent();
         else if (key->character == '\r')
             open_selection();
@@ -1482,6 +1520,8 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
  * @param[in] action File menu command.
  */
 static void open_file_dialog(enum file_action action) {
+    if (!menu_enabled(MENU_FILE_ACTIONS, action))
+        return;
     const struct video_rect *owner = &windows[WINDOW_FILES].area;
     int16_t height = action == FILE_PROPERTIES ? PROPERTIES_HEIGHT : FILE_DIALOG_HEIGHT;
     int16_t x = owner->x + (owner->width - FILE_DIALOG_WIDTH) / 2;
@@ -1511,15 +1551,18 @@ static int transfer_canceled(void) {
 static void update_file_dialog(enum dialog_result result) {
     struct video_rect area = dialog_area;
     if (result == DIALOG_TRANSFER) {
-        dialog.message = dialog.action == FILE_COPY ? "Copying. Press Esc to cancel." : "Moving.";
+        if (dialog.action == FILE_COPY)
+            dialog.message = "Copying. Press Esc to cancel.";
+        else
+            dialog.message = dialog.action == FILE_DELETE ? "Deleting." : "Moving.";
         redraw(&area);
         result = file_dialog_transfer(&dialog, &files, transfer_canceled);
     }
     if (result == DIALOG_IDLE)
         return;
-    if (result != DIALOG_REPAINT)
+    if (result != DIALOG_REPAINT && result != DIALOG_PARTIAL)
         dialog_area.width = 0;
-    if (result == DIALOG_REFRESH)
+    if (result == DIALOG_REFRESH || result == DIALOG_PARTIAL)
         area = enclosing(area, windows[WINDOW_FILES].area);
     redraw(&area);
 }
@@ -1639,7 +1682,13 @@ static void dispatch(const struct video_key *key) {
     if (popup.kind != MENU_NONE) {
         menu_key(key);
     } else if (key->character == 27) {
-        exit_requested = 1;
+        if (files.marked_count && shown && stacking[shown - 1u] == WINDOW_FILES) {
+            files.marked_count = 0;
+            files.message = 0;
+            redraw(&windows[WINDOW_FILES].area);
+        } else {
+            exit_requested = 1;
+        }
     } else if (!key->character && key->scan == 0x44) {
         set_menu(MENU_LAUNCHER, 0);
     } else if (!key->character && key->scan == 0x3b) {
@@ -1664,7 +1713,7 @@ static void dispatch(const struct video_key *key) {
             open_file_dialog(FILE_CREATE_FOLDER);
         } else if (!key->character && key->scan == 0x43 && top == WINDOW_FILES && files.count) {
             open_file_dialog(FILE_RENAME);
-        } else if (!key->character && key->scan == 0x53 && top == WINDOW_FILES && files.count) {
+        } else if (!key->character && key->scan == 0x53 && top == WINDOW_FILES) {
             open_file_dialog(FILE_DELETE);
         } else if (key->character && strchr("wasdzx", key->character)) {
             adjust(top, key->character);
@@ -1924,6 +1973,36 @@ static int click_file_controls(const struct video_rect *area, int16_t x, int16_t
     return 1;
 }
 
+/**
+ * @brief Locate the entry under the desktop pointer.
+ * @param[in] area Screen bounds of the Files window.
+ * @return Row index, or the number of visible entries if the pointer misses them.
+ */
+static uint16_t file_row_at_pointer(const struct video_rect *area) {
+    for (uint16_t row = 0; row < files.count; ++row) {
+        struct video_rect cell = file_entry_bounds(area, row);
+        cell.x += area->x;
+        cell.y += area->y;
+        if (pointer_inside(&cell))
+            return row;
+    }
+    return files.count;
+}
+
+/** @brief Toggle a mark with the secondary pointer button over a Files entry. */
+static void mark_at_pointer(void) {
+    if (dialog_area.width || popup.kind != MENU_NONE || window_at_pointer() != WINDOW_FILES)
+        return;
+    const struct video_rect *area = &windows[WINDOW_FILES].area;
+    uint16_t row = file_row_at_pointer(area);
+    if (row == files.count)
+        return;
+    show_window(WINDOW_FILES);
+    pointer.click_ready = 0;
+    desktop_files_toggle_mark(&files, row);
+    redraw(area);
+}
+
 /** @brief Activate the button under the pointer or position the caret in the name field. */
 static void click_file_dialog(void) {
     for (enum file_control control = FILE_FIELD; control < FILE_CONTROL_COUNT; ++control) {
@@ -2000,11 +2079,7 @@ static void click_pointer(uint16_t tick) {
         pointer.click_ready = 0;
         return;
     }
-    for (row = 0; row < files.count; ++row) {
-        struct video_rect cell = file_entry_bounds(area, row);
-        if (x >= cell.x && x < cell.x + cell.width && y >= cell.y && y < cell.y + cell.height)
-            break;
-    }
+    row = file_row_at_pointer(area);
     if (row >= files.count) {
         pointer.click_ready = 0;
         return;
@@ -2057,8 +2132,12 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
         }
     }
     pointer.buttons = event->buttons;
-    if ((pressed & VIDEO_BUTTON_LEFT) && placement.mode == PLACEMENT_IDLE)
-        click_pointer(tick);
+    if (placement.mode == PLACEMENT_IDLE) {
+        if (pressed & VIDEO_BUTTON_LEFT)
+            click_pointer(tick);
+        else if (pressed & VIDEO_BUTTON_RIGHT)
+            mark_at_pointer();
+    }
     if (moved || !visible) {
         struct graphics_canvas canvas;
         pointer.visible = 1;

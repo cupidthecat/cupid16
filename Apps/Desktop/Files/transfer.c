@@ -4,6 +4,8 @@
  */
 #include "transfer.h"
 
+#include "files.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -42,12 +44,6 @@ static int append_name(char *path, unsigned length, const char *name) {
     return 0;
 }
 
-/** @brief Compare entry identities without following a symbolic link. */
-static int same_entry(const struct stat *a, const struct stat *b) {
-    return a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
-           (a->st_mode & S_IFMT) == (b->st_mode & S_IFMT);
-}
-
 /** @brief Copy file data through a near buffer and honor short writes. */
 static int stream_file(int input, int output, int (*canceled)(void)) {
     for (;;) {
@@ -84,7 +80,7 @@ static int copy_file(const struct stat *info, int *created, int (*canceled)(void
     if (input < 0)
         return -1;
     int result = fstat(input, &opened);
-    if (!result && !same_entry(info, &opened)) {
+    if (!result && !desktop_entry_matches(info, &opened)) {
         errno = EBUSY;
         result = -1;
     }
@@ -312,7 +308,7 @@ const char *desktop_transfer(const char *folder, const char *name, const struct 
         return "The original folder path is unavailable.";
     if (lstat(name, &info) < 0)
         return transfer_error(errno);
-    if (!same_entry(&info, expected))
+    if (!desktop_entry_matches(&info, expected))
         return transfer_error(EBUSY);
 
     if (chdir(destination) < 0)
