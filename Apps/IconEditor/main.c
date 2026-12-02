@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <sys/clipboard.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -664,9 +665,44 @@ static void tool(enum edit_tool value) {
     editor_draw_controls(&editor);
 }
 
+/** @brief Publish the visible pixels and transparency as a bitmap. */
+static void copy_bitmap(void) {
+    struct clipboard_bitmap bitmap;
+    bitmap.width = editor.image.width;
+    bitmap.height = editor.image.height;
+    unsigned pixels = bitmap.width * bitmap.height;
+    for (unsigned i = 0; i < pixels; ++i)
+        bitmap.pixels[i] = editor.image.mask[i] ? editor.image.colors[i] : CLIPBOARD_BITMAP_CLEAR;
+    const struct clipboard_item item = {CLIPBOARD_BITMAP, CLIPBOARD_BITMAP_HEADER + pixels, 0};
+    status(clipboard_write(&item, &bitmap) == 0 ? "Bitmap copied" : "Copy failed");
+    editor_draw_status(&editor);
+}
+
+/** @brief Paste a compatible bitmap into the document as one undoable edit. */
+static void paste_bitmap(void) {
+    uint8_t data[CLIPBOARD_BYTES];
+    struct clipboard_item item;
+    int bytes = clipboard_read(&item, data, sizeof data);
+    if (bytes < 0 || item.format != CLIPBOARD_BITMAP || !clipboard_bitmap_valid(data, bytes)) {
+        status("Choose a bitmap to paste");
+        editor_draw_status(&editor);
+        return;
+    }
+    remember();
+    editor_resize(&editor.image, data[0], data[1]);
+    unsigned count = data[0] * data[1];
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned color = data[CLIPBOARD_BITMAP_HEADER + i];
+        editor.image.mask[i] = color != CLIPBOARD_BITMAP_CLEAR;
+        editor.image.colors[i] = color != CLIPBOARD_BITMAP_CLEAR ? color : 0;
+    }
+    clamp_selection();
+    status("Bitmap pasted");
+    editor_draw(&editor);
+}
+
 /**
  * @brief Handle modal, toolbar and grid keyboard operations.
- *
  * @param[in] key BIOS keyboard event.
  */
 static void keyboard(const struct video_key *key) {
@@ -721,6 +757,12 @@ static void keyboard(const struct video_key *key) {
         }
         case 27:
             action(ACTION_QUIT, 0);
+            break;
+        case 3:
+            copy_bitmap();
+            break;
+        case 22:
+            paste_bitmap();
             break;
         case 26:
             action(ACTION_UNDO, 0);

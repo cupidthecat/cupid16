@@ -230,6 +230,7 @@ void editor_draw(const struct editor *editor) {
     fill(0, 0, 640, 480, SILVER);
     fill(24, 18, 592, 24, NAVY);
     label(36, 26, "Icon Editor", WHITE);
+    label(24, 458, "Ctrl+C copies bitmap   Ctrl+V pastes bitmap", BLACK);
     for (unsigned i = 0; i < ACTION_COUNT; ++i)
         button(toolbar[i].x, 50, toolbar[i].width, toolbar[i].label, 0);
 

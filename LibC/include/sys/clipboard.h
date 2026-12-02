@@ -14,8 +14,28 @@ enum clipboard_format {
     CLIPBOARD_EMPTY,        ///< Clears the item when written with zero bytes.
     CLIPBOARD_TEXT,         ///< Printable ASCII, tabs and LF line breaks, without a terminator.
     CLIPBOARD_FILES,        ///< File list of clipboard_file records with absolute paths.
+    CLIPBOARD_BITMAP,       ///< Small indexed bitmap with optional transparent pixels.
     CLIPBOARD_PRIVATE = 256 ///< First format ID for an application-defined payload.
 };
+
+#define CLIPBOARD_BITMAP_SIDE 32u   ///< Maximum bitmap width and height.
+#define CLIPBOARD_BITMAP_HEADER 2u  ///< Width and height precede the pixel data.
+#define CLIPBOARD_BITMAP_CLEAR 255u ///< Transparent pixel value.
+
+/** @brief Bitmap layout using the default 16-color palette. */
+struct clipboard_bitmap {
+    uint8_t width;  ///< Pixel columns, from 1 through CLIPBOARD_BITMAP_SIDE.
+    uint8_t height; ///< Pixel rows, from 1 through CLIPBOARD_BITMAP_SIDE.
+    uint8_t pixels[CLIPBOARD_BITMAP_SIDE * CLIPBOARD_BITMAP_SIDE]; ///< Top-down row-major pixels.
+};
+
+/**
+ * @brief Validate bitmap dimensions, length and palette indices before use.
+ * @param[in] data Bitmap bytes starting with width and height.
+ * @param[in] bytes Actual buffer length, including the header.
+ * @return Nonzero for a complete bitmap using only palette indices or transparency.
+ */
+int clipboard_bitmap_valid(const void *data, uint16_t bytes);
 
 /** @brief Operations that a source can offer and a target can accept. */
 enum clipboard_effect {

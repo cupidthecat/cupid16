@@ -94,6 +94,14 @@ The desktop accepts the standard PS/2 mouse in QEMU and on machines with BIOS PS
 
 The [desktop interaction guide](desktop-interaction/README.md) follows a Files session through a view change, a canceled dialog and an overlapping Clock window. It includes VGA captures and a command to replay the session.
 
+## Clip Book
+
+Open **Cupid16 → Clip Book** or run `clipbook` from the shell. Copy text or a bitmap in an editor, then choose **Keep** or press Ctrl+V in Clip Book. Enter a name and press Enter. Clip Book stores up to 32 items in `/home/clips.c16`. Run `clipbook path` to open a different collection.
+
+Click a name or use the arrow keys to select it. Use Page Up and Page Down to read long text previews. Press F2 to rename a clip or Delete to remove it after confirmation. Choose **Copy** or press Ctrl+C to put the selected clip back on the clipboard. Close Clip Book with Escape, then paste in the destination editor. In Icon Editor, Ctrl+C copies the image with transparency, and Ctrl+V replaces the image as a single undoable edit.
+
+Saved clips persist after reboot. If a save fails, Clip Book reloads the last published collection. When launched from the desktop, closing Clip Book returns to the same open windows and selections.
+
 ## Icon Editor
 
 Run `iconedit` at the native shell to start a 16×16 icon. Pass an editable `.c16i` file to open it directly. System images include an icon and a pointer you can open with `iconedit --bundle /usr/share/icons.c16r 1` and `iconedit --bundle /usr/share/icons.c16r 2`.
