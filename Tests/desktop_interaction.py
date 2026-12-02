@@ -79,7 +79,8 @@ def replay(monitor, screenshot, pointer, captures):
     observe("display", {(430, 122): PAPER, (430, 158): BLUE})
     action(("up", "up", "ret"), (315, 130))
     park()
-    row = {(350, 126): WHITE, (350, 140): BLUE, (430, 158): WHITE}
+    # The footer arrow is drawn after the list and its labels.
+    row = {(350, 126): WHITE, (350, 140): BLUE, (430, 158): WHITE, (439, 317): BLACK}
     baseline = observe("names", row)
 
     action(("f8",), (354, 112))

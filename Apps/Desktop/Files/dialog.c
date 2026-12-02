@@ -85,12 +85,19 @@ enum dialog_result file_dialog_press(struct file_dialog *dialog, struct desktop_
 enum dialog_result file_dialog_transfer(struct file_dialog *dialog, struct desktop_files *files,
                                         int (*canceled)(void)) {
     int move = dialog->action == FILE_MOVE;
+    int changed = 0;
     dialog->stopped = 0;
     if (!dialog->batch) {
         dialog->message = desktop_transfer(files->path, dialog->name, &dialog->info,
-                                           dialog->destination, move, canceled);
-        if (dialog->message)
-            return DIALOG_REPAINT;
+                                           dialog->destination, move, &changed, canceled);
+        if (dialog->message) {
+            if (changed) {
+                desktop_files_refresh(files);
+                dialog->source_valid = 0;
+                dialog->focus = FILE_DISMISS;
+            }
+            return changed ? DIALOG_PARTIAL : DIALOG_REPAINT;
+        }
         desktop_files_refresh(files);
         return DIALOG_REFRESH;
     }
@@ -103,7 +110,7 @@ enum dialog_result file_dialog_transfer(struct file_dialog *dialog, struct deskt
             dialog->message = desktop_files_remove(mark->name, &mark->info);
         else
             dialog->message = desktop_transfer(files->path, mark->name, &mark->info,
-                                               dialog->destination, move, canceled);
+                                               dialog->destination, move, &changed, canceled);
         if (dialog->message) {
             memcpy(dialog->name, mark->name, sizeof dialog->name);
             dialog->stopped = 1;
@@ -114,13 +121,15 @@ enum dialog_result file_dialog_transfer(struct file_dialog *dialog, struct deskt
         files->marks[i - done] = files->marks[i];
     files->marked_count = count - done;
     dialog->completed = done;
-    if (done)
+    if (done || changed)
         desktop_files_refresh(files);
     if (!dialog->message)
         return DIALOG_REFRESH;
-    if (done || dialog->action == FILE_DELETE)
+    if (changed)
+        dialog->source_valid = 0;
+    if (done || changed || dialog->action == FILE_DELETE)
         dialog->focus = FILE_DISMISS;
-    return done ? DIALOG_PARTIAL : DIALOG_REPAINT;
+    return done || changed ? DIALOG_PARTIAL : DIALOG_REPAINT;
 }
 
 enum dialog_result file_dialog_key(struct file_dialog *dialog, struct desktop_files *files,

@@ -39,11 +39,13 @@ Choose File → Properties to read the entry's name, folder, type, byte count, U
 
 Choose File → Delete or press Delete. The confirmation shows the entry and its parent folder with Cancel focused. To confirm, click Delete or press Tab and then Enter. Files can remove a regular file, a symbolic link or an empty folder. A nonempty folder stays intact. On success, Files reloads the first page. If the disk is read-only or the operation fails, the dialog shows the reason.
 
-Open a mount path such as `/mnt/data` in Files to browse a MINIX or FAT volume attached from the shell. Files uses VFAT long names when they fit in a native pathname. Copy To can transfer entries between mounted volumes when the destination supports their names.
+Click Drives at the bottom of Files or press Ctrl+G to list the system volume and the attached drives. Each row shows the device and its current mount path. RO means the volume is read-only. Select a row with the mouse or arrow keys and Enter to open it. Files uses VFAT long names when they fit in a native pathname.
 
-Use File → Copy To or File → Move To to transfer the selected entry. Enter an existing destination folder as an absolute path or a path relative to the Files window. The entry keeps its name. If that name already exists at the destination, choose a different folder. Moving uses the current mounted filesystem.
+Use File → Copy To or File → Move To to transfer the selected entry. Enter an existing destination folder as an absolute path or a path relative to the Files window. The entry keeps its name. If that name already exists at the destination, choose a different folder. Moves within one volume use a rename. Moves across writable volumes publish a complete copy before removing any original entries. Use Copy To for entries on read-only media.
 
 Copy To includes nested folders and preserves symbolic links. Press Escape while copying to stop before the new name appears. Files removes the temporary copy after a cancellation or write failure. If the disk stops accepting writes, the dialog reports that a name starting with `.copy-` may remain in the destination folder.
+
+A cross-volume move stops if a source folder contains another mounted drive. Once the destination appears, Files checks regular file contents and symbolic link targets as it removes originals. If you press Escape during removal, an entry changes, or a removal fails, the destination copy stays available and the dialog reports that source removal stopped.
 
 Press Space over the focused entry or right-click an entry to mark it. Files keeps up to 32 marks in one folder as you change pages, views or sort order. Escape clears marks when Files has focus. Opening another folder clears them as well.
 

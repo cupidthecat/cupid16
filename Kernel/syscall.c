@@ -1873,6 +1873,16 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return attach_volume(bx, cx, dx, ds);
     case 276:
         return detach_volume(bx, ds);
+    case 278: {
+        struct mount_info info;
+        _Static_assert(sizeof info == 522, "Invalid mount information record size");
+        if (!cx || !user_range(ds, cx, sizeof info))
+            return -EFAULT;
+        if (!mount_next(bx, &info))
+            return 0;
+        exec_copy_to(ds, cx, &info, sizeof info);
+        return 1;
+    }
     default:
         break;
     }

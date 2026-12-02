@@ -373,13 +373,17 @@ int desktop_files_move(struct desktop_files *files, int16_t distance) {
     return 1;
 }
 
+int desktop_files_go_to(struct desktop_files *files, const char *path) {
+    if (chdir(path) < 0)
+        return 0;
+    files->marked_count = 0;
+    list_directory(files);
+    return 1;
+}
+
 void desktop_files_parent(struct desktop_files *files) {
-    if (chdir("..") == 0) {
-        files->marked_count = 0;
-        list_directory(files);
-    } else {
+    if (!desktop_files_go_to(files, ".."))
         files->message = "Cannot open parent directory.";
-    }
 }
 
 /**

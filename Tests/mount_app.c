@@ -2,28 +2,71 @@
  * @file mount_app.c
  * @brief Check the mounted-volume ABI through a native program on the external disk.
  */
+#include "../Apps/Desktop/Files/transfer.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <utime.h>
+
+static int edited;
+
+/** @brief Change an original as soon as its staged copy becomes visible. */
+static int edit_after_publish(void) {
+    struct stat info;
+    static const char source[] = "/mnt/in/interrupted/tree/note";
+    static const char published[] = "/mnt/out/interrupted/tree/note";
+    if (!edited && lstat(published, &info) == 0) {
+        if (lstat(source, &info) < 0)
+            return 1;
+        struct utimbuf times = {info.st_atime, info.st_mtime};
+        int fd = open(source, O_WRONLY | O_TRUNC);
+        if (fd < 0)
+            return 1;
+        edited = write(fd, "modified\n", 9) == 9;
+        if (close(fd) < 0)
+            edited = 0;
+        if (edited && utime(source, &times) < 0)
+            edited = 0;
+    }
+    return 0;
+}
+
+/** @brief Verify cleanup leaves a changed original after the destination is published. */
+static int check_changed_source(void) {
+    static const char folder[] = "/mnt/in/interrupted";
+    struct stat info;
+    int changed = 0;
+    if (chdir(folder) || lstat("tree", &info))
+        return 12;
+    const char *error = desktop_transfer(folder, "tree", &info, "/mnt/out/interrupted", 1, &changed,
+                                         edit_after_publish);
+    return !edited || !changed || !error || strcmp(error, "Copied. Source removal stopped.") ? 13
+                                                                                             : 0;
+}
 
 /**
  * @brief Verify stat identity, directory anchors and file descriptions across volumes.
  * @return Zero on success or a distinct nonzero status for a failed check.
  */
-int main(void) {
+int main(int argc, char **argv) {
     static const char file[] = "/mnt/media/tree/note";
     static const char target[] = "/mnt/media";
     struct stat sys, external, info;
+    struct mount_info mount;
     DIR *top, *tree;
     char bytes[8];
     int descriptor, status;
     pid_t child;
 
+    if (argc == 2 && !strcmp(argv[1], "interrupt"))
+        return check_changed_source();
     if (stat("/mnt", &sys) || stat(file, &external) || sys.st_dev == external.st_dev ||
         !S_ISREG(external.st_mode))
         return 1;
@@ -56,5 +99,13 @@ int main(void) {
     if (rename("/mnt/media/tree/note", "/tmp/moved") != -1 || errno != EXDEV ||
         link("/mnt/media/tree/note", "/tmp/linked") != -1 || errno != EXDEV)
         return 8;
+    if (get_mount(0, &mount) != 1 || mount.device != sys.st_dev || mount.flags ||
+        strcmp(mount.source, "root") || strcmp(mount.target, "/"))
+        return 9;
+    if (get_mount(sys.st_dev, &mount) != 1 || mount.device != external.st_dev || mount.flags ||
+        strcmp(mount.source, "hd0:2") || strcmp(mount.target, target))
+        return 10;
+    if (get_mount(external.st_dev, &mount) != 0 || get_mount(0, 0) != -1 || errno != EFAULT)
+        return 11;
     return 0;
 }

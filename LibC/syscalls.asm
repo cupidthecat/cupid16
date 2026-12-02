@@ -13,7 +13,7 @@ global mkdir, rmdir, rename, rename_noreplace, link, unlink, symlink, readlink
 global stat, lstat, fstat, reboot
 global __cupid16_syscall_result
 global media_read, media_lock, media_write
-global mount, umount
+global mount, umount, get_mount
 
 section .text
 
@@ -58,6 +58,7 @@ native_call _lstat_directory_at, 274, 3
 native_call mount, 275, 3
 native_call umount, 276, 1
 native_call _read_directory_long, 277, 2
+native_call get_mount, 278, 2
 
 ; F_DUPFD and F_SETFD take a third word. F_GETFD accepts just fd and command.
 fcntl:

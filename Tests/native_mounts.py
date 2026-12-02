@@ -7,10 +7,12 @@ import struct
 from tempfile import TemporaryDirectory
 
 from boot import boot, listen, read_console, type_keys
-from desktop import ACTIVE, PROMPT, WHITE, SerialPointer, expect_file_names, expect_labels, expect_pixels
+from desktop import ACTIVE, PAPER, PROMPT, WHITE, SerialPointer, expect_file_names
+from desktop import expect_folder_error, expect_labels, expect_pixels
 from build_minix import build
 from desktop_file_actions import shell
-from desktop_file_transfers import enter_destination, open_transfer
+from desktop_file_transfers import enter_destination, open_transfer, read_file, start_desktop
+from desktop_find import modified_key
 
 GEOMETRY = (525, 8, 17)
 PARTITION_START = 65536
@@ -136,6 +138,127 @@ def check_overlap(qemu, system, work):
         command(serial, "umount /mnt")
 
 
+def try_move(monitor, screen, path, error, cancel=False):
+    open_transfer(monitor, screen, "tree", move=True)
+    enter_destination(monitor, screen, path)
+    type_keys(monitor, "ret", *(("esc",) if cancel else ()))
+    expect_folder_error(monitor, screen, error)
+    type_keys(monitor, "esc")
+
+
+def check_cross_moves(qemu, system, work, probe):
+    session = work / "cross-system.img"
+    shutil.copyfile(system, session)
+    note = work / "move-note"
+    note.write_bytes(SOURCE.replace(b"\r\n", b"\n"))
+    binary = work / "move-blob"
+    payload = bytes(range(256)) * 17
+    binary.write_bytes(payload)
+    source = external_disk(work, "move-source", [
+        (note, "/from/item"), (note, "/from/tree/nested/note"), (binary, "/from/tree/nested/blob"),
+    ], [(probe, "/move-probe")])
+    target = external_disk(work, "move-target", [])
+    screen = work / "cross.ppm"
+    with (listen() as mouse,
+          boot(qemu, session, system_writable=True, second_serial=mouse, external_disk=source,
+               second_external_disk=target, external_writable=True) as (serial, monitor)):
+        channel, _ = mouse.accept()
+        with channel:
+            read_console(serial, PROMPT)
+            for line in ("mkdir /mnt/in /mnt/out", "mount -r hd0:2 /mnt/in",
+                         "mount hd1:2 /mnt/out", "mkdir -p /mnt/out/target /mnt/out/taken/tree",
+                         "mkdir -p /tmp/guard/tree/covered"):
+                command(serial, line)
+            start_desktop(serial, monitor, screen, "/tmp")
+            expect_labels(monitor, screen, {(205, 109): "/tmp"}, paper=WHITE)
+            pointer = SerialPointer(channel)
+            pointer.wait_ready(monitor, screen)
+            pointer.move(423, 318)
+            pointer.click()
+            expect_labels(monitor, screen, {(173, 278): "hd0:2", (219, 278): "/mnt/in",
+                                            (429, 278): "RO", (173, 296): "hd1:2"}, paper=PAPER)
+            pointer.move(180, 282)
+            pointer.click()
+            expect_labels(monitor, screen, {(205, 109): "/mnt/in"}, paper=WHITE)
+            modified_key(monitor, "ctrl", "g")
+            expect_labels(monitor, screen, {(173, 296): "hd1:2", (219, 296): "/mnt/out"}, paper=PAPER)
+            type_keys(monitor, "down", "down", "ret")
+            expect_labels(monitor, screen, {(205, 109): "/mnt/out"}, paper=WHITE)
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+
+            start_desktop(serial, monitor, screen, "/mnt/in/from")
+            expect_file_names(monitor, screen, ["tree", "item"])
+            try_move(monitor, screen, "/mnt/out/target", "The source disk is read-only.")
+            expect_file_names(monitor, screen, ["tree", "item"])
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+            command(serial, "ls -a /mnt/out/target", b".\r\n..\r\n")
+
+            for line in ("umount hd1:2", "mount -r hd1:2 /mnt/out", "umount hd0:2",
+                         "mount hd0:2 /mnt/in", "mkdir /mnt/in/from/tree/empty",
+                         "ln -s nested/note /mnt/in/from/tree/link"):
+                command(serial, line)
+            start_desktop(serial, monitor, screen, "/mnt/in/from")
+            expect_file_names(monitor, screen, ["tree", "item"])
+            try_move(monitor, screen, "/mnt/out/target", "This disk is read-only.")
+            expect_file_names(monitor, screen, ["tree", "item"])
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+
+            for line in ("umount hd1:2", "mount hd1:2 /mnt/out", "umount hd0:2",
+                         "mount hd0:2 /tmp/guard/tree/covered"):
+                command(serial, line)
+            start_desktop(serial, monitor, screen, "/tmp/guard")
+            expect_file_names(monitor, screen, ["tree"])
+            try_move(monitor, screen, "/mnt/out/target", "The folder contains a mounted drive.")
+            expect_file_names(monitor, screen, ["tree"])
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+            command(serial, "cat /tmp/guard/tree/covered/from/item", SOURCE)
+            command(serial, "ls -a /mnt/out/target", b".\r\n..\r\n")
+
+            command(serial, "umount hd0:2")
+            command(serial, "mount hd0:2 /mnt/in")
+            start_desktop(serial, monitor, screen, "/mnt/in/from")
+            expect_file_names(monitor, screen, ["tree", "item"])
+            try_move(monitor, screen, "/mnt/out/taken", "The destination already has that name.")
+            expect_file_names(monitor, screen, ["tree", "item"])
+            try_move(monitor, screen, "/mnt/out/target", "Copy canceled.", cancel=True)
+            expect_file_names(monitor, screen, ["tree", "item"])
+            type_keys(monitor, "spc", "down", "spc")
+            expect_labels(monitor, screen, {(164, 316): "2 marked"})
+            open_transfer(monitor, screen, "2", move=True)
+            enter_destination(monitor, screen, "/mnt/out/target")
+            type_keys(monitor, "ret")
+            expect_pixels(monitor, screen, {(170, 126): WHITE, (170, 138): WHITE})
+            type_keys(monitor, "esc")
+            read_console(serial, PROMPT)
+            command(serial, "ls -a /mnt/in/from", b".\r\n..\r\n")
+            command(serial, "ls -a /mnt/out/target", b".\r\n..\r\ntree\r\nitem\r\n")
+            command(serial, "cat /mnt/out/target/tree/link", SOURCE)
+            command(serial, "ls -a /mnt/out/target/tree/empty", b".\r\n..\r\n")
+            command(serial, "mkdir -p /mnt/in/interrupted/tree /mnt/out/interrupted")
+            command(serial, "echo original > /mnt/in/interrupted/tree/note")
+            command(serial, "/mnt/in/move-probe interrupt; echo $?", b"0\r\n")
+            command(serial, "cat /mnt/in/interrupted/tree/note", b"modified\r\n")
+            command(serial, "cat /mnt/out/interrupted/tree/note", b"original\r\n")
+            command(serial, "umount hd0:2; umount hd1:2")
+
+    with boot(qemu, session, external_disk=source, second_external_disk=target) as (serial, _):
+        read_console(serial, PROMPT)
+        command(serial, "mount -r hd1:2 /mnt/out")
+        command(serial, "ls -a /mnt/out/target", b".\r\n..\r\ntree\r\nitem\r\n")
+        command(serial, "cat /mnt/out/target/tree/link", SOURCE)
+        command(serial, "mount -r hd0:2 /mnt/in")
+        command(serial, "ls -a /mnt/in/from", b".\r\n..\r\n")
+
+    with target[0].open("rb") as backing:
+        backing.seek(PARTITION_START * 512)
+        volume = backing.read((work / "move-target.minix").stat().st_size)
+    assert read_file(volume, "/target/tree/nested/blob")[2] == payload
+
+
 def free_zones(image):
     data = image.read_bytes()
     _, zones, inode_maps, _, first, _ = struct.unpack_from("<6H", data, 1024)
@@ -145,6 +268,8 @@ def free_zones(image):
 
 
 def check_full_and_invalid(qemu, system, work):
+    session = work / "full-system.img"
+    shutil.copyfile(system, session)
     baseline = work / "empty.minix"
     build(baseline, [], [])
     free = free_zones(baseline)
@@ -158,12 +283,22 @@ def check_full_and_invalid(qemu, system, work):
     with corrupt[0].open("r+b") as image:
         image.seek(PARTITION_START * 512 + 1024 + 16)
         image.write(b"\0\0")
-    with boot(qemu, system, external_disk=disk, second_external_disk=corrupt,
-              external_writable=True) as (serial, _):
+    with boot(qemu, session, system_writable=True, external_disk=disk,
+              second_external_disk=corrupt, external_writable=True) as (serial, monitor):
         read_console(serial, PROMPT)
         command(serial, "mount hd1:2 /mnt", b"mount: /mnt: cannot read or verify the volume\r\n")
         command(serial, "mount hd0:2 /mnt")
         command(serial, "mkdir /mnt/new", b"mkdir: /mnt/new: no space left\r\n")
+        command(serial, "mkdir -p /tmp/cannot-move/tree")
+        command(serial, "echo kept > /tmp/cannot-move/tree/note")
+        screen = work / "full-move.ppm"
+        start_desktop(serial, monitor, screen, "/tmp/cannot-move")
+        expect_file_names(monitor, screen, ["tree"])
+        try_move(monitor, screen, "/mnt", "The destination disk is full.")
+        expect_file_names(monitor, screen, ["tree"])
+        type_keys(monitor, "esc")
+        read_console(serial, PROMPT)
+        command(serial, "cat /tmp/cannot-move/tree/note", b"kept\r\n")
         command(serial, "umount /mnt")
         command(serial, "mount -r hd0:2 /mnt")
         command(serial, "cat /mnt/new", b"cat: /mnt/new: cannot open\r\n")
@@ -180,9 +315,10 @@ def main():
         work = Path(temporary)
         for system in args.systems:
             check_mounts(args.qemu, system, work, args.probe)
+            check_cross_moves(args.qemu, system, work, args.probe)
         check_overlap(args.qemu, args.systems[0], work)
         check_full_and_invalid(args.qemu, args.systems[0], work)
-    print("Native MINIX mounts, descriptors, persistence and Files transfers passed.")
+    print("Native mounts, descriptors, Drives and cross-volume Files moves passed.")
 
 
 if __name__ == "__main__":

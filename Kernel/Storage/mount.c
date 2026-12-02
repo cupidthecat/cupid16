@@ -1,13 +1,14 @@
 /**
  * @file mount.c
- * @brief Attach external MINIX volumes and resolve paths across mount points.
+ * @brief Attach external volumes and resolve paths across mount points.
  */
 #include "mount.h"
+#include "../../LibC/include/sys/mount.h"
 #include "Fat/vfs_fat.h"
 #include "minix.h"
 #include "rtc.h"
 
-#define EXTERNAL_VOLUMES 3u
+#define EXTERNAL_VOLUMES (CUPID16_MOUNT_LIMIT - 1u)
 #define SECTOR_BYTES 512u
 #define PATH_BYTES 512u
 #define SYMLINK_LIMIT 6u
@@ -52,6 +53,42 @@ struct vfs_table *mount_table(uint16_t volume) {
         return boot_volume;
     if (volume <= EXTERNAL_VOLUMES && volumes[volume - 1u].table.driver)
         return &volumes[volume - 1u].table;
+    return 0;
+}
+
+int mount_next(uint16_t after, struct mount_info *info) {
+    for (uint16_t slot = after; slot <= EXTERNAL_VOLUMES; ++slot) {
+        const struct vfs_table *table = mount_table(slot);
+        if (!table)
+            continue;
+        *info = (struct mount_info){.device = slot + 1u};
+        if (table->driver == &fat_vfs_driver ||
+            !((const struct minix_volume *)table->volume)->write_sector)
+            info->flags = MOUNT_READ_ONLY;
+        if (!slot) {
+            info->source[0] = 'r';
+            info->source[1] = 'o';
+            info->source[2] = 'o';
+            info->source[3] = 't';
+            info->target[0] = '/';
+            return 1;
+        }
+        const struct mounted_volume *volume = &volumes[slot - 1u];
+        info->source[0] = volume->partition ? 'h' : 'f';
+        info->source[1] = 'd';
+        info->source[2] = volume->partition ? '0' + (volume->drive - 0x80u) : '1';
+        if (volume->partition) {
+            info->source[3] = ':';
+            info->source[4] = '0' + volume->partition;
+        }
+        if (mount_getcwd(volume->point, info->target, sizeof info->target) != VFS_OK) {
+            info->target[0] = 0;
+            info->flags |= MOUNT_UNAVAILABLE;
+        }
+        if (mount_ready(slot) != VFS_OK)
+            info->flags |= MOUNT_UNAVAILABLE;
+        return 1;
+    }
     return 0;
 }
 

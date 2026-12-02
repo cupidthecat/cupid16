@@ -92,6 +92,13 @@ int desktop_files_move(struct desktop_files *files, int16_t distance);
  * @return One if the page changed or zero at the end of the listing.
  */
 int desktop_files_page(struct desktop_files *files, int16_t direction);
+/**
+ * @brief Open a directory and show its first page in the current display mode.
+ * @param[in,out] files Folder listing to update.
+ * @param[in] path Absolute or working-directory-relative directory path.
+ * @return One after opening the folder, or zero if it could not be opened.
+ */
+int desktop_files_go_to(struct desktop_files *files, const char *path);
 /** @brief Return to the parent of the current directory. */
 void desktop_files_parent(struct desktop_files *files);
 /**
