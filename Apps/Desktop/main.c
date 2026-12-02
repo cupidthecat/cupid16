@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <graphics.h>
 #include <string.h>
+#include <sys/event_timer.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -1283,6 +1284,8 @@ static void paint_search(const struct graphics_canvas *canvas, const struct vide
 
 /** @brief Hardware time shared by all clipped paints of the clock. */
 static time_t clock_stamp;
+/** @brief Timer handle for the visible Clock window, or zero when stopped. */
+static uint16_t clock_timer;
 
 /** @brief Center the dial and its two labels in the window's client area. */
 static struct video_rect clock_contents(const struct video_rect *window) {
@@ -1553,6 +1556,28 @@ static void refresh_clock(void) {
     }
 }
 
+/** @brief Read the time and arm refresh events for the visible Clock window. */
+static void start_clock(void) {
+    enum { CLOCK_REFRESH_TICKS = 9 };
+
+    clock_stamp = time(0);
+    if (!clock_timer) {
+        int timer = event_timer_start(CLOCK_REFRESH_TICKS, CLOCK_REFRESH_TICKS);
+        if (timer > 0)
+            clock_timer = (uint16_t)timer;
+        else
+            clock_stamp = (time_t)-1;
+    }
+}
+
+/** @brief Cancel the Clock timer before the window can be reopened. */
+static void stop_clock(void) {
+    if (clock_timer) {
+        event_timer_cancel(clock_timer);
+        clock_timer = 0;
+    }
+}
+
 /** @brief Move the highlight between minimized icons. */
 static void select_icon(int16_t id) {
     int16_t previous = selected_icon;
@@ -1584,7 +1609,7 @@ static void show_window(uint8_t id) {
         redraw(&icon);
     }
     if (id == WINDOW_CLOCK)
-        clock_stamp = time(0);
+        start_clock();
     window->open = 1;
     if (shown) {
         struct video_rect title = windows[stacking[shown - 1u]].area;
@@ -1614,6 +1639,8 @@ static void hide_window(uint8_t minimize, uint8_t discard) {
     }
     --shown;
     struct video_rect damage = window->area;
+    if (id == WINDOW_CLOCK)
+        stop_clock();
     if (minimize) {
         struct video_rect icon = minimized_icon(id);
         window->minimized = 1;
@@ -2921,7 +2948,7 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
  */
 int main(int argc, char **argv) {
     struct video_event event;
-    uint16_t last_check = 0, last_search = 0;
+    uint16_t last_search = 0;
     int first_frame = 1;
     if (argc > 2) {
         static const char usage[] = "usage: desktop [directory]\n";
@@ -2942,28 +2969,23 @@ int main(int argc, char **argv) {
     while (!failed && !exit_requested) {
         struct video_key key;
 
-        enum { CLOCK_CHECK_TICKS = 9 };
-
-        int ticking = windows[WINDOW_CLOCK].open && !windows[WINDOW_CLOCK].minimized;
         int searching = find.search.state == SEARCH_RUNNING;
-        uint16_t ticks = searching || document_waiting() ? 1 : (ticking ? CLOCK_CHECK_TICKS : 0);
+        uint16_t ticks = first_frame || searching || document_waiting() ? 1 : 0;
         // The first mixed wait initializes the shared keyboard and mouse controller.
-        if (video_wait_event(&event, first_frame ? 1 : ticks) < 0) {
+        if (video_wait_event(&event, ticks) < 0) {
             failed = 1;
             break;
         }
         desktop_tick = event.tick;
         if (first_frame) {
             first_frame = 0;
-            last_check = event.tick;
-            clock_stamp = time(0);
+            start_clock();
             redraw(0);
             struct document_app editor;
             editor_installed = document_catalog_find(&editor, "textedit");
             if (editor_installed)
                 redraw(&editor_shortcut);
-        } else if (ticking && (uint16_t)(event.tick - last_check) >= CLOCK_CHECK_TICKS) {
-            last_check = event.tick;
+        } else if (event.type == VIDEO_EVENT_TIMER && event.data.timer.id == clock_timer) {
             refresh_clock();
         }
         if (event.type == VIDEO_EVENT_POINTER) {
@@ -3008,6 +3030,7 @@ int main(int argc, char **argv) {
     }
     document_disconnect(0);
     file_search_stop(&find.search);
+    stop_clock();
     video_mode(VIDEO_RESTORE);
     return failed ? 1 : 0;
 }
