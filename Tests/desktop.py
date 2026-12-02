@@ -26,6 +26,11 @@ WHITE = (255, 255, 255)
 RED = (168, 0, 0)
 
 
+def press_key(monitor, key):
+    """Hold one BIOS key long enough for the guest to see a separate release."""
+    qmp(monitor, "send-key", keys=[{"type": "qcode", "data": key}], **{"hold-time": 50})
+
+
 def expect_pixels(monitor, screenshot, expected, before_sample=None, *, timeout=15):
     deadline = time.monotonic() + timeout
     while True:

@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from boot import PROMPT as MONITOR, boot, listen, read_console, type_keys
 from desktop import ACTIVE, BLACK, BLUE, DESK, PAPER, PROMPT, WHITE
 from desktop import SerialPointer, expect_file_names, expect_folder_error, expect_labels, expect_pixels
+from desktop import press_key
 
 
 def shell(serial, line):
@@ -144,7 +145,7 @@ def check_entries(qemu, session, screenshot):
             expect_labels(monitor, screenshot, {(235, 196): "..." + long_folder[-36:]})
             type_keys(monitor, "tab", "ret")
             expect_pixels(monitor, screenshot, {(145, 150): DESK})
-            type_keys(monitor, "esc")
+            press_key(monitor, "esc")
             read_console(serial, PROMPT)
 
     with boot(qemu, session) as (serial, monitor):
