@@ -8,6 +8,8 @@
 #include "Files/dialog.h"
 #include "Files/files.h"
 #include "Files/search.h"
+#include "Files/transfer.h"
+#include "Transfer/files_clipboard.h"
 #include "Windows/bounds.h"
 
 #include <errno.h>
@@ -165,8 +167,6 @@ static const struct video_rect trash_shortcut = {366, SHORTCUT_Y, 80, SHORTCUT_H
 
 /** @brief Current popup and any selected minimized icon. */
 static struct desktop_menu popup;
-/** @brief Mount paths held while the Drives menu is open. */
-static struct mount_info drives[CUPID16_MOUNT_LIMIT];
 static struct document_catalog applications;
 static char selected_document[CUPID16_PATH_MAX + 1u];
 static struct stat selected_document_info;
@@ -219,7 +219,12 @@ static struct {
 
 /** @brief A zero-width dialog leaves the window stack in control of input. */
 static struct video_rect dialog_area;
-static struct file_dialog dialog;
+
+/** @brief File dialogs and the Drives menu claim the same input and scratch space. */
+static union {
+    struct mount_info drives[CUPID16_MOUNT_LIMIT]; ///< Snapshot for an open Drives menu.
+    struct file_dialog dialog;                     ///< State of an open file dialog.
+} overlay;
 
 /** @brief Position, capture and double-click state for the desktop pointer. */
 struct desktop_pointer {
@@ -233,6 +238,24 @@ struct desktop_pointer {
 };
 
 static struct desktop_pointer pointer = {.x = SCREEN_WIDTH / 2, .y = SCREEN_HEIGHT / 2};
+
+/** @brief Pointer captures other than window placement. */
+enum transfer_capture {
+    CAPTURE_NONE,   ///< Normal pointer dispatch.
+    CAPTURE_TEXT,   ///< Extend the selection in one document.
+    CAPTURE_ENTRY,  ///< A file press that can turn into a drag.
+    CAPTURE_DROP,   ///< A file offer with an active drop cursor.
+    CAPTURE_RELEASE ///< Ignore the eventual release after cancellation.
+};
+
+/** @brief Captured source and the acceptance of the current hover target. */
+static struct {
+    enum transfer_capture mode; ///< Current pointer operation.
+    struct stat identity;       ///< File identity from the start of a drag.
+    int16_t x, y;               ///< Entry press position in screen pixels.
+    uint16_t source;            ///< Document window or source file row.
+    uint8_t allowed;            ///< Nonzero when the hover target accepts the offer.
+} capture;
 
 /** @brief Input that owns the pending window placement. */
 enum placement_mode {
@@ -256,7 +279,8 @@ static const struct video_rect placement_hint = {176, 9, 362, 17};
 
 /** @brief Return the rectangular footprint of the arrow hot spot. */
 static struct video_rect cursor_bounds(void) {
-    return (struct video_rect){pointer.x, pointer.y, CURSOR_WIDTH, CURSOR_HEIGHT};
+    return (struct video_rect){
+        pointer.x, pointer.y, CURSOR_WIDTH + (capture.mode == CAPTURE_DROP ? 8 : 0), CURSOR_HEIGHT};
 }
 
 /** @brief Paint the original black and white arrow over visible desktop pixels. */
@@ -271,8 +295,19 @@ static void paint_cursor(const struct graphics_canvas *canvas) {
     static const struct graphics_image arrow = {pixels,        sizeof pixels, CURSOR_WIDTH,
                                                 CURSOR_HEIGHT, CURSOR_WIDTH,  T};
     struct graphics_point at = {pointer.x, pointer.y};
-    if (pointer.visible && !failed && graphics_blit(canvas, at, &arrow) < 0)
+    if (!pointer.visible || failed)
+        return;
+    if (graphics_blit(canvas, at, &arrow) < 0)
         failed = 1;
+    if (capture.mode == CAPTURE_DROP) {
+        const struct video_rect badge = {pointer.x + 7, pointer.y + 3, 7, 7};
+        const struct video_rect bar = {badge.x + 1, badge.y + 3, 5, 1};
+        const struct video_rect stem = {badge.x + 3, badge.y + 1, 1, 5};
+        graphics_fill(canvas, &badge, capture.allowed ? 1 : 4);
+        graphics_fill(canvas, &bar, 15);
+        if (capture.allowed)
+            graphics_fill(canvas, &stem, 15);
+    }
 }
 
 /** @brief Paint one rectangle relative to the supplied canvas origin. */
@@ -450,7 +485,7 @@ static struct video_rect launcher_rows(void) {
  */
 static int menu_enabled(enum menu_kind kind, unsigned row) {
     if (kind == MENU_FILE_DRIVES)
-        return !(drives[row].flags & MOUNT_UNAVAILABLE);
+        return !(overlay.drives[row].flags & MOUNT_UNAVAILABLE);
     if (kind == MENU_FILE_DISPLAY && row == DISPLAY_SORT && files.trash)
         return 0;
     if (kind == MENU_FILE_ACTIONS && files.trash)
@@ -548,8 +583,8 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
             if (row == files.order)
                 item.hint = "*";
         } else if (kind == MENU_FILE_DRIVES) {
-            item.caption = drives[row].source;
-            item.hint = drives[row].flags & MOUNT_READ_ONLY ? "RO" : "";
+            item.caption = overlay.drives[row].source;
+            item.hint = overlay.drives[row].flags & MOUNT_READ_ONLY ? "RO" : "";
         } else if (kind == MENU_APPLICATIONS || kind == MENU_OPEN_WITH) {
             item.caption = applications.apps[row].label;
         } else
@@ -560,8 +595,9 @@ static void paint_menu(struct graphics_canvas canvas, enum menu_kind kind, struc
         }
         filename(&canvas, area.x + 9, y + 6, item.caption, (area.width - 30) / FONT_CELL, ink);
         if (kind == MENU_FILE_DRIVES) {
-            const char *path =
-                drives[row].flags & MOUNT_UNAVAILABLE ? "Unavailable" : drives[row].target;
+            const char *path = overlay.drives[row].flags & MOUNT_UNAVAILABLE
+                                   ? "Unavailable"
+                                   : overlay.drives[row].target;
             paint_path_tail(&canvas, area.x + 55, y + 6, path, strlen(path),
                             (area.width - 81) / FONT_CELL, ink);
         }
@@ -886,7 +922,7 @@ static void paint_files(const struct graphics_canvas *canvas, const struct video
         label(canvas, 8 + length * FONT_CELL, window->height - 14,
               " marked   Space toggle   Esc clear", INK);
     } else {
-        label(canvas, 8, window->height - 14, "Arrows select  Space mark  Enter open", INK);
+        label(canvas, 8, window->height - 14, "Space mark  Ctrl+C/X/V transfer", INK);
     }
     paint_file_menu_button(canvas, file_drives_button(window), "Drives");
 }
@@ -900,7 +936,7 @@ static void paint_files(const struct graphics_canvas *canvas, const struct video
 static struct video_rect dialog_control(enum file_control control) {
     if (control == FILE_FIELD)
         return (struct video_rect){112, 50, 222, 17};
-    if (dialog.action == FILE_PROPERTIES)
+    if (overlay.dialog.action == FILE_PROPERTIES)
         return (struct video_rect){132, dialog_area.height - 28, 82, 18};
     if (control == FILE_ACCEPT)
         return (struct video_rect){89, 94, 77, 18};
@@ -917,8 +953,9 @@ static struct video_rect dialog_control(enum file_control control) {
 static void paint_dialog_button(const struct graphics_canvas *canvas, enum file_control control,
                                 const char *text) {
     struct video_rect area = dialog_control(control);
-    int enabled = file_dialog_enabled(&dialog, control);
-    int focused = dialog.focus == control || (dialog.focus == FILE_FIELD && control == FILE_ACCEPT);
+    int enabled = file_dialog_enabled(&overlay.dialog, control);
+    int focused = overlay.dialog.focus == control ||
+                  (overlay.dialog.focus == FILE_FIELD && control == FILE_ACCEPT);
     int16_t x = area.x + (area.width - (int16_t)strlen(text) * FONT_CELL) / 2;
     bevel(canvas, area.x, area.y, area.width, area.height, LIGHT, SHADOW);
     if (enabled && focused)
@@ -956,9 +993,10 @@ static void dialog_row(const struct graphics_canvas *canvas, int16_t y, const ch
 static void paint_batch_count(const struct graphics_canvas *canvas) {
     char count[11];
     int finished =
-        dialog.completed ||
-        ((dialog.action == FILE_DELETE || dialog.action == FILE_EMPTY_TRASH) && dialog.stopped);
-    decimal(count, finished ? dialog.completed : dialog.batch);
+        overlay.dialog.completed ||
+        ((overlay.dialog.action == FILE_DELETE || overlay.dialog.action == FILE_EMPTY_TRASH) &&
+         overlay.dialog.stopped);
+    decimal(count, finished ? overlay.dialog.completed : overlay.dialog.batch);
     dialog_row(canvas, 32, finished ? "Completed" : "Marked entries", count);
 }
 
@@ -1005,22 +1043,22 @@ static void paint_text_field(const struct graphics_canvas *canvas, const struct 
  */
 static void paint_name_field(const struct graphics_canvas *canvas) {
     struct video_rect name = dialog_control(FILE_FIELD);
-    int renaming = dialog.action == FILE_RENAME;
-    if (dialog.action == FILE_RESTORE) {
-        dialog_row(canvas, 32, "Restore entry", trash_leaf(dialog.name));
+    int renaming = overlay.dialog.action == FILE_RENAME;
+    if (overlay.dialog.action == FILE_RESTORE) {
+        dialog_row(canvas, 32, "Restore entry", trash_leaf(overlay.dialog.name));
         label(canvas, 12, name.y + 5, "Destination", INK);
-    } else if (file_dialog_is_transfer(&dialog)) {
-        if (dialog.batch)
+    } else if (file_dialog_is_transfer(&overlay.dialog)) {
+        if (overlay.dialog.batch)
             paint_batch_count(canvas);
         else
-            dialog_row(canvas, 32, "Selected entry", dialog.name);
+            dialog_row(canvas, 32, "Selected entry", overlay.dialog.name);
         label(canvas, 12, name.y + 5, "Destination", INK);
     } else {
         dialog_row(canvas, 32, renaming ? "Current Name" : "Current Folder",
-                   renaming ? dialog.original : files.path);
+                   renaming ? overlay.dialog.original : files.path);
         label(canvas, 12, name.y + 5, renaming ? "New Name" : "New Folder Name", INK);
     }
-    paint_text_field(canvas, &name, &dialog.field, dialog.focus == FILE_FIELD);
+    paint_text_field(canvas, &name, &overlay.dialog.field, overlay.dialog.focus == FILE_FIELD);
 }
 
 /**
@@ -1029,15 +1067,15 @@ static void paint_name_field(const struct graphics_canvas *canvas) {
  * @param[in] canvas Dialog canvas.
  */
 static void paint_properties(const struct graphics_canvas *canvas) {
-    const struct stat *info = &dialog.info;
+    const struct stat *info = &overlay.dialog.info;
     char value[24], *end;
     char stamp[] = "0000-00-00 00:00:00";
     const struct tm *utc;
     const char *kind = "Other";
-    dialog_row(canvas, 30, "Name", dialog.name);
+    dialog_row(canvas, 30, "Name", overlay.dialog.name);
     dialog_row(canvas, 44, "Folder", files.path);
-    if (dialog.message) {
-        label(canvas, 12, 62, dialog.message, 4);
+    if (overlay.dialog.message) {
+        label(canvas, 12, 62, overlay.dialog.message, 4);
         return;
     }
     if (S_ISDIR(info->st_mode))
@@ -1089,7 +1127,7 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
         [FILE_MOVE] = "Move",
         [FILE_RESTORE] = "Restore",
     };
-    const char *title = titles[dialog.action];
+    const char *title = titles[overlay.dialog.action];
     struct video_rect area = dialog_area;
     if (!intersect(canvas.clip, area, &canvas.clip))
         return;
@@ -1099,54 +1137,59 @@ static void paint_file_dialog(struct graphics_canvas canvas) {
     bevel(&canvas, 1, 1, area.width - 2, area.height - 2, LIGHT, SHADOW);
     fill(&canvas, 2, 2, area.width - 4, 19, SHADOW);
     label(&canvas, (area.width - (int16_t)strlen(title) * FONT_CELL) / 2, 8, title, LIGHT);
-    if (dialog.action == FILE_PROPERTIES) {
+    if (overlay.dialog.action == FILE_PROPERTIES) {
         paint_properties(&canvas);
         paint_dialog_button(&canvas, FILE_DISMISS, "Close");
         return;
     }
-    if (dialog.action == FILE_EMPTY_TRASH) {
-        if (dialog.stopped || dialog.report_paused || dialog.completed) {
+    if (overlay.dialog.action == FILE_EMPTY_TRASH) {
+        if (overlay.dialog.stopped || overlay.dialog.report_paused || overlay.dialog.completed) {
             paint_batch_count(&canvas);
-            if (dialog.reported) {
-                dialog_row(&canvas, 46, "Removed", files.marks[dialog.report_row].name);
-                if (dialog.reported > 1)
+            if (overlay.dialog.reported) {
+                dialog_row(&canvas, 46, "Removed", files.marks[overlay.dialog.report_row].name);
+                if (overlay.dialog.reported > 1)
                     label(&canvas, 266, 100, "Up/Down", INK);
             }
-            if (dialog.name[0])
-                dialog_row(&canvas, 60, "Stopped at", dialog.name);
+            if (overlay.dialog.name[0])
+                dialog_row(&canvas, 60, "Stopped at", overlay.dialog.name);
         } else {
             label(&canvas, 12, 32, "Permanently delete all items in Trash?", INK);
             label(&canvas, 12, 52, "Only mounted drives are included.", INK);
         }
-        paint_dialog_button(&canvas, FILE_ACCEPT, dialog.report_paused ? "Continue" : "Empty");
+        paint_dialog_button(&canvas, FILE_ACCEPT,
+                            overlay.dialog.report_paused ? "Continue" : "Empty");
         paint_dialog_button(&canvas, FILE_DISMISS,
-                            dialog.stopped || dialog.report_paused ? "Close" : "Cancel");
-    } else if (dialog.action == FILE_DELETE || dialog.action == FILE_PUT_TRASH) {
-        if (dialog.batch)
+                            overlay.dialog.stopped || overlay.dialog.report_paused ? "Close"
+                                                                                   : "Cancel");
+    } else if (overlay.dialog.action == FILE_DELETE || overlay.dialog.action == FILE_PUT_TRASH) {
+        if (overlay.dialog.batch)
             paint_batch_count(&canvas);
         else
-            dialog_row(&canvas, 32, dialog.action == FILE_DELETE ? "Delete entry" : "Move entry",
-                       dialog.name);
-        if (dialog.stopped && dialog.partial_delete)
-            dialog_row(&canvas, 52, "Stopped at", dialog.name);
+            dialog_row(&canvas, 32,
+                       overlay.dialog.action == FILE_DELETE ? "Delete entry" : "Move entry",
+                       overlay.dialog.name);
+        if (overlay.dialog.stopped && overlay.dialog.partial_delete)
+            dialog_row(&canvas, 52, "Stopped at", overlay.dialog.name);
         else
             dialog_row(&canvas, 52, "From folder", files.path);
-        if (dialog.includes_folder && !dialog.message)
+        if (overlay.dialog.includes_folder && !overlay.dialog.message)
             label(&canvas, 12, 76, "Includes files and subfolders.", INK);
-        paint_dialog_button(&canvas, FILE_ACCEPT, dialog.action == FILE_DELETE ? "Delete" : "Move");
+        paint_dialog_button(&canvas, FILE_ACCEPT,
+                            overlay.dialog.action == FILE_DELETE ? "Delete" : "Move");
         paint_dialog_button(&canvas, FILE_DISMISS, "Cancel");
     } else {
         paint_name_field(&canvas);
-        paint_dialog_button(&canvas, FILE_ACCEPT, verbs[dialog.action]);
+        paint_dialog_button(&canvas, FILE_ACCEPT, verbs[overlay.dialog.action]);
         paint_dialog_button(&canvas, FILE_DISMISS,
-                            dialog.action == FILE_CREATE_FOLDER ? "Don't Create" : "Cancel");
+                            overlay.dialog.action == FILE_CREATE_FOLDER ? "Don't Create"
+                                                                        : "Cancel");
     }
-    if (dialog.message)
-        label(&canvas, 12, 76, dialog.message, 4);
-    if (dialog.partial_delete)
+    if (overlay.dialog.message)
+        label(&canvas, 12, 76, overlay.dialog.message, 4);
+    if (overlay.dialog.partial_delete)
         label(&canvas, 12, 86, "Part of this folder was deleted.", INK);
-    else if (dialog.stopped && dialog.action != FILE_EMPTY_TRASH)
-        dialog_row(&canvas, 86, "Stopped at", dialog.name);
+    else if (overlay.dialog.stopped && overlay.dialog.action != FILE_EMPTY_TRASH)
+        dialog_row(&canvas, 86, "Stopped at", overlay.dialog.name);
 }
 
 /**
@@ -1376,6 +1419,8 @@ static void paint_document(const struct graphics_canvas *canvas, const struct vi
     unsigned columns = document_columns(window), end, start = 0;
     unsigned row = 0, column = 0;
     unsigned caret = document_caret(view, columns, &column);
+    unsigned first, last;
+    document_selection(view, &first, &last);
     int16_t y = DOCUMENT_TEXT_Y;
     fill(canvas, 7, 30, window->width - 14, window->height - 52, LIGHT);
     for (; row < view->first_row && start <= view->length; ++row)
@@ -1384,7 +1429,20 @@ static void paint_document(const struct graphics_canvas *canvas, const struct vi
          ++row, y += LINE_HEIGHT) {
         unsigned next = document_line(view, start, columns, &end);
         label_bytes(canvas, DOCUMENT_TEXT_X, y, view->content + start, end - start, INK);
-        if (focused && (view->flags & DOCUMENT_EDITABLE) && row == caret) {
+        if (first != last && first <= end && last > start) {
+            unsigned head = first > start ? first : start;
+            unsigned tail = last < end ? last : end;
+            unsigned mark = tail - head;
+            if (last > end && end < view->length && view->content[end] == '\n' &&
+                end - start < columns)
+                ++mark;
+            int16_t x = DOCUMENT_TEXT_X + (head - start) * FONT_CELL;
+            if (mark)
+                fill(canvas, x, y - 1, mark * FONT_CELL, LINE_HEIGHT - 2, focused ? 1 : 8);
+            if (tail > head)
+                label_bytes(canvas, x, y, view->content + head, tail - head, LIGHT);
+        }
+        if (first == last && focused && (view->flags & DOCUMENT_EDITABLE) && row == caret) {
             unsigned cell = column < columns ? column : columns - 1u;
             fill(canvas, DOCUMENT_TEXT_X + cell * FONT_CELL, y + 8, FONT_CELL - 1, 1, INK);
         }
@@ -2154,8 +2212,9 @@ static void set_menu(enum menu_kind kind, uint8_t owner) {
     } else if (kind == MENU_FILE_DRIVES) {
         const struct video_rect *window = &windows[WINDOW_FILES].area;
         unsigned after = 0;
-        while (popup.count < CUPID16_MOUNT_LIMIT && get_mount(after, &drives[popup.count]) == 1)
-            after = drives[popup.count++].device;
+        while (popup.count < CUPID16_MOUNT_LIMIT &&
+               get_mount(after, &overlay.drives[popup.count]) == 1)
+            after = overlay.drives[popup.count++].device;
         if (popup.count && menu_enabled(kind, 0)) {
             int16_t height = popup.count * LAUNCH_ROW + 2;
             popup.area =
@@ -2196,7 +2255,7 @@ static void open_file_dialog(enum file_action action) {
     int16_t x = owner->x + (owner->width - FILE_DIALOG_WIDTH) / 2;
     int16_t y = owner->y + (owner->height - height) / 2;
     set_menu(MENU_NONE, 0);
-    file_dialog_begin(&dialog, &files, action);
+    file_dialog_begin(&overlay.dialog, &files, action);
     dialog_area = (struct video_rect){clamp(x, WINDOW_LEFT, WINDOW_RIGHT - FILE_DIALOG_WIDTH),
                                       clamp(y, WINDOW_TOP, WINDOW_BOTTOM - height),
                                       FILE_DIALOG_WIDTH, height};
@@ -2220,16 +2279,17 @@ static int transfer_canceled(void) {
 static void update_file_dialog(enum dialog_result result) {
     struct video_rect area = dialog_area;
     if (result == DIALOG_RUN) {
-        if (dialog.action == FILE_COPY)
-            dialog.message = "Copying. Press Esc to cancel.";
-        else if (dialog.action == FILE_RESTORE)
-            dialog.message = "Restoring.";
+        if (overlay.dialog.action == FILE_COPY)
+            overlay.dialog.message = "Copying. Press Esc to cancel.";
+        else if (overlay.dialog.action == FILE_RESTORE)
+            overlay.dialog.message = "Restoring.";
         else
-            dialog.message = dialog.action == FILE_DELETE || dialog.action == FILE_EMPTY_TRASH
-                                 ? "Deleting. Press Esc to stop."
-                                 : "Moving. Press Esc to stop.";
+            overlay.dialog.message =
+                overlay.dialog.action == FILE_DELETE || overlay.dialog.action == FILE_EMPTY_TRASH
+                    ? "Deleting. Press Esc to stop."
+                    : "Moving. Press Esc to stop.";
         redraw(&area);
-        result = file_dialog_run(&dialog, &files, transfer_canceled);
+        result = file_dialog_run(&overlay.dialog, &files, transfer_canceled);
     }
     if (result == DIALOG_IDLE)
         return;
@@ -2321,7 +2381,7 @@ static void choose_menu(enum menu_kind kind, unsigned row) {
             redraw(&windows[WINDOW_FILES].area);
         }
     } else if (kind == MENU_FILE_DRIVES) {
-        const struct mount_info *chosen = &drives[row];
+        const struct mount_info *chosen = &overlay.drives[row];
         struct mount_info current;
         set_menu(MENU_NONE, 0);
         if (get_mount(chosen->device - 1u, &current) != 1 || current.device != chosen->device ||
@@ -2369,6 +2429,8 @@ static void menu_key(const struct video_key *key) {
  * @param[in] key BIOS key with a zero character for navigation.
  */
 static void placement_key(const struct video_key *key);
+/** @brief Cancel pointer capture and restore the normal cursor and source selection. */
+static void cancel_capture(void);
 
 /**
  * @brief Route a key to the active operation, menu, or focused window.
@@ -2376,12 +2438,17 @@ static void placement_key(const struct video_key *key);
  */
 static void dispatch(const struct video_key *key) {
     pointer.click_ready = 0;
+    if (capture.mode != CAPTURE_NONE) {
+        if (key->character == 27)
+            cancel_capture();
+        return;
+    }
     if (placement.mode != PLACEMENT_IDLE) {
         placement_key(key);
         return;
     }
     if (dialog_area.width) {
-        update_file_dialog(file_dialog_key(&dialog, &files, key));
+        update_file_dialog(file_dialog_key(&overlay.dialog, &files, key));
         return;
     }
     if (selected_icon >= 0 && key->character == '\r') {
@@ -2417,6 +2484,15 @@ static void dispatch(const struct video_key *key) {
             show_trash(!files.trash);
         } else if (key->character == 16 && top == WINDOW_FILES && !files.trash) {
             preview_selection();
+        } else if (top == WINDOW_FILES && (key->character == 3 || key->character == 24)) {
+            files.message = files_clipboard_copy(&files, key->character == 24 ? CLIPBOARD_MOVE
+                                                                              : CLIPBOARD_COPY);
+            redraw(&windows[WINDOW_FILES].area);
+        } else if (top == WINDOW_FILES && key->character == 22) {
+            files.message = "Pasting. Press Esc to cancel.";
+            redraw(&windows[WINDOW_FILES].area);
+            files.message = files_clipboard_paste(&files, transfer_canceled);
+            redraw(&windows[WINDOW_FILES].area);
         } else if (key->character == '\t') {
             show_window(stacking[0]);
         } else if (key->character == 23 && top >= WINDOW_DOCUMENT) {
@@ -2723,6 +2799,152 @@ static uint16_t file_row_at_pointer(const struct video_rect *area) {
     return files.count;
 }
 
+/** @brief One target compatible with the currently captured file. */
+enum drop_site { DROP_NONE, DROP_DIRECTORY, DROP_APPLICATION };
+
+/**
+ * @brief Find the accepting site under the pointer using the captured source's file format.
+ * @param[out] index Destination file row or document registration index.
+ * @return Directory, application or no accepting site.
+ */
+static enum drop_site drop_site(unsigned *index) {
+    int16_t id = window_at_pointer();
+    static const struct clipboard_acceptance accept = {CLIPBOARD_FILES, CLIPBOARD_COPY};
+    if (id == WINDOW_FILES) {
+        unsigned row = file_row_at_pointer(&windows[id].area);
+        if (row < files.count && row != capture.source && S_ISDIR(files.entries[row].mode)) {
+            *index = row;
+            return DROP_DIRECTORY;
+        }
+    } else if (id >= WINDOW_DOCUMENT && !document_waiting() &&
+               clipboard_negotiate(CLIPBOARD_FILES, CLIPBOARD_COPY, &accept, 1)) {
+        const struct document_view *view = document_window(id - WINDOW_DOCUMENT);
+        if (!view->dirty) {
+            for (unsigned i = 0; i < applications.count; ++i)
+                if (document_same_app(&view->app, &applications.apps[i])) {
+                    *index = i;
+                    return DROP_APPLICATION;
+                }
+        }
+    }
+    return DROP_NONE;
+}
+
+/**
+ * @brief Revalidate and deliver the captured file without changing the shared clipboard.
+ * @param[in] site Target type under the released pointer.
+ * @param[in] index Destination row or registration.
+ */
+static void deliver_drop(enum drop_site site, unsigned index) {
+    const char *name = files.entries[capture.source].name;
+    struct stat current;
+    if (site == DROP_NONE) {
+        files.message = "Drop rejected.";
+    } else if (lstat(name, &current) < 0 || !desktop_entry_matches(&capture.identity, &current) ||
+               capture.identity.st_size != current.st_size ||
+               capture.identity.st_mtime != current.st_mtime) {
+        files.message = "The dragged entry changed.";
+    } else if (site == DROP_DIRECTORY) {
+        const char *destination = files.entries[index].name;
+        struct stat folder;
+        int changed;
+        if (lstat(destination, &folder) < 0 || !S_ISDIR(folder.st_mode)) {
+            files.message = "Drop rejected.";
+        } else {
+            files.message = "Copying. Press Esc to cancel.";
+            redraw(&windows[WINDOW_FILES].area);
+            const char *error = desktop_transfer(files.path, name, &current, destination, 0,
+                                                 &changed, transfer_canceled);
+            desktop_files_refresh(&files);
+            files.message = error ? error : "File copied.";
+        }
+    } else {
+        unsigned prefix = strlen(files.path);
+        memcpy(selected_document, files.path, prefix + 1u);
+        if (desktop_path_append(selected_document, prefix, name) == 0)
+            launch_document(&applications.apps[index], selected_document, &current);
+        else
+            files.message = "The document path is too long.";
+    }
+    redraw(&windows[WINDOW_FILES].area);
+}
+
+/**
+ * @brief Route the pointer to the captured document, clamping it to visible text.
+ * @param[in] id Document window receiving the selection.
+ * @param[in] extend Nonzero when continuing the selection.
+ */
+static void point_document(unsigned id, int extend) {
+    const struct video_rect *area = &windows[id].area;
+    unsigned columns = document_columns(area), rows = document_rows(area);
+    int x = pointer.x - area->x - DOCUMENT_TEXT_X, y = pointer.y - area->y - DOCUMENT_TEXT_Y;
+    unsigned row = clamp(y, 0, rows * LINE_HEIGHT - 1u) / LINE_HEIGHT;
+    unsigned column = clamp(x, 0, columns * FONT_CELL) / FONT_CELL;
+    if (document_window_point(id - WINDOW_DOCUMENT, row, column, columns, extend))
+        redraw(area);
+}
+
+/** @brief Cancel the captured gesture and suppress its eventual primary-button release. */
+static void cancel_capture(void) {
+    if (capture.mode == CAPTURE_RELEASE)
+        return;
+    struct video_rect old = cursor_bounds();
+    if (capture.mode == CAPTURE_TEXT) {
+        document_cancel_selection(capture.source - WINDOW_DOCUMENT);
+        redraw(&windows[capture.source].area);
+    } else if (capture.mode == CAPTURE_DROP) {
+        files.message = "Drag canceled.";
+        redraw(&windows[WINDOW_FILES].area);
+    }
+    capture.mode = CAPTURE_RELEASE;
+    redraw(&old);
+}
+
+/**
+ * @brief Advance a captured selection or file drag regardless of pointer location.
+ * @param[in] moved Nonzero when the pointer moved in this report.
+ */
+static void track_capture(int moved) {
+    int down = pointer.buttons & VIDEO_BUTTON_LEFT;
+    if (capture.mode == CAPTURE_TEXT && moved)
+        point_document(capture.source, 1);
+    if (capture.mode == CAPTURE_ENTRY && down && moved) {
+        int dx = pointer.x - capture.x, dy = pointer.y - capture.y;
+        if (dx < -4 || dx > 4 || dy < -4 || dy > 4) {
+            const char *name = files.entries[capture.source].name;
+            pointer.click_ready = 0;
+            if (lstat(name, &capture.identity) < 0) {
+                files.message = "The dragged entry is gone.";
+                redraw(&windows[WINDOW_FILES].area);
+                capture.mode = CAPTURE_RELEASE;
+            } else {
+                if (files.message) {
+                    files.message = 0;
+                    redraw(&windows[WINDOW_FILES].area);
+                }
+                applications.count = 0;
+                if (S_ISREG(capture.identity.st_mode))
+                    document_catalog_load(&applications, name);
+                capture.mode = CAPTURE_DROP;
+            }
+        }
+    }
+    if (capture.mode == CAPTURE_DROP) {
+        unsigned index = 0;
+        enum drop_site site = drop_site(&index);
+        if (down) {
+            capture.allowed = site != DROP_NONE;
+        } else {
+            struct video_rect old = cursor_bounds();
+            capture.mode = CAPTURE_NONE;
+            redraw(&old);
+            deliver_drop(site, index);
+        }
+    }
+    if (!down)
+        capture.mode = CAPTURE_NONE;
+}
+
 /** @brief Toggle a mark with the secondary pointer button over a Files entry. */
 static void mark_at_pointer(void) {
     if (dialog_area.width || popup.kind != MENU_NONE || window_at_pointer() != WINDOW_FILES)
@@ -2743,17 +2965,18 @@ static void click_file_dialog(void) {
         struct video_rect hit = dialog_control(control);
         hit.x += dialog_area.x;
         hit.y += dialog_area.y;
-        if (!file_dialog_enabled(&dialog, control) || !pointer_inside(&hit))
+        if (!file_dialog_enabled(&overlay.dialog, control) || !pointer_inside(&hit))
             continue;
         if (control == FILE_FIELD) {
             int16_t inset = pointer.x - hit.x - 4;
-            int16_t cell = field_first(&hit, &dialog.field) + (inset + FONT_CELL / 2) / FONT_CELL;
-            dialog.field.cursor = clamp(cell, 0, dialog.field.length);
-            dialog.field.selected = 0;
-            dialog.focus = FILE_FIELD;
+            int16_t cell =
+                field_first(&hit, &overlay.dialog.field) + (inset + FONT_CELL / 2) / FONT_CELL;
+            overlay.dialog.field.cursor = clamp(cell, 0, overlay.dialog.field.length);
+            overlay.dialog.field.selected = 0;
+            overlay.dialog.focus = FILE_FIELD;
             redraw(&dialog_area);
         } else {
-            update_file_dialog(file_dialog_press(&dialog, &files, control));
+            update_file_dialog(file_dialog_press(&overlay.dialog, &files, control));
         }
         return;
     }
@@ -2861,10 +3084,9 @@ static void click_pointer(uint16_t tick) {
     if (id >= WINDOW_DOCUMENT && x >= DOCUMENT_TEXT_X && x < area->width - DOCUMENT_TEXT_X &&
         y >= DOCUMENT_TEXT_Y &&
         (unsigned)(y - DOCUMENT_TEXT_Y) / LINE_HEIGHT < document_rows(area)) {
-        unsigned row = (y - DOCUMENT_TEXT_Y) / LINE_HEIGHT;
-        unsigned column = (x - DOCUMENT_TEXT_X) / FONT_CELL;
-        if (document_window_point(id - WINDOW_DOCUMENT, row, column, document_columns(area)))
-            redraw(area);
+        point_document(id, 0);
+        capture.mode = CAPTURE_TEXT;
+        capture.source = id;
         return;
     }
     if (id != WINDOW_FILES || click_file_controls(area, x, y)) {
@@ -2884,6 +3106,12 @@ static void click_pointer(uint16_t tick) {
     }
     if (previous != row)
         redraw_selection(area, previous, row);
+    if (!files.trash) {
+        capture.mode = CAPTURE_ENTRY;
+        capture.source = row;
+        capture.x = pointer.x;
+        capture.y = pointer.y;
+    }
 }
 
 /**
@@ -2924,7 +3152,9 @@ static void move_pointer(const struct video_pointer *event, uint16_t tick) {
         }
     }
     pointer.buttons = event->buttons;
-    if (placement.mode == PLACEMENT_IDLE) {
+    if (capture.mode != CAPTURE_NONE) {
+        track_capture(moved);
+    } else if (placement.mode == PLACEMENT_IDLE) {
         if (pressed & VIDEO_BUTTON_LEFT)
             click_pointer(tick);
         else if (pressed & VIDEO_BUTTON_RIGHT)

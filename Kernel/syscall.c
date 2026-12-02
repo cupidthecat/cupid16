@@ -8,6 +8,7 @@
 #include "../LibC/include/fcntl.h"
 #include "../LibC/include/sys/event_timer.h"
 #include "../LibC/include/sys/mount.h"
+#include "Clipboard/clipboard.h"
 #include "Input/Mouse/mouse.h"
 #include "Resources/cache.h"
 #include "exec.h"
@@ -50,7 +51,7 @@
  * @brief The descriptor is closed or lacks the required access.
  */
 #define EBADF 9
-/** @brief The destination changed since it was opened. */
+/** @brief An expected file or clipboard snapshot changed. */
 #define EAGAIN 11
 /**
  * @brief The requested memory cannot be allocated.
@@ -1992,6 +1993,20 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     }
     case 285:
         return move_or_link(bx, cx, ds, NAME_RENAME_CURRENT, dx);
+    case 286: {
+        struct clipboard_item item;
+        if (!bx || !user_range(ds, bx, sizeof item))
+            return -EFAULT;
+        exec_copy_from(&item, ds, bx, sizeof item);
+        if (item.bytes && (!cx || !user_range(ds, cx, item.bytes)))
+            return -EFAULT;
+        return clipboard_store(&item, ds, cx);
+    }
+    case 287:
+        if (!bx || !user_range(ds, bx, sizeof(struct clipboard_item)) ||
+            (dx && (!cx || !user_range(ds, cx, dx))))
+            return -EFAULT;
+        return clipboard_fetch(ds, bx, cx, dx);
     default:
         break;
     }

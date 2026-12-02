@@ -21,6 +21,7 @@ struct document_view {
     struct stat identity;                 ///< Last version read or saved.
     char content[DOCUMENT_CONTENT_BYTES]; ///< Display text, with LF row separators.
     unsigned length, cursor, first_row;   ///< Text length, insertion offset and scroll row.
+    unsigned anchor;                      ///< Fixed end of the highlighted selection.
     uint16_t flags;                       ///< Document format capabilities.
     uint8_t dirty;                        ///< Edits awaiting a successful save.
     const char *notice;                   ///< Message displayed in this window's footer.
@@ -86,6 +87,14 @@ unsigned document_line(const struct document_view *view, unsigned start, unsigne
 unsigned document_caret(const struct document_view *view, unsigned columns, unsigned *column);
 
 /**
+ * @brief Find the ordered endpoints of a document selection.
+ * @param[in] view Open document.
+ * @param[out] first First byte in the selection.
+ * @param[out] last First byte after the selection.
+ */
+void document_selection(const struct document_view *view, unsigned *first, unsigned *last);
+
+/**
  * @brief Handle one editing or scroll key.
  * @param[in] slot Focused document window.
  * @param[in] key BIOS key delivered by the desktop.
@@ -98,13 +107,21 @@ int document_window_key(unsigned slot, const struct video_key *key, unsigned col
                         uint16_t now);
 
 /**
- * @brief Place an editable document's insertion point within a visible row.
+ * @brief Place a document's insertion point or extend a captured text selection.
  * @param[in] slot Focused document window.
  * @param[in] row Zero-based row in the visible area.
  * @param[in] column Zero-based character column, clamped to the row's end.
  * @param[in] columns Characters on a wrapped row.
+ * @param[in] extend Nonzero to keep the original selection anchor.
  * @return Nonzero if the caret moved.
  */
-int document_window_point(unsigned slot, unsigned row, unsigned column, unsigned columns);
+int document_window_point(unsigned slot, unsigned row, unsigned column, unsigned columns,
+                          int extend);
+
+/**
+ * @brief Cancel a pointer selection and return its caret to the press position.
+ * @param[in] slot Captured document window.
+ */
+void document_cancel_selection(unsigned slot);
 
 #endif

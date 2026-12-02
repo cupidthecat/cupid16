@@ -7,6 +7,7 @@
 #include "session.h"
 
 #include <string.h>
+#include <sys/clipboard.h>
 
 static struct document_view documents[DESKTOP_DOCUMENT_WINDOWS];
 
@@ -163,6 +164,7 @@ const char *document_update_windows(uint16_t now, unsigned *changed, int *raise)
         view->flags = answer->reply.flags;
         view->length = answer->reply.data_bytes;
         view->cursor = 0;
+        view->anchor = 0;
         view->first_row = 0;
         view->notice = 0;
         memcpy(view->content, answer->content, view->length);
@@ -232,15 +234,21 @@ unsigned document_caret(const struct document_view *view, unsigned columns, unsi
     }
 }
 
+void document_selection(const struct document_view *view, unsigned *first, unsigned *last) {
+    *first = view->cursor < view->anchor ? view->cursor : view->anchor;
+    *last = view->cursor > view->anchor ? view->cursor : view->anchor;
+}
+
 /**
  * @brief Move to a wrapped row and column when that row exists.
  * @param[in,out] view Editor whose insertion point changes.
  * @param[in] row Zero-based visual row.
  * @param[in] column Preferred column in that row.
  * @param[in] columns Characters per wrapped row.
+ * @param[in] past_end Nonzero to move to EOF when that row does not exist.
  */
-static void move_caret(struct document_view *view, unsigned row, unsigned column,
-                       unsigned columns) {
+static void move_caret(struct document_view *view, unsigned row, unsigned column, unsigned columns,
+                       int past_end) {
     unsigned offset = 0;
     unsigned end;
     while (row-- && offset <= view->length)
@@ -248,16 +256,102 @@ static void move_caret(struct document_view *view, unsigned row, unsigned column
     if (offset <= view->length) {
         document_line(view, offset, columns, &end);
         view->cursor = column > end - offset ? end : offset + column;
-    }
+    } else if (past_end)
+        view->cursor = view->length;
 }
 
-int document_window_point(unsigned slot, unsigned row, unsigned column, unsigned columns) {
+int document_window_point(unsigned slot, unsigned row, unsigned column, unsigned columns,
+                          int extend) {
     struct document_view *view = &documents[slot];
-    if (!(view->flags & DOCUMENT_EDITABLE) || (document_waiting() && pending.slot == slot))
+    if (document_waiting() && pending.slot == slot)
         return 0;
-    unsigned previous = view->cursor;
-    move_caret(view, view->first_row + row, column, columns);
-    return previous != view->cursor;
+    unsigned previous = view->cursor, anchor = view->anchor;
+    move_caret(view, view->first_row + row, column, columns, 1);
+    if (!extend)
+        view->anchor = view->cursor;
+    return previous != view->cursor || anchor != view->anchor;
+}
+
+void document_cancel_selection(unsigned slot) {
+    struct document_view *view = &documents[slot];
+    view->cursor = view->anchor;
+}
+
+/**
+ * @brief Replace one span and leave the caret just after the inserted bytes.
+ * @param[in,out] view Editable document.
+ * @param[in] first First old byte to replace.
+ * @param[in] last First old byte to keep after the replacement.
+ * @param[in] text Insertion source, separate from the document buffer.
+ * @param[in] bytes Insertion length, or zero for deletion.
+ */
+static void replace_text(struct document_view *view, unsigned first, unsigned last,
+                         const char *text, unsigned bytes) {
+    unsigned next = first + bytes;
+    if (next > last) {
+        for (unsigned end = view->length; end > last; --end)
+            view->content[end - 1u + next - last] = view->content[end - 1u];
+    } else {
+        for (unsigned i = last; i < view->length; ++i)
+            view->content[next + i - last] = view->content[i];
+    }
+    if (bytes)
+        memcpy(view->content + first, text, bytes);
+    view->length = view->length - (last - first) + bytes;
+    view->cursor = view->anchor = next;
+    view->dirty = 1;
+    view->notice = 0;
+}
+
+/**
+ * @brief Copy selected text and cut it only after publishing the clipboard snapshot.
+ * @param[in,out] view Document owning the selection.
+ * @param[in] cut Nonzero to remove the selected text.
+ */
+static void copy_text(struct document_view *view, int cut) {
+    unsigned first, last;
+    document_selection(view, &first, &last);
+    if (first == last) {
+        view->notice = "Select text first.";
+        return;
+    }
+    const struct clipboard_item item = {CLIPBOARD_TEXT, last - first, 0};
+    if (clipboard_write(&item, view->content + first) < 0) {
+        view->notice = "Cannot write the clipboard.";
+        return;
+    }
+    if (cut)
+        replace_text(view, first, last, 0, 0);
+    view->notice = cut ? "Text cut." : "Text copied.";
+}
+
+/**
+ * @brief Paste one snapshot of compatible text into the current selection.
+ * @param[in,out] view Editable document.
+ */
+static void paste_text(struct document_view *view) {
+    char text[DOCUMENT_CONTENT_BYTES];
+    struct clipboard_item item;
+    int bytes = clipboard_read(&item, text, sizeof text);
+    if (bytes <= 0 || item.format != CLIPBOARD_TEXT) {
+        view->notice = bytes < 0 ? "Cannot read the clipboard." : "Choose text to paste.";
+        return;
+    }
+    unsigned first, last;
+    document_selection(view, &first, &last);
+    if ((unsigned)bytes > sizeof view->content - (view->length - (last - first))) {
+        view->notice = "This document has reached the editor limit.";
+        return;
+    }
+    for (int i = 0; i < bytes; ++i) {
+        unsigned ch = (uint8_t)text[i];
+        if (ch != '\t' && ch != '\n' && (ch < 32 || ch > 126)) {
+            view->notice = "Clipboard text uses unsupported characters.";
+            return;
+        }
+    }
+    replace_text(view, first, last, text, bytes);
+    view->notice = "Text pasted.";
 }
 
 /**
@@ -285,7 +379,20 @@ int document_window_key(unsigned slot, const struct video_key *key, unsigned col
     unsigned character = key->character;
     if (document_waiting() && pending.slot == slot)
         return 0;
+    if (character == 1) {
+        view->anchor = 0;
+        view->cursor = view->length;
+        return 1;
+    }
+    if (character == 3) {
+        copy_text(view, 0);
+        return 1;
+    }
     if (!(view->flags & DOCUMENT_EDITABLE)) {
+        if (character == 22 || character == 24) {
+            view->notice = "This document is read-only.";
+            return 1;
+        }
         if (!character && key->scan == 0x48 && view->first_row) {
             --view->first_row;
         } else if (!character && key->scan == 0x50) {
@@ -306,45 +413,47 @@ int document_window_key(unsigned slot, const struct video_key *key, unsigned col
             request_save(view, slot, now);
         return 1;
     }
-    if (character == 8 || (!character && key->scan == 0x53)) {
-        unsigned at = view->cursor;
-        if (character) {
-            if (!at)
+    unsigned first, last;
+    document_selection(view, &first, &last);
+    if (character == 24) {
+        copy_text(view, 1);
+    } else if (character == 22) {
+        paste_text(view);
+    } else if (character == 8 || (!character && key->scan == 0x53)) {
+        if (first == last) {
+            if (character && first)
+                --first;
+            else if (!character && last < view->length)
+                ++last;
+            else
                 return 0;
-            --at;
         }
-        if (at == view->length)
-            return 0;
-        for (unsigned i = at; i + 1u < view->length; ++i)
-            view->content[i] = view->content[i + 1u];
-        view->cursor = at;
-        --view->length;
-        view->dirty = 1;
-        view->notice = 0;
+        replace_text(view, first, last, 0, 0);
     } else if (character == '\r' || (character >= 32u && character <= 126u)) {
-        if (view->length == sizeof view->content) {
+        if (first == last && view->length == sizeof view->content) {
             view->notice = "This document has reached the editor limit.";
             return 1;
         }
-        for (unsigned i = view->length; i > view->cursor; --i)
-            view->content[i] = view->content[i - 1u];
-        view->content[view->cursor++] = character == '\r' ? '\n' : character;
-        ++view->length;
-        view->dirty = 1;
-        view->notice = 0;
+        char byte = character == '\r' ? '\n' : character;
+        replace_text(view, first, last, &byte, 1);
     } else if (!character) {
-        if (key->scan == 0x4b && view->cursor)
+        if (key->scan == 0x4b && first != last)
+            view->cursor = first;
+        else if (key->scan == 0x4d && first != last)
+            view->cursor = last;
+        else if (key->scan == 0x4b && view->cursor)
             --view->cursor;
         else if (key->scan == 0x4d && view->cursor < view->length)
             ++view->cursor;
         else if (key->scan == 0x48 && row)
-            move_caret(view, row - 1u, column, columns);
+            move_caret(view, row - 1u, column, columns, 0);
         else if (key->scan == 0x50)
-            move_caret(view, row + 1u, column, columns);
+            move_caret(view, row + 1u, column, columns, 0);
         else if (key->scan == 0x47 || key->scan == 0x4f)
-            move_caret(view, row, key->scan == 0x47 ? 0 : columns, columns);
+            move_caret(view, row, key->scan == 0x47 ? 0 : columns, columns, 0);
         else
             return 0;
+        view->anchor = view->cursor;
     } else {
         return 0;
     }
