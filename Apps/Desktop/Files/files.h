@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #define DESKTOP_DIRECTORY_ROWS 12u
+#define DESKTOP_MARK_LIMIT 32u
 #define DESKTOP_PREVIEW_BYTES 1024u
 
 /** @brief Display modes in the folder's Display menu. */
@@ -34,10 +35,18 @@ struct desktop_file_entry {
     time_t modified;                  ///< UTC modification time.
 };
 
+/** @brief An entry marked for a later operation in the same directory. */
+struct desktop_file_mark {
+    char name[CUPID16_NAME_MAX + 1u]; ///< Name before sorting or paging.
+    struct stat info;                 ///< Identity when the entry was marked.
+};
+
 /** @brief File browser state in the desktop process's working directory. */
 struct desktop_files {
     char path[CUPID16_PATH_MAX + 1u];                          ///< Absolute working directory.
     struct desktop_file_entry entries[DESKTOP_DIRECTORY_ROWS]; ///< Current page.
+    struct desktop_file_mark marks[DESKTOP_MARK_LIMIT];        ///< Entries independent of the page.
+    uint16_t marked_count;                                     ///< Number of populated marks.
     enum desktop_file_view view;         ///< Display mode shared across folders.
     enum desktop_file_order order;       ///< Sort order shared across folders.
     uint32_t page;                       ///< Number of visible names before this page.
@@ -100,16 +109,40 @@ const char *desktop_files_create_folder(struct desktop_files *files, const char 
  */
 const char *desktop_files_rename(struct desktop_files *files, const char *name);
 /**
- * @brief Remove a confirmed entry and reload the folder after success.
+ * @brief Remove a confirmed entry in the current directory.
  *
- * @param[in,out] files Browser showing the confirmed entry's parent directory.
  * @param[in] name Single child name shown in the confirmation.
  * @param[in] expected Metadata read from the entry when confirmation opened.
  * @return Null on success, otherwise a borrowed error message.
  */
-const char *desktop_files_remove(struct desktop_files *files, const char *name,
-                                 const struct stat *expected);
-/** @brief Reload the current folder after an operation changes its entries. */
+const char *desktop_files_remove(const char *name, const struct stat *expected);
+
+/**
+ * @brief Compare entry identities without following symbolic links.
+ * @param[in] a First metadata snapshot.
+ * @param[in] b Second metadata snapshot.
+ * @return Nonzero if the device, inode and type match.
+ */
+int desktop_entry_matches(const struct stat *a, const struct stat *b);
+
+/**
+ * @brief Check whether a name belongs to the current selection.
+ * @param[in] files Open folder listing.
+ * @param[in] name Entry name in that folder.
+ * @return Nonzero if the entry is marked.
+ */
+int desktop_files_marked(const struct desktop_files *files, const char *name);
+
+/**
+ * @brief Mark or unmark one visible entry.
+ * @param[in,out] files Selection and status line to update.
+ * @param[in] row Row index on the current page.
+ */
+void desktop_files_toggle_mark(struct desktop_files *files, unsigned row);
+/**
+ * @brief Reload the current folder after an operation changes its entries.
+ * @param[in,out] files Folder listing to refresh.
+ */
 void desktop_files_refresh(struct desktop_files *files);
 /** @brief Navigate to the selected directory or return one with a file preview. */
 int desktop_files_open(struct desktop_files *files);

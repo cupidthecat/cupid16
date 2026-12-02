@@ -29,11 +29,12 @@ enum file_control {
 
 /** @brief Repaint required after dialog input. */
 enum dialog_result {
-    DIALOG_IDLE,    ///< Ignore the event.
-    DIALOG_REPAINT, ///< The dialog contents changed.
-    DIALOG_CLOSE,   ///< Expose the previously covered windows.
-    DIALOG_REFRESH, ///< Close and draw the updated folder listing.
-    DIALOG_TRANSFER ///< Draw transfer status and begin the operation.
+    DIALOG_IDLE,     ///< Ignore the event.
+    DIALOG_REPAINT,  ///< The dialog contents changed.
+    DIALOG_CLOSE,    ///< Expose the previously covered windows.
+    DIALOG_REFRESH,  ///< Close and draw the updated folder listing.
+    DIALOG_TRANSFER, ///< Draw transfer status and begin the operation.
+    DIALOG_PARTIAL   ///< Paint the updated listing behind a stopped operation.
 };
 
 /** @brief State retained while the parent listing is behind a modal dialog. */
@@ -41,6 +42,9 @@ struct file_dialog {
     struct desktop_text_field field;         ///< Editor for Create Folder and Rename.
     char name[CUPID16_NAME_MAX + 1u];        ///< Editable text or the inspected entry name.
     char destination[CUPID16_PATH_MAX + 1u]; ///< Directory path for Copy or Move.
+    unsigned batch;                          ///< Initial count when operating on marks.
+    unsigned completed;                      ///< Count committed before a partial failure.
+    int stopped;                             ///< Nonzero when the batch stopped at name.
     int source_valid;                        ///< Nonzero when the source identity was captured.
     const char *original;                    ///< Borrowed name in the listing while Rename is open.
     struct stat info;        ///< Metadata of the entry itself, including symbolic links.
@@ -86,15 +90,19 @@ enum dialog_result file_dialog_press(struct file_dialog *dialog, struct desktop_
  */
 enum dialog_result file_dialog_key(struct file_dialog *dialog, struct desktop_files *files,
                                    const struct video_key *key);
-/** @brief Return nonzero for a copy or move dialog. */
+/**
+ * @brief Identify dialogs that accept a destination folder.
+ * @param[in] dialog Open dialog.
+ * @return Nonzero for Copy To or Move To.
+ */
 int file_dialog_is_transfer(const struct file_dialog *dialog);
 
 /**
- * @brief Apply a submitted transfer and reload Files when it succeeds.
+ * @brief Apply a transfer or batch deletion and reload Files after changes.
  * @param[in,out] dialog Open transfer dialog.
  * @param[in,out] files Parent listing.
  * @param[in] canceled Callback checked during a staged copy.
- * @return DIALOG_REFRESH on success or DIALOG_REPAINT with an error.
+ * @return Repaint request with the error left visible if the operation stopped.
  */
 enum dialog_result file_dialog_transfer(struct file_dialog *dialog, struct desktop_files *files,
                                         int (*canceled)(void));
