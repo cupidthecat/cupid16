@@ -534,7 +534,8 @@ static void check_directory_changes(void)
     struct minix_inode parent, child, reused;
     struct vfs_dirent entry;
     uint32_t position = 0;
-    uint16_t cwd = 0, old_links, descriptor;
+    vfs_ino_t cwd = 0;
+    uint16_t old_links, descriptor;
 
     copy_fixture();
     open_writable();
@@ -764,7 +765,8 @@ static void check_hard_link(void) {
     struct vfs_table table = {0};
     struct vfs_metadata original, linked;
     struct minix_inode inode;
-    uint16_t fd, cwd = 0;
+    vfs_ino_t cwd = 0;
+    uint16_t fd;
 
     disk = fixture;
     assert(minix_mount(&volume, 2880, 0, read_sector, 0) == MINIX_OK);
@@ -911,7 +913,8 @@ static void check_symbolic_links(void) {
     struct minix_inode inode;
     const uint8_t *target;
     char long_target[1025];
-    uint16_t count, fd, cwd = 0;
+    vfs_ino_t cwd = 0;
+    uint16_t count, fd;
     unsigned before;
 
     copy_fixture();
@@ -1109,7 +1112,8 @@ static void check_directory_renames(void) {
     struct vfs_table table = {0};
     struct minix_inode old_parent, new_parent, moved;
     struct vfs_metadata current;
-    uint16_t cwd = 0, directory, old_links, target_links;
+    vfs_ino_t cwd = 0;
+    uint16_t directory, old_links, target_links;
     unsigned before;
     char path[40];
 

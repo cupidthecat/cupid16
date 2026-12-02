@@ -807,7 +807,7 @@ static int16_t change_dir(uint16_t offset, uint16_t segment)
  * @param[in] inode Directory inode, or zero to check all references to the volume.
  * @return Nonzero while there is a working directory, descriptor or child mount reference.
  */
-static int directory_busy(const struct vfs_table *mount, uint16_t inode) {
+static int directory_busy(const struct vfs_table *mount, vfs_ino_t inode) {
     unsigned table;
     uint16_t volume = mount_number(mount);
 
@@ -1009,10 +1009,22 @@ static int16_t return_metadata(uint16_t segment, uint16_t pointer, uint16_t volu
     uint16_t low_time = (uint16_t)metadata->modified;
     uint16_t high_time = (uint16_t)(metadata->modified >> 16);
     uint16_t record[] = {
-        volume, metadata->inode, 0, metadata->mode, metadata->links,
-        metadata->uid, metadata->gid, metadata->device,
-        (uint16_t)metadata->size, (uint16_t)(metadata->size >> 16),
-        low_time, high_time, low_time, high_time, low_time, high_time,
+        volume,
+        (uint16_t)metadata->inode,
+        (uint16_t)(metadata->inode >> 16),
+        metadata->mode,
+        metadata->links,
+        metadata->uid,
+        metadata->gid,
+        metadata->device,
+        (uint16_t)metadata->size,
+        (uint16_t)(metadata->size >> 16),
+        low_time,
+        high_time,
+        low_time,
+        high_time,
+        low_time,
+        high_time,
     };
 
     _Static_assert(sizeof record == STAT_BYTES, "Invalid stat record size");
@@ -1162,7 +1174,7 @@ static int16_t read_directory(const struct app_descriptor *file, uint16_t pointe
         uint32_t inode;
         uint32_t offset;
         uint16_t length;
-        char name[VFS_NAME_MAX + 1u];
+        char name[VFS_PATH_MAX + 1u];
     } record;
     struct vfs_dirent entry;
     uint16_t length;
@@ -1171,7 +1183,7 @@ static int16_t read_directory(const struct app_descriptor *file, uint16_t pointe
     if (file->kind != FD_FILE) {
         return -ENOTDIR;
     }
-    if (pointer == 0 || !user_range(segment, pointer, 12u + name_limit)) {
+    if (pointer == 0 || !user_range(segment, pointer, 11u + name_limit)) {
         return -EFAULT;
     }
     status = mount_ready(file_volume(file));
@@ -1183,9 +1195,21 @@ static int16_t read_directory(const struct app_descriptor *file, uint16_t pointe
     }
     record.inode = entry.inode;
     record.offset = entry.offset;
-    for (length = 0; length < name_limit && entry.name[length] != 0; ++length) {
-        record.name[length] = entry.name[length];
+    const char *name = entry.full_name ? entry.full_name : entry.name;
+    for (length = 0; length < name_limit && name[length]; ++length) {
     }
+    if (name[length] && entry.alias) {
+        name = entry.alias;
+        for (length = 0; length < name_limit && name[length]; ++length) {
+        }
+    }
+    if (name[length] && entry.legacy_name) {
+        name = entry.legacy_name;
+        for (length = 0; length < name_limit && name[length]; ++length) {
+        }
+    }
+    for (unsigned index = 0; index < length; ++index)
+        record.name[index] = name[index];
     record.name[length] = 0;
     record.length = length;
     exec_copy_to(segment, pointer, &record, 11u + length);
@@ -1852,7 +1876,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
     default:
         break;
     }
-    if (number != 3 && number != 4 && number != 6 && number != 19 && number != 64 && number != 257) {
+    if (number != 3 && number != 4 && number != 6 && number != 19 && number != 64 &&
+        number != 257 && number != 277) {
         return -ENOSYS;
     }
     file = find_file(bx);
@@ -1868,6 +1893,8 @@ int16_t exec_syscall(uint16_t number, uint16_t bx, uint16_t cx, uint16_t dx, uin
         return read_directory(file, cx, ds, 26);
     case 257:
         return read_directory(file, cx, ds, VFS_NAME_MAX);
+    case 277:
+        return read_directory(file, cx, ds, VFS_PATH_MAX);
     case 6:
         status = close_file(file);
         return status == VFS_OK ? 0 : vfs_error(status);

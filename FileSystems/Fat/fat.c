@@ -4,16 +4,6 @@
  */
 #include "fat_internal.h"
 
-/** @brief Cursor through the fixed root or one subdirectory cluster chain. */
-struct fat_cursor {
-    uint32_t sector;
-    uint32_t cluster;
-    uint32_t clusters_left;
-    uint16_t remaining;
-    uint16_t offset;
-    uint8_t sector_in_cluster;
-};
-
 /** @brief Decode the little-endian word at bytes. */
 static uint16_t le16(const uint8_t *bytes) {
     return (uint16_t)bytes[0] | (uint16_t)bytes[1] << 8;
@@ -33,9 +23,41 @@ static uint32_t shift_right(uint32_t value, uint8_t bits) {
 
 /** @brief Read one volume-relative sector after checking the declared range. */
 enum fat_status fat_read_sector(struct fat_volume *volume, uint32_t sector, uint8_t *bytes) {
+    if (bytes == volume->bytes)
+        volume->cached_data = UINT32_MAX;
     if (sector >= volume->sectors)
         return FAT_CORRUPT;
-    return volume->read(volume->context, volume->first + sector, bytes) ? FAT_IO : FAT_OK;
+    if (volume->read(volume->context, volume->first + sector, bytes))
+        return FAT_IO;
+    if (bytes == volume->bytes)
+        volume->cached_data = sector;
+    return FAT_OK;
+}
+
+/**
+ * @brief Make the requested sector available in the data buffer.
+ * @param[in,out] volume Mounted volume and cached data sector.
+ * @param[in] sector Volume-relative sector number.
+ * @return FAT_OK or a media or sector bounds error.
+ */
+static enum fat_status data_sector(struct fat_volume *volume, uint32_t sector) {
+    if (sector != UINT32_MAX && sector == volume->cached_data)
+        return FAT_OK;
+    return fat_read_sector(volume, sector, volume->bytes);
+}
+
+int fat_partition_type(uint8_t type) {
+    switch (type) {
+        case 0x01:
+        case 0x04:
+        case 0x06:
+        case 0x0b:
+        case 0x0c:
+        case 0x0e:
+            return 1;
+        default:
+            return 0;
+    }
 }
 
 /**
@@ -55,17 +77,8 @@ static enum fat_status mount_partition(struct fat_volume *volume, uint8_t slot) 
     if (le16(volume->bytes + 510) != 0xaa55u)
         return FAT_CORRUPT;
     entry = volume->bytes + 446 + (slot - 1u) * 16u;
-    switch (entry[4]) {
-        case 0x01:
-        case 0x04:
-        case 0x06:
-        case 0x0b:
-        case 0x0c:
-        case 0x0e:
-            break;
-        default:
-            return FAT_UNSUPPORTED;
-    }
+    if (!fat_partition_type(entry[4]))
+        return FAT_UNSUPPORTED;
     start = le32(entry + 8);
     length = le32(entry + 12);
     if (!start || start >= volume->sectors || !length || length > volume->sectors - start)
@@ -202,6 +215,7 @@ enum fat_status fat_mount(struct fat_volume *volume, fat_reader read, void *cont
     volume->sectors = sectors;
     volume->overlapping = 0;
     volume->cached_table = 0;
+    volume->cached_data = UINT32_MAX;
     if (partition) {
         status = mount_partition(volume, partition);
         if (status != FAT_OK)
@@ -379,28 +393,57 @@ static enum fat_status raw_entry(struct fat_volume *volume, struct fat_cursor *c
         if (status != FAT_OK)
             return status;
     }
-    if (!cursor->offset) {
-        status = fat_read_sector(volume, cursor->sector, volume->bytes);
-        if (status != FAT_OK)
-            return status;
-    }
+    if (cursor->position > INT32_MAX - 32u)
+        return FAT_CORRUPT;
+    status = data_sector(volume, cursor->sector);
+    if (status != FAT_OK)
+        return status;
     *record = volume->bytes + cursor->offset;
     cursor->offset += 32;
+    cursor->position += 32u;
     if (!cursor->cluster)
         --cursor->remaining;
     return FAT_OK;
 }
 
 /**
- * @brief Read the next live entry, with a long name when its records validate.
- *
- * @param[in,out] volume Mounted geometry and sector buffers.
- * @param[in,out] cursor Directory position advanced past the returned record.
- * @param[out] entry Decoded entry on success.
- * @return FAT_OK, FAT_END or a media or metadata error.
+ * @brief Decode fields shared by directory scans and individual record reads.
+ * @param[in] volume Mounted geometry.
+ * @param[in] raw Live short-name record in the data buffer.
+ * @param[out] entry Metadata and decoded short alias.
  */
-static enum fat_status next_entry(struct fat_volume *volume, struct fat_cursor *cursor,
-                                  struct fat_entry *entry) {
+static void decode_entry(const struct fat_volume *volume, const uint8_t *raw,
+                         struct fat_entry *entry) {
+    entry->size = le32(raw + 28);
+    entry->cluster = le16(raw + 26);
+    if (volume->format == FAT32)
+        entry->cluster |= (uint32_t)le16(raw + 20) << 16;
+    entry->directory = (raw[11] & 0x10) != 0;
+    entry->date = le16(raw + 24);
+    entry->time = le16(raw + 22);
+    fat_decode_short_name(raw, entry->name, entry->oem_name);
+    entry->long_name[0] = 0;
+}
+
+enum fat_status fat_entry_at(struct fat_volume *volume, uint32_t sector, uint16_t offset,
+                             struct fat_entry *entry) {
+    const uint8_t *raw;
+    if (offset > FAT_SECTOR_BYTES - 32u || (offset & 31u))
+        return FAT_CORRUPT;
+    enum fat_status status = data_sector(volume, sector);
+    if (status != FAT_OK)
+        return status;
+    raw = volume->bytes + offset;
+    if (!raw[0] || raw[0] == 0xe5 || (raw[11] & 0x08))
+        return FAT_CORRUPT;
+    decode_entry(volume, raw, entry);
+    entry->sector = sector;
+    entry->offset = offset;
+    return FAT_OK;
+}
+
+enum fat_status fat_next_entry(struct fat_volume *volume, struct fat_cursor *cursor,
+                               struct fat_entry *entry) {
     const uint8_t *raw;
     struct fat_long_name long_name;
     enum fat_status status;
@@ -418,45 +461,42 @@ static enum fat_status next_entry(struct fat_volume *volume, struct fat_cursor *
             continue;
         }
 
-        entry->size = le32(raw + 28);
-        entry->cluster = le16(raw + 26);
-        if (volume->format == FAT32)
-            entry->cluster |= (uint32_t)le16(raw + 20) << 16;
-        entry->directory = (raw[11] & 0x10) != 0;
-        fat_decode_short_name(raw, entry->name);
+        decode_entry(volume, raw, entry);
+        entry->sector = cursor->sector;
+        entry->offset = cursor->offset - 32u;
         fat_decode_long_name(&long_name, raw, entry->long_name);
         return FAT_OK;
     }
     return status;
 }
 
-/**
- * @brief Initialize an iterator after validating any cluster-backed directory chain.
- *
- * @param[in,out] volume Mounted geometry and FAT cache.
- * @param[in] entry Directory to open.
- * @param[out] cursor Initialized iterator on success.
- * @return FAT_OK, FAT_NOT_DIRECTORY, or a format or media error.
- */
-static enum fat_status open_dir(struct fat_volume *volume, const struct fat_entry *entry,
-                                struct fat_cursor *cursor) {
-    enum fat_status status;
-    if (!entry->directory)
-        return FAT_NOT_DIRECTORY;
-    cursor->cluster = entry->cluster;
-    cursor->offset = 0;
-    cursor->sector_in_cluster = 0;
-    cursor->remaining = volume->root_entries;
-    if (!entry->cluster) {
+enum fat_status fat_open_directory(struct fat_volume *volume, uint32_t cluster, uint32_t position,
+                                   struct fat_cursor *cursor) {
+    uint32_t slots = position >> 5;
+    if (position & 31u)
+        return FAT_BAD_PATH;
+    *cursor = (struct fat_cursor){.cluster = cluster, .position = position};
+    if (!cluster) {
         if (volume->format == FAT32)
             return FAT_CORRUPT;
-        cursor->sector = volume->root;
-        return FAT_OK;
+        if (slots >= volume->root_entries)
+            return FAT_END;
+        cursor->remaining = volume->root_entries - (uint16_t)slots;
+        cursor->sector = volume->root + (position >> 9);
+    } else {
+        enum fat_status status =
+            chain_length(volume, cluster, volume->clusters, &cursor->clusters_left);
+        if (status != FAT_OK)
+            return status;
+        cursor->sector = fat_cluster_sector(volume, cluster);
+        for (uint32_t skip = position >> 9; skip != 0; --skip) {
+            status = advance_dir(volume, cursor);
+            if (status != FAT_OK)
+                return status;
+        }
     }
-    status = chain_length(volume, entry->cluster, volume->clusters, &cursor->clusters_left);
-    if (status == FAT_OK)
-        cursor->sector = fat_cluster_sector(volume, entry->cluster);
-    return status;
+    cursor->offset = (uint16_t)position & (FAT_SECTOR_BYTES - 1u);
+    return FAT_OK;
 }
 
 /** @brief Compare two packed names without applying display-case flags. */
@@ -472,7 +512,9 @@ enum fat_status fat_find_slot(struct fat_volume *volume, const struct fat_entry 
     struct fat_cursor cursor;
     const uint8_t *raw;
     uint32_t tail = 0;
-    enum fat_status status = open_dir(volume, directory, &cursor);
+    if (!directory->directory)
+        return FAT_NOT_DIRECTORY;
+    enum fat_status status = fat_open_directory(volume, directory->cluster, 0, &cursor);
 
     if (status != FAT_OK)
         return status;
@@ -525,24 +567,36 @@ static int dot_entry(const struct fat_entry *entry) {
 }
 
 enum fat_status fat_lookup(struct fat_volume *volume, const char *path, struct fat_entry *entry) {
-    if (*path != '/')
-        return FAT_BAD_PATH;
-    entry->cluster = volume->root_cluster;
+    return *path == '/' ? fat_lookup_at(volume, volume->root_cluster, path, entry) : FAT_BAD_PATH;
+}
+
+enum fat_status fat_lookup_at(struct fat_volume *volume, uint32_t cluster, const char *path,
+                              struct fat_entry *entry) {
+    if (!*path)
+        return FAT_NOT_FOUND;
+    if (*path == '/')
+        cluster = volume->root_cluster;
+    entry->cluster = cluster;
     entry->size = 0;
+    entry->sector = 0;
+    entry->offset = 0;
+    entry->date = 0;
+    entry->time = 0;
     entry->directory = 1;
     entry->name[0] = '/';
     entry->name[1] = 0;
+    entry->oem_name[0] = 0;
     entry->long_name[0] = 0;
-    while (*path == '/') {
+    for (;;) {
         struct fat_cursor cursor;
+        struct fat_location legacy = {0};
         const char *start;
         enum fat_status status;
 
         if (!entry->directory)
             return FAT_NOT_DIRECTORY;
-        do {
+        while (*path == '/')
             ++path;
-        } while (*path == '/');
         if (!*path)
             return FAT_OK;
         start = path;
@@ -551,19 +605,23 @@ enum fat_status fat_lookup(struct fat_volume *volume, const char *path, struct f
                 return FAT_BAD_PATH;
             ++path;
         }
-        if (path == start + 1 && *start == '.')
-            continue;
-        if (entry->cluster == volume->root_cluster && path == start + 2 && start[0] == '.' &&
-            start[1] == '.')
+        if ((path == start + 1 && *start == '.') ||
+            (entry->cluster == volume->root_cluster && path == start + 2 && start[0] == '.' &&
+             start[1] == '.'))
             continue;
 
-        status = open_dir(volume, entry, &cursor);
+        status = fat_open_directory(volume, entry->cluster, 0, &cursor);
         if (status != FAT_OK)
             return status;
-        do {
-            status = next_entry(volume, &cursor, entry);
-        } while (status == FAT_OK && !name_matches(entry->name, start, path) &&
-                 !name_matches(entry->long_name, start, path));
+        while ((status = fat_next_entry(volume, &cursor, entry)) == FAT_OK) {
+            if (name_matches(entry->name, start, path) ||
+                name_matches(entry->long_name, start, path))
+                break;
+            if (!legacy.sector && name_matches(entry->oem_name, start, path))
+                legacy = (struct fat_location){entry->sector, entry->offset};
+        }
+        if (status == FAT_END && legacy.sector)
+            status = fat_entry_at(volume, legacy.sector, legacy.offset, entry);
         if (status != FAT_OK)
             return status == FAT_END ? FAT_NOT_FOUND : status;
         if (entry->directory && !entry->cluster) {
@@ -571,19 +629,22 @@ enum fat_status fat_lookup(struct fat_volume *volume, const char *path, struct f
                 return FAT_CORRUPT;
             entry->cluster = volume->root_cluster;
         }
+        if (!*path)
+            return FAT_OK;
     }
-    return FAT_OK;
 }
 
 enum fat_status fat_list(struct fat_volume *volume, const struct fat_entry *directory,
                          fat_visitor visit, void *context) {
     struct fat_cursor cursor;
     struct fat_entry entry;
-    enum fat_status status = open_dir(volume, directory, &cursor);
+    if (!directory->directory)
+        return FAT_NOT_DIRECTORY;
+    enum fat_status status = fat_open_directory(volume, directory->cluster, 0, &cursor);
 
     if (status != FAT_OK)
         return status;
-    while ((status = next_entry(volume, &cursor, &entry)) == FAT_OK) {
+    while ((status = fat_next_entry(volume, &cursor, &entry)) == FAT_OK) {
         if (!dot_entry(&entry)) {
             status = visit(context, &entry);
             if (status != FAT_OK)
@@ -593,43 +654,69 @@ enum fat_status fat_list(struct fat_volume *volume, const struct fat_entry *dire
     return status == FAT_END ? FAT_OK : status;
 }
 
-enum fat_status fat_copy(struct fat_volume *volume, const struct fat_entry *file, fat_sink sink,
-                         void *context) {
-    uint32_t bytes = file->size, required;
-    uint32_t cluster = file->cluster, length;
+enum fat_status fat_validate_file(struct fat_volume *volume, const struct fat_entry *file) {
+    uint32_t required, length;
     enum fat_status status;
-
     if (file->directory)
         return FAT_NOT_FILE;
-    required = fat_clusters_for(volume, bytes);
+    required = fat_clusters_for(volume, file->size);
     if (required > volume->clusters)
         return FAT_CORRUPT;
-    status = chain_length(volume, cluster, required, &length);
+    status = chain_length(volume, file->cluster, required, &length);
     if (status != FAT_OK)
         return status;
-    if (length != required)
-        return FAT_CORRUPT;
+    return length == required ? FAT_OK : FAT_CORRUPT;
+}
 
-    while (bytes) {
-        uint32_t sector = fat_cluster_sector(volume, cluster);
-        uint16_t within;
-        for (within = 0; within < (1u << volume->shift) && bytes; ++within) {
-            uint16_t count = bytes < FAT_SECTOR_BYTES ? (uint16_t)bytes : FAT_SECTOR_BYTES;
-            status = fat_read_sector(volume, sector + within, volume->bytes);
-            if (status != FAT_OK)
-                return status;
-            status = sink(context, volume->bytes, count);
-            if (status != FAT_OK)
-                return status;
-            bytes -= count;
-        }
-        if (bytes) {
-            status = next_cluster(volume, cluster, &cluster);
-            if (status != FAT_OK)
-                return status;
-            if (!cluster)
-                return FAT_CORRUPT;
-        }
+enum fat_status fat_file_span(struct fat_volume *volume, struct fat_read_cursor *cursor,
+                              uint32_t cluster, uint32_t size, uint32_t position,
+                              const uint8_t **bytes, uint16_t *count) {
+    uint32_t sector = position >> 9;
+    uint32_t index = shift_right(sector, volume->shift);
+    uint16_t within = (uint16_t)position & (FAT_SECTOR_BYTES - 1u);
+    uint16_t sector_in_cluster = (uint16_t)sector & ((1u << volume->shift) - 1u);
+    enum fat_status status;
+
+    if (position >= size)
+        return FAT_END;
+    if (!data_cluster(volume, cluster))
+        return FAT_CORRUPT;
+    if (cursor->first != cluster || cursor->index > index)
+        *cursor = (struct fat_read_cursor){.first = cluster, .cluster = cluster};
+    while (cursor->index < index) {
+        uint32_t next;
+        status = next_cluster(volume, cursor->cluster, &next);
+        if (status != FAT_OK)
+            return status;
+        if (!next)
+            return FAT_CORRUPT;
+        cursor->cluster = next;
+        ++cursor->index;
     }
+    status = data_sector(volume, fat_cluster_sector(volume, cursor->cluster) + sector_in_cluster);
+    if (status != FAT_OK)
+        return status;
+    *bytes = volume->bytes + within;
+    *count = FAT_SECTOR_BYTES - within;
+    if (*count > size - position)
+        *count = (uint16_t)(size - position);
     return FAT_OK;
+}
+
+enum fat_status fat_copy(struct fat_volume *volume, const struct fat_entry *file, fat_sink sink,
+                         void *context) {
+    struct fat_read_cursor cursor = {0};
+    uint32_t position = 0;
+    enum fat_status status = fat_validate_file(volume, file);
+    while (status == FAT_OK && position < file->size) {
+        const uint8_t *bytes;
+        uint16_t count;
+        status =
+            fat_file_span(volume, &cursor, file->cluster, file->size, position, &bytes, &count);
+        if (status != FAT_OK)
+            break;
+        status = sink(context, bytes, count);
+        position += count;
+    }
+    return status;
 }

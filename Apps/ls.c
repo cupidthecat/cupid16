@@ -79,7 +79,7 @@ static int list_name(const char *path)
 static int list(const char *path, int all, int headings)
 {
     DIR *directory = opendir(path);
-    struct dirent *entry;
+    struct dirent_long record, *entry;
     int failed = 0;
 
     if (directory == 0) {
@@ -90,7 +90,7 @@ static int list(const char *path, int all, int headings)
         failed = !output(STDOUT_FILENO, path) || !output(STDOUT_FILENO, ":\n");
     }
     errno = 0;
-    while (!failed && (entry = readdir(directory)) != 0) {
+    while (!failed && (entry = readdir_long(directory, &record)) != 0) {
         if (all || entry->d_name[0] != '.') {
             failed = !output(STDOUT_FILENO, entry->d_name) || !output(STDOUT_FILENO, "\n");
         }

@@ -8,7 +8,7 @@
 #include "files.h"
 
 #define SEARCH_ROWS 6u
-#define SEARCH_QUERY_BYTES (CUPID16_NAME_MAX + 1u)
+#define SEARCH_QUERY_BYTES (CUPID16_LONG_NAME_MAX + 1u)
 
 /** @brief A name and the identity observed during the scan. */
 struct file_match {

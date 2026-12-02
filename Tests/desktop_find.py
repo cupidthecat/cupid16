@@ -6,7 +6,7 @@ import shutil
 from tempfile import TemporaryDirectory
 
 from boot import boot, key_event, listen, qmp, read_console, type_keys
-from desktop import ACTIVE, BLACK, BLUE, PROMPT, RED, WHITE, SerialPointer
+from desktop import ACTIVE, BLACK, BLUE, DESK, PROMPT, RED, WHITE, SerialPointer
 from desktop import expect_file_names, expect_labels, expect_pixels
 from desktop_file_actions import shell
 from build_minix import build
@@ -109,9 +109,12 @@ def check(qemu, image, screen):
             status(monitor, screen, "End of results.")
             match_row(monitor, screen, 0, "Needle.txt", "/home/elsewhere")
 
-            type_keys(monitor, "f1", "f7", "up")
-            type_keys(monitor, "right")
+            type_keys(monitor, "f1")
+            expect_pixels(monitor, screen, {(200, 86): ACTIVE})
+            type_keys(monitor, "f7", "up", "right")
+            expect_pixels(monitor, screen, {(435, 176): BLUE, (625, 176): BLUE})
             type_keys(monitor, "up", "ret")
+            expect_pixels(monitor, screen, {(625, 176): DESK})
             open_find(monitor, screen)
             enter_query(monitor, screen, "seed12")
             type_keys(monitor, "ret")

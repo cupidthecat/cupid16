@@ -6,7 +6,7 @@ import shutil
 from tempfile import TemporaryDirectory
 
 from boot import PROMPT as MONITOR, boot, listen, read_console, type_keys
-from desktop import ACTIVE, BLACK, DESK, PAPER, PROMPT
+from desktop import ACTIVE, BLACK, BLUE, DESK, PAPER, PROMPT, WHITE
 from desktop import SerialPointer, expect_file_names, expect_folder_error, expect_labels, expect_pixels
 
 
@@ -40,7 +40,9 @@ def check_entries(qemu, session, screenshot):
                 pointer.click()
 
             def inspect(name, kind, **fields):
-                type_keys(monitor, "f8", "down", "down", "ret")
+                type_keys(monitor, "f8")
+                expect_pixels(monitor, screenshot, {(480, 123): BLUE})
+                type_keys(monitor, "down", "down", "ret")
                 labels = {(235, 149): name, (235, 163): "/tmp/ops", (235, 177): kind}
                 rows = {"size": 191, "modified": 205, "mode": 219, "owner": 233, "links": 247}
                 labels.update({(235, rows[key]): value for key, value in fields.items()})
@@ -71,6 +73,7 @@ def check_entries(qemu, session, screenshot):
             type_keys(monitor, "ret")
             expect_file_names(monitor, screenshot, files)
             type_keys(monitor, "down", "down")
+            expect_labels(monitor, screenshot, {(170, 150): "broken"}, ink=WHITE, paper=BLUE)
             inspect("broken", "Symbolic link", size="7")
             click(307, 270)
             expect_pixels(monitor, screenshot, {(145, 150): DESK})

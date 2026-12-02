@@ -29,13 +29,14 @@ static void read_metadata(struct desktop_file_entry *entry) {
 /**
  * @brief Read the next entry other than dot and dot-dot.
  * @param[in,out] directory Open directory stream.
- * @return Borrowed entry, or null at the end or on error. Check errno for errors.
+ * @param[out] record Caller-owned storage for the returned entry.
+ * @return Record on success, or null at the end or on error.
  */
-static struct dirent *next_entry(DIR *directory) {
-    struct dirent *entry;
+static struct dirent_long *next_entry(DIR *directory, struct dirent_long *record) {
+    struct dirent_long *entry;
     do {
         errno = 0;
-        entry = readdir(directory);
+        entry = readdir_long(directory, record);
     } while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
     return entry;
 }
@@ -97,6 +98,19 @@ static int compare_entries(const struct desktop_file_entry *left,
 }
 
 /**
+ * @brief Copy one folder entry without moving the unused bytes of its name buffer.
+ * @param[out] destination Page slot or temporary entry to receive the name and metadata.
+ * @param[in] source Populated entry to copy.
+ */
+static void copy_entry(struct desktop_file_entry *destination,
+                       const struct desktop_file_entry *source) {
+    memcpy(destination->name, source->name, strlen(source->name) + 1u);
+    destination->mode = source->mode;
+    destination->size = source->size;
+    destination->modified = source->modified;
+}
+
+/**
  * @brief Keep the best page of candidates in the direction of travel.
  * @param[in,out] files Candidate array and count.
  * @param[in] candidate Entry to consider.
@@ -116,8 +130,8 @@ static void keep_candidate(struct desktop_files *files, const struct desktop_fil
     if (end < DESKTOP_DIRECTORY_ROWS)
         ++files->count;
     for (end = files->count - 1u; end > index; --end)
-        files->entries[end] = files->entries[end - 1u];
-    files->entries[index] = *candidate;
+        copy_entry(&files->entries[end], &files->entries[end - 1u]);
+    copy_entry(&files->entries[index], candidate);
 }
 
 /**
@@ -127,8 +141,8 @@ static void keep_candidate(struct desktop_files *files, const struct desktop_fil
  */
 static void read_disk_page(struct desktop_files *files, DIR *directory) {
     uint32_t skip = files->page;
-    struct dirent *entry;
-    while ((entry = next_entry(directory)) != 0) {
+    struct dirent_long record, *entry;
+    while ((entry = next_entry(directory, &record)) != 0) {
         if (skip) {
             --skip;
             continue;
@@ -153,9 +167,9 @@ static void read_sorted_page(struct desktop_files *files, DIR *directory,
                              const struct desktop_file_entry *boundary, int reverse,
                              int include_boundary) {
     uint32_t eligible = 0, skipped = 0;
-    struct dirent *entry;
+    struct dirent_long record, *entry;
     struct desktop_file_entry candidate;
-    while ((entry = next_entry(directory)) != 0) {
+    while ((entry = next_entry(directory, &record)) != 0) {
         int side = 1;
         memcpy(candidate.name, entry->d_name, entry->d_namlen + 1u);
         read_metadata(&candidate);
@@ -171,9 +185,9 @@ static void read_sorted_page(struct desktop_files *files, DIR *directory,
     if (reverse) {
         for (uint16_t i = 0; i < files->count / 2u; ++i) {
             uint16_t end = files->count - 1u - i;
-            candidate = files->entries[i];
-            files->entries[i] = files->entries[end];
-            files->entries[end] = candidate;
+            copy_entry(&candidate, &files->entries[i]);
+            copy_entry(&files->entries[i], &files->entries[end]);
+            copy_entry(&files->entries[end], &candidate);
         }
         files->page = eligible - files->count;
         files->more = skipped != 0;
@@ -192,8 +206,8 @@ static void read_sorted_page(struct desktop_files *files, DIR *directory,
 static uint32_t disk_page_for(DIR *directory, const char *name) {
     uint32_t page = 0;
     unsigned row = 0;
-    struct dirent *entry;
-    while ((entry = next_entry(directory)) != 0 && strcmp(entry->d_name, name)) {
+    struct dirent_long record, *entry;
+    while ((entry = next_entry(directory, &record)) != 0 && strcmp(entry->d_name, name)) {
         if (++row == DESKTOP_DIRECTORY_ROWS) {
             page += DESKTOP_DIRECTORY_ROWS;
             row = 0;
@@ -214,7 +228,7 @@ static void load_page_around(struct desktop_files *files, int direction, const c
     struct desktop_file_entry boundary;
     int bounded = direction && files->count;
     if (bounded)
-        boundary = files->entries[direction > 0 ? files->count - 1u : 0];
+        copy_entry(&boundary, &files->entries[direction > 0 ? files->count - 1u : 0]);
     files->count = 0;
     files->more = 0;
     files->selected = 0;
@@ -407,7 +421,7 @@ static void select_new_name(struct desktop_files *files, const char *name) {
 const char *desktop_files_create_folder(struct desktop_files *files, const char *name) {
     if (!is_entered_name(name))
         return "Enter a single folder name.";
-    if (strlen(name) > CUPID16_NAME_MAX)
+    if (strlen(name) > CUPID16_LONG_NAME_MAX)
         return "That folder name is too long.";
     if (mkdir(name, 0777u) < 0) {
         switch (errno) {
@@ -432,7 +446,7 @@ const char *desktop_files_rename(struct desktop_files *files, const char *name) 
         return 0;
     if (!is_entered_name(name))
         return "Enter a single name.";
-    if (strlen(name) > CUPID16_NAME_MAX)
+    if (strlen(name) > CUPID16_LONG_NAME_MAX)
         return "That name is too long.";
     if (rename_noreplace(old, name) < 0) {
         switch (errno) {

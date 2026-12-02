@@ -806,7 +806,7 @@ static enum minix_status reclaim_inode(struct minix_volume *volume,
  */
 static enum minix_status remove_directory(struct minix_volume *volume, uint16_t cwd,
                                           const char *path,
-                                          int (*in_use)(const void *context, uint16_t inode),
+                                          int (*in_use)(const void *context, vfs_ino_t inode),
                                           const void *context) {
     struct minix_inode parent, child;
     struct minix_path_buffer buffer;
@@ -1102,7 +1102,7 @@ static enum minix_status plan_directory_move(struct minix_volume *volume,
 static enum minix_status rename_inode(struct minix_volume *volume, uint16_t source_dir,
                                       const char *old_path, uint16_t destination_dir,
                                       const char *new_path, int replace,
-                                      int (*in_use)(const void *context, uint16_t inode),
+                                      int (*in_use)(const void *context, vfs_ino_t inode),
                                       const void *context) {
     const struct minix_name dot_dot = {"..", 2};
     struct minix_path_buffer buffer;
@@ -1279,8 +1279,8 @@ static struct minix_reference *open_reference(struct minix_volume *volume, uint1
  * @param[out] number Resolved inode number.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status open_minix_file(void *context, uint16_t cwd, const char *path,
-                                       uint16_t flags, uint16_t mode, uint16_t *number) {
+static enum vfs_status open_minix_file(void *context, vfs_ino_t cwd, const char *path,
+                                       uint16_t flags, uint16_t mode, vfs_ino_t *number) {
     struct minix_volume *volume = context;
     struct minix_inode inode;
     struct minix_reference *reference;
@@ -1300,14 +1300,16 @@ static enum vfs_status open_minix_file(void *context, uint16_t cwd, const char *
         if (buffer.leaf.text[buffer.leaf.length] != 0) {
             return VFS_NOT_DIRECTORY;
         }
+        uint16_t created;
         reference = open_reference(volume, 0);
         if (reference == 0) {
             return VFS_TABLE_FULL;
         }
-        status =
-            append_entry(volume, &inode, &buffer.leaf, MODE_REGULAR | (mode & 0777u), 0, 0, number);
+        status = append_entry(volume, &inode, &buffer.leaf, MODE_REGULAR | (mode & 0777u), 0, 0,
+                              &created);
         if (status == MINIX_OK) {
-            reference->number = *number;
+            reference->number = created;
+            *number = created;
             reference->count = 1;
         }
         return vfs_status_from_minix(status);
@@ -1384,7 +1386,7 @@ static enum minix_status cache_inode(struct minix_volume *volume, uint16_t numbe
  * @param[out] count Length of the span in bytes.
  * @return VFS_OK, VFS_END at EOF, or a translated error.
  */
-static enum vfs_status read_open_file(void *context, uint16_t number, uint32_t position,
+static enum vfs_status read_open_file(void *context, vfs_ino_t number, uint32_t position,
                                       const uint8_t **data, uint16_t *count) {
     struct minix_volume *volume = context;
     enum minix_status status = cache_inode(volume, number);
@@ -1403,7 +1405,7 @@ static enum vfs_status read_open_file(void *context, uint16_t number, uint32_t p
  * @param[out] size File length in bytes.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status size_open_file(void *context, uint16_t number, uint32_t *size) {
+static enum vfs_status size_open_file(void *context, vfs_ino_t number, uint32_t *size) {
     struct minix_volume *volume = context;
     enum minix_status status = cache_inode(volume, number);
 
@@ -1423,7 +1425,7 @@ static enum vfs_status size_open_file(void *context, uint16_t number, uint32_t *
  * @param[out] entry Decoded entry.
  * @return VFS_OK, VFS_END after the final entry, or a translated error.
  */
-static enum vfs_status next_open_file(void *context, uint16_t number, uint32_t *position,
+static enum vfs_status next_open_file(void *context, vfs_ino_t number, uint32_t *position,
                                       struct vfs_dirent *entry) {
     struct minix_volume *volume = context;
     uint32_t next = *position;
@@ -1447,7 +1449,7 @@ static enum vfs_status next_open_file(void *context, uint16_t number, uint32_t *
  * @param[in] size Capacity of path in bytes.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status current_path(void *context, uint16_t cwd, char *path, uint16_t size) {
+static enum vfs_status current_path(void *context, vfs_ino_t cwd, char *path, uint16_t size) {
     struct minix_volume *volume = context;
     struct minix_inode parent;
     struct vfs_dirent entry;
@@ -1514,7 +1516,7 @@ static enum vfs_status current_path(void *context, uint16_t cwd, char *path, uin
  * @param[in] count Payload length in bytes.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t *position,
+static enum vfs_status write_open_file(void *context, vfs_ino_t number, uint32_t *position,
                                        uint16_t append, const uint8_t *data, uint16_t count) {
     struct minix_volume *volume = context;
     struct minix_inode file;
@@ -1568,7 +1570,7 @@ static enum vfs_status write_open_file(void *context, uint16_t number, uint32_t 
  * @param[in] mode Access bits for a new inode.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status make_directory(void *context, uint16_t cwd, const char *path,
+static enum vfs_status make_directory(void *context, vfs_ino_t cwd, const char *path,
                                       uint16_t mode) {
     return vfs_status_from_minix(create_directory(context, cwd, path, mode));
 }
@@ -1583,8 +1585,8 @@ static enum vfs_status make_directory(void *context, uint16_t cwd, const char *p
  * @param[in] context Context passed to the callback.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status delete_directory(void *volume, uint16_t cwd, const char *path,
-                                        int (*in_use)(const void *context, uint16_t inode),
+static enum vfs_status delete_directory(void *volume, vfs_ino_t cwd, const char *path,
+                                        int (*in_use)(const void *context, vfs_ino_t inode),
                                         const void *context) {
     return vfs_status_from_minix(remove_directory(volume, cwd, path, in_use, context));
 }
@@ -1620,7 +1622,7 @@ static void inode_metadata(const struct minix_inode *inode, struct vfs_metadata 
  * @param[in] follow Nonzero to follow the final symbolic link.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status path_metadata(void *context, uint16_t cwd, const char *path,
+static enum vfs_status path_metadata(void *context, vfs_ino_t cwd, const char *path,
                                      struct vfs_metadata *metadata, int follow) {
     struct minix_inode inode;
     enum minix_status status =
@@ -1640,7 +1642,7 @@ static enum vfs_status path_metadata(void *context, uint16_t cwd, const char *pa
  * @param[out] metadata Destination for the decoded VFS attributes.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status open_metadata(void *context, uint16_t number,
+static enum vfs_status open_metadata(void *context, vfs_ino_t number,
                                      struct vfs_metadata *metadata) {
     struct minix_volume *volume = context;
     enum minix_status status = cache_inode(volume, number);
@@ -1658,7 +1660,7 @@ static enum vfs_status open_metadata(void *context, uint16_t number,
  * @param[in] number Inode held by the description.
  * @return VFS_OK on success, or the error that left the volume dirty.
  */
-static enum vfs_status close_open_file(void *context, uint16_t number) {
+static enum vfs_status close_open_file(void *context, vfs_ino_t number) {
     struct minix_volume *volume = context;
     struct minix_reference *reference = find_reference(volume, number);
     struct minix_inode detached;
@@ -1706,7 +1708,7 @@ static enum vfs_status close_open_file(void *context, uint16_t number) {
  * @param[in] path Null-terminated file pathname.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status delete_file(void *context, uint16_t cwd, const char *path) {
+static enum vfs_status delete_file(void *context, vfs_ino_t cwd, const char *path) {
     return vfs_status_from_minix(remove_file(context, cwd, path));
 }
 
@@ -1720,8 +1722,8 @@ static enum vfs_status delete_file(void *context, uint16_t cwd, const char *path
  * @param[in] destination Path to create.
  * @return VFS_OK on success, or the translated filesystem error.
  */
-static enum vfs_status add_link(void *context, uint16_t source_dir, const char *source,
-                                uint16_t destination_dir, const char *destination) {
+static enum vfs_status add_link(void *context, vfs_ino_t source_dir, const char *source,
+                                vfs_ino_t destination_dir, const char *destination) {
     return vfs_status_from_minix(
         create_link(context, source_dir, source, destination_dir, destination));
 }
@@ -1735,7 +1737,7 @@ static enum vfs_status add_link(void *context, uint16_t source_dir, const char *
  * @param[in] path NUL-terminated name for the new link.
  * @return VFS_OK on success, or a lookup or creation error.
  */
-static enum vfs_status add_symbolic_link(void *context, uint16_t cwd, const char *target,
+static enum vfs_status add_symbolic_link(void *context, vfs_ino_t cwd, const char *target,
                                          const char *path) {
     struct minix_path_buffer buffer;
     struct minix_inode parent;
@@ -1775,7 +1777,7 @@ static enum vfs_status add_symbolic_link(void *context, uint16_t cwd, const char
  * @param[out] length Target length in bytes before its terminator.
  * @return VFS_OK on success, or a lookup or read error.
  */
-static enum vfs_status read_symbolic_link(void *context, uint16_t cwd, const char *path,
+static enum vfs_status read_symbolic_link(void *context, vfs_ino_t cwd, const char *path,
                                           const uint8_t **target, uint16_t *length) {
     struct minix_volume *volume = context;
     struct minix_inode inode;
@@ -1806,9 +1808,9 @@ static enum vfs_status read_symbolic_link(void *context, uint16_t cwd, const cha
  * @param[in] check Opaque argument for the reference callback.
  * @return VFS_OK or a translated filesystem error.
  */
-static enum vfs_status move_name(void *context, uint16_t source_dir, const char *source,
-                                 uint16_t destination_dir, const char *destination, int replace,
-                                 int (*in_use)(const void *context, uint16_t inode),
+static enum vfs_status move_name(void *context, vfs_ino_t source_dir, const char *source,
+                                 vfs_ino_t destination_dir, const char *destination, int replace,
+                                 int (*in_use)(const void *context, vfs_ino_t inode),
                                  const void *check) {
     return vfs_status_from_minix(rename_inode(context, source_dir, source, destination_dir,
                                               destination, replace, in_use, check));
@@ -1823,7 +1825,7 @@ static enum vfs_status move_name(void *context, uint16_t source_dir, const char 
  * @param[in] seconds Requested timestamp in seconds since the Unix epoch.
  * @return VFS_OK or the lookup, mount, or disk error.
  */
-static enum vfs_status set_mtime(void *context, uint16_t cwd, const char *path, uint32_t seconds) {
+static enum vfs_status set_mtime(void *context, vfs_ino_t cwd, const char *path, uint32_t seconds) {
     struct minix_volume *volume = context;
     struct minix_inode inode;
     enum minix_status status = minix_lookup_path(volume, cwd, path, &inode, LOOKUP_FOLLOW);

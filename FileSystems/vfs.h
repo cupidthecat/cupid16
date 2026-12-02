@@ -17,6 +17,11 @@
  * @brief Maximum component bytes in a VFS directory record.
  */
 #define VFS_NAME_MAX 30u
+/** @brief Maximum native pathname length in bytes, excluding the terminator. */
+#define VFS_PATH_MAX 511u
+
+/** @brief Filesystem-specific inode identity shared by lookups and descriptors. */
+typedef uint32_t vfs_ino_t;
 
 /**
  * @brief Filesystem-independent status returned by a driver or file table.
@@ -77,8 +82,11 @@ enum vfs_open_flags {
  */
 struct vfs_dirent {
     uint32_t offset;              ///< Byte offset of the directory entry.
-    uint16_t inode;               ///< Inode number named by the entry.
-    char name[VFS_NAME_MAX + 1u]; ///< Null-terminated component name.
+    vfs_ino_t inode;              ///< Inode number named by the entry.
+    char name[VFS_NAME_MAX + 1u]; ///< Inline name for MINIX and other short-name drivers.
+    const char *full_name;        ///< Optional long name borrowed until the next driver call.
+    const char *alias;            ///< Optional short alias when the name does not fit.
+    const char *legacy_name;      ///< Optional OEM alias for older directory records.
 };
 
 /**
@@ -87,7 +95,7 @@ struct vfs_dirent {
 struct vfs_metadata {
     uint32_t size;     ///< Logical size in bytes.
     uint32_t modified; ///< Modification time in seconds since the Unix epoch.
-    uint16_t inode;    ///< Inode number on the mounted volume.
+    vfs_ino_t inode;   ///< Inode number on the mounted volume.
     uint16_t mode;     ///< File type and access bits.
     uint16_t links;    ///< Number of names referring to the inode.
     uint16_t uid;      ///< Owner ID.
@@ -104,7 +112,7 @@ struct vfs_table;
  * @param[in] inode Directory inode on the mounted volume.
  * @return Nonzero while an outside reference is live.
  */
-typedef int (*vfs_inode_busy)(const struct vfs_table *mount, uint16_t inode);
+typedef int (*vfs_inode_busy)(const struct vfs_table *mount, vfs_ino_t inode);
 
 /**
  * @brief Filesystem operations used by open descriptions and path lookups.
@@ -123,8 +131,8 @@ struct vfs_driver {
      * @param[out] number Resolved inode number.
      * @return VFS_OK or an open error.
      */
-    enum vfs_status (*open)(void *volume, uint16_t cwd, const char *path, uint16_t flags,
-                            uint16_t mode, uint16_t *number);
+    enum vfs_status (*open)(void *volume, vfs_ino_t cwd, const char *path, uint16_t flags,
+                            uint16_t mode, vfs_ino_t *number);
     /**
      * @brief Lend a contiguous span starting at a file offset.
      *
@@ -135,8 +143,8 @@ struct vfs_driver {
      * @param[out] count Number of bytes available at data.
      * @return VFS_OK, VFS_END at EOF, or a read error.
      */
-    enum vfs_status (*read)(void *volume, uint16_t number, uint32_t position,
-                            const uint8_t **data, uint16_t *count);
+    enum vfs_status (*read)(void *volume, vfs_ino_t number, uint32_t position, const uint8_t **data,
+                            uint16_t *count);
     /**
      * @brief Read the current logical length of an inode.
      *
@@ -145,7 +153,7 @@ struct vfs_driver {
      * @param[out] size Logical length in bytes.
      * @return VFS_OK or a lookup error.
      */
-    enum vfs_status (*size)(void *volume, uint16_t number, uint32_t *size);
+    enum vfs_status (*size)(void *volume, vfs_ino_t number, uint32_t *size);
     /**
      * @brief Write the supplied bytes and update the open file position.
      *
@@ -157,8 +165,8 @@ struct vfs_driver {
      * @param[in] count Number of bytes to write.
      * @return VFS_OK or a write error.
      */
-    enum vfs_status (*write)(void *volume, uint16_t number, uint32_t *position,
-                             uint16_t append, const uint8_t *data, uint16_t count);
+    enum vfs_status (*write)(void *volume, vfs_ino_t number, uint32_t *position, uint16_t append,
+                             const uint8_t *data, uint16_t count);
     /**
      * @brief Read the next live directory entry.
      *
@@ -168,7 +176,7 @@ struct vfs_driver {
      * @param[out] entry Directory record on success.
      * @return VFS_OK, VFS_END after the last entry, or a read error.
      */
-    enum vfs_status (*next)(void *volume, uint16_t number, uint32_t *position,
+    enum vfs_status (*next)(void *volume, vfs_ino_t number, uint32_t *position,
                             struct vfs_dirent *entry);
     /**
      * @brief Resolve a directory inode to an absolute path.
@@ -179,7 +187,7 @@ struct vfs_driver {
      * @param[in] size Capacity of path in bytes.
      * @return VFS_OK, VFS_SHORT_BUFFER, or a lookup error.
      */
-    enum vfs_status (*getcwd)(void *volume, uint16_t cwd, char *path, uint16_t size);
+    enum vfs_status (*getcwd)(void *volume, vfs_ino_t cwd, char *path, uint16_t size);
     /**
      * @brief Create a directory relative to the supplied working directory.
      *
@@ -189,7 +197,7 @@ struct vfs_driver {
      * @param[in] mode Permission bits for a new inode.
      * @return VFS_OK or a creation error.
      */
-    enum vfs_status (*mkdir)(void *volume, uint16_t cwd, const char *path, uint16_t mode);
+    enum vfs_status (*mkdir)(void *volume, vfs_ino_t cwd, const char *path, uint16_t mode);
     /**
      * @brief Remove an empty directory after checking for outstanding references.
      *
@@ -200,8 +208,8 @@ struct vfs_driver {
      * @param[in] context Opaque argument forwarded to in_use.
      * @return VFS_OK or a removal error.
      */
-    enum vfs_status (*rmdir)(void *volume, uint16_t cwd, const char *path,
-                             int (*in_use)(const void *context, uint16_t inode),
+    enum vfs_status (*rmdir)(void *volume, vfs_ino_t cwd, const char *path,
+                             int (*in_use)(const void *context, vfs_ino_t inode),
                              const void *context);
     /**
      * @brief Look up attributes for the object named by a path.
@@ -213,7 +221,7 @@ struct vfs_driver {
      * @param[in] follow Nonzero to follow the final symbolic link.
      * @return VFS_OK or a lookup error.
      */
-    enum vfs_status (*path_info)(void *volume, uint16_t cwd, const char *path,
+    enum vfs_status (*path_info)(void *volume, vfs_ino_t cwd, const char *path,
                                  struct vfs_metadata *metadata, int follow);
     /**
      * @brief Read attributes for an already open inode.
@@ -223,7 +231,7 @@ struct vfs_driver {
      * @param[out] metadata Destination for the inode attributes.
      * @return VFS_OK or an inode error.
      */
-    enum vfs_status (*inode_info)(void *volume, uint16_t inode, struct vfs_metadata *metadata);
+    enum vfs_status (*inode_info)(void *volume, vfs_ino_t inode, struct vfs_metadata *metadata);
 
     /**
      * @brief Remove one file name and retain any outstanding open descriptions.
@@ -233,7 +241,7 @@ struct vfs_driver {
      * @param[in] path Null-terminated file pathname.
      * @return VFS_OK or a removal error.
      */
-    enum vfs_status (*unlink)(void *volume, uint16_t cwd, const char *path);
+    enum vfs_status (*unlink)(void *volume, vfs_ino_t cwd, const char *path);
 
     /**
      * @brief Release one independently opened description.
@@ -242,7 +250,7 @@ struct vfs_driver {
      * @param[in] inode Inode held by the closing description.
      * @return VFS_OK or a reclamation error. The description is closed either way.
      */
-    enum vfs_status (*close)(void *volume, uint16_t inode);
+    enum vfs_status (*close)(void *volume, vfs_ino_t inode);
 
     /**
      * @brief Give an existing inode another name on this volume.
@@ -254,8 +262,8 @@ struct vfs_driver {
      * @param[in] destination NUL-terminated new pathname.
      * @return VFS_OK or an error resolving or creating the link.
      */
-    enum vfs_status (*link)(void *volume, uint16_t source_dir, const char *source,
-                            uint16_t destination_dir, const char *destination);
+    enum vfs_status (*link)(void *volume, vfs_ino_t source_dir, const char *source,
+                            vfs_ino_t destination_dir, const char *destination);
 
     /**
      * @brief Create a symbolic link containing the supplied target text.
@@ -266,7 +274,7 @@ struct vfs_driver {
      * @param[in] path NUL-terminated pathname for the new link.
      * @return VFS_OK or a lookup or creation error.
      */
-    enum vfs_status (*symlink)(void *volume, uint16_t cwd, const char *target, const char *path);
+    enum vfs_status (*symlink)(void *volume, vfs_ino_t cwd, const char *target, const char *path);
 
     /**
      * @brief Borrow a symbolic link's stored target.
@@ -278,7 +286,7 @@ struct vfs_driver {
      * @param[out] length Target length in bytes, excluding its terminator.
      * @return VFS_OK or a lookup or read error.
      */
-    enum vfs_status (*readlink)(void *volume, uint16_t cwd, const char *path,
+    enum vfs_status (*readlink)(void *volume, vfs_ino_t cwd, const char *path,
                                 const uint8_t **target, uint16_t *length);
 
     /**
@@ -294,9 +302,9 @@ struct vfs_driver {
      * @param[in] context Opaque argument forwarded to the callback.
      * @return VFS_OK or a move error.
      */
-    enum vfs_status (*rename)(void *volume, uint16_t source_dir, const char *source,
-                              uint16_t destination_dir, const char *destination, int replace,
-                              int (*in_use)(const void *context, uint16_t inode),
+    enum vfs_status (*rename)(void *volume, vfs_ino_t source_dir, const char *source,
+                              vfs_ino_t destination_dir, const char *destination, int replace,
+                              int (*in_use)(const void *context, vfs_ino_t inode),
                               const void *context);
     /**
      * @brief Set the modification time of a named inode.
@@ -307,7 +315,7 @@ struct vfs_driver {
      * @param[in] seconds UTC seconds since 1970.
      * @return VFS_OK or a lookup or write error.
      */
-    enum vfs_status (*mtime)(void *volume, uint16_t cwd, const char *path, uint32_t seconds);
+    enum vfs_status (*mtime)(void *volume, vfs_ino_t cwd, const char *path, uint32_t seconds);
 };
 
 /**
@@ -316,7 +324,7 @@ struct vfs_driver {
 struct vfs_descriptor {
     const struct vfs_table *mount; ///< Volume owning the open inode.
     uint32_t position; ///< Next byte to read or write.
-    uint16_t number;   ///< Inode number on the mounted volume.
+    vfs_ino_t number;  ///< Inode number on the mounted volume.
     uint16_t flags;    ///< Access and append flags.
     uint16_t used;     ///< Nonzero while the slot is open.
 };
@@ -384,7 +392,7 @@ enum vfs_status vfs_open_mode(struct vfs_table *table, const char *path, uint16_
  * @param[out] descriptor Allocated descriptor on success.
  * @return VFS_OK or an open error.
  */
-enum vfs_status vfs_open_at(struct vfs_table *table, uint16_t cwd, const char *path,
+enum vfs_status vfs_open_at(struct vfs_table *table, vfs_ino_t cwd, const char *path,
                             uint16_t flags, uint16_t mode, uint16_t *descriptor);
 
 /**
@@ -398,7 +406,7 @@ enum vfs_status vfs_open_at(struct vfs_table *table, uint16_t cwd, const char *p
  * @param[out] descriptor Slot index in storage on success.
  * @return VFS_OK or the open error.
  */
-enum vfs_status vfs_open_on(struct vfs_table *storage, const struct vfs_table *mount, uint16_t cwd,
+enum vfs_status vfs_open_on(struct vfs_table *storage, const struct vfs_table *mount, vfs_ino_t cwd,
                             const char *path, uint16_t flags, uint16_t mode, uint16_t *descriptor);
 
 /**
@@ -417,7 +425,7 @@ const struct vfs_table *vfs_descriptor_mount(struct vfs_table *table, uint16_t d
  * @param[in] path Directory path.
  * @return VFS_OK or a lookup error, leaving cwd unchanged on failure.
  */
-enum vfs_status vfs_chdir(struct vfs_table *table, uint16_t *cwd, const char *path);
+enum vfs_status vfs_chdir(struct vfs_table *table, vfs_ino_t *cwd, const char *path);
 
 /**
  * @brief Get the lookup anchor from an open directory stream.
@@ -426,7 +434,7 @@ enum vfs_status vfs_chdir(struct vfs_table *table, uint16_t *cwd, const char *pa
  * @param[out] cwd Inode to use for lookup on the same volume.
  * @return VFS_OK, VFS_BAD_DESCRIPTOR or VFS_NOT_DIRECTORY.
  */
-enum vfs_status vfs_directory_anchor(struct vfs_table *table, uint16_t descriptor, uint16_t *cwd);
+enum vfs_status vfs_directory_anchor(struct vfs_table *table, uint16_t descriptor, vfs_ino_t *cwd);
 
 /**
  * @brief Reconstruct the absolute path to a directory.
@@ -437,7 +445,7 @@ enum vfs_status vfs_directory_anchor(struct vfs_table *table, uint16_t descripto
  * @param[in] size Capacity including the terminating NUL.
  * @return VFS_OK or a filesystem or capacity error.
  */
-enum vfs_status vfs_getcwd(struct vfs_table *table, uint16_t cwd, char *path, uint16_t size);
+enum vfs_status vfs_getcwd(struct vfs_table *table, vfs_ino_t cwd, char *path, uint16_t size);
 
 /**
  * @brief Creates a directory with entries for itself and its parent.
@@ -448,7 +456,7 @@ enum vfs_status vfs_getcwd(struct vfs_table *table, uint16_t cwd, char *path, ui
  * @param[in] mode Access bits for the new directory.
  * @return VFS_OK on success, or a filesystem error.
  */
-enum vfs_status vfs_mkdir(struct vfs_table *table, uint16_t cwd, const char *path, uint16_t mode);
+enum vfs_status vfs_mkdir(struct vfs_table *table, vfs_ino_t cwd, const char *path, uint16_t mode);
 
 /**
  * @brief Remove an empty directory after checking live inode references.
@@ -461,7 +469,8 @@ enum vfs_status vfs_mkdir(struct vfs_table *table, uint16_t cwd, const char *pat
  * @return VFS_OK on success, VFS_BUSY when in use, VFS_NOT_EMPTY when
  *     populated, or another filesystem error.
  */
-enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *path, vfs_inode_busy busy);
+enum vfs_status vfs_rmdir(struct vfs_table *table, vfs_ino_t cwd, const char *path,
+                          vfs_inode_busy busy);
 
 /**
  * @brief Move a name within the mounted volume, replacing a compatible entry.
@@ -473,7 +482,7 @@ enum vfs_status vfs_rmdir(struct vfs_table *table, uint16_t cwd, const char *pat
  * @param[in] busy Optional check for references to a directory outside table.
  * @return VFS_OK, VFS_UNMOUNTED, or a filesystem error.
  */
-enum vfs_status vfs_rename(struct vfs_table *table, uint16_t cwd, const char *source,
+enum vfs_status vfs_rename(struct vfs_table *table, vfs_ino_t cwd, const char *source,
                            const char *destination, vfs_inode_busy busy);
 
 /**
@@ -485,7 +494,7 @@ enum vfs_status vfs_rename(struct vfs_table *table, uint16_t cwd, const char *so
  * @param[in] destination NUL-terminated new pathname.
  * @return VFS_OK, VFS_EXISTS when a destination entry is present, or a filesystem error.
  */
-enum vfs_status vfs_rename_noreplace(struct vfs_table *table, uint16_t cwd, const char *source,
+enum vfs_status vfs_rename_noreplace(struct vfs_table *table, vfs_ino_t cwd, const char *source,
                                      const char *destination);
 
 /**
@@ -499,8 +508,8 @@ enum vfs_status vfs_rename_noreplace(struct vfs_table *table, uint16_t cwd, cons
  * @param[in] busy Optional external directory reference check.
  * @return VFS_OK or a lookup, reference or write error.
  */
-enum vfs_status vfs_rename_at(struct vfs_table *table, uint16_t source_dir, const char *source,
-                              uint16_t destination_dir, const char *destination, int replace,
+enum vfs_status vfs_rename_at(struct vfs_table *table, vfs_ino_t source_dir, const char *source,
+                              vfs_ino_t destination_dir, const char *destination, int replace,
                               vfs_inode_busy busy);
 
 /**
@@ -512,7 +521,7 @@ enum vfs_status vfs_rename_at(struct vfs_table *table, uint16_t source_dir, cons
  * @param[in] seconds UTC seconds since 1970.
  * @return VFS_OK, VFS_UNMOUNTED or the driver error.
  */
-enum vfs_status vfs_set_mtime(struct vfs_table *table, uint16_t cwd, const char *path,
+enum vfs_status vfs_set_mtime(struct vfs_table *table, vfs_ino_t cwd, const char *path,
                               uint32_t seconds);
 
 /**
@@ -523,7 +532,7 @@ enum vfs_status vfs_set_mtime(struct vfs_table *table, uint16_t cwd, const char 
  * @param[in] path Null-terminated pathname.
  * @return VFS_OK or a removal error. Open descriptions remain usable.
  */
-enum vfs_status vfs_unlink(struct vfs_table *table, uint16_t cwd, const char *path);
+enum vfs_status vfs_unlink(struct vfs_table *table, vfs_ino_t cwd, const char *path);
 
 /**
  * @brief Create a new name for an existing non-directory inode.
@@ -534,7 +543,7 @@ enum vfs_status vfs_unlink(struct vfs_table *table, uint16_t cwd, const char *pa
  * @param[in] destination NUL-terminated pathname to create.
  * @return VFS_OK, VFS_UNMOUNTED, or a filesystem error.
  */
-enum vfs_status vfs_link(struct vfs_table *table, uint16_t cwd, const char *source,
+enum vfs_status vfs_link(struct vfs_table *table, vfs_ino_t cwd, const char *source,
                          const char *destination);
 
 /**
@@ -546,8 +555,8 @@ enum vfs_status vfs_link(struct vfs_table *table, uint16_t cwd, const char *sour
  * @param[in] destination New pathname.
  * @return VFS_OK or a lookup or write error.
  */
-enum vfs_status vfs_link_at(struct vfs_table *table, uint16_t source_dir, const char *source,
-                            uint16_t destination_dir, const char *destination);
+enum vfs_status vfs_link_at(struct vfs_table *table, vfs_ino_t source_dir, const char *source,
+                            vfs_ino_t destination_dir, const char *destination);
 
 /**
  * @brief Create a symbolic link at an unused pathname.
@@ -558,7 +567,7 @@ enum vfs_status vfs_link_at(struct vfs_table *table, uint16_t source_dir, const 
  * @param[in] path NUL-terminated pathname for the new link.
  * @return VFS_OK, VFS_UNMOUNTED, or a filesystem error.
  */
-enum vfs_status vfs_symlink(struct vfs_table *table, uint16_t cwd, const char *target,
+enum vfs_status vfs_symlink(struct vfs_table *table, vfs_ino_t cwd, const char *target,
                             const char *path);
 
 /**
@@ -571,7 +580,7 @@ enum vfs_status vfs_symlink(struct vfs_table *table, uint16_t cwd, const char *t
  * @param[out] length Number of target bytes, excluding its terminator.
  * @return VFS_OK, VFS_UNMOUNTED, or a filesystem error.
  */
-enum vfs_status vfs_readlink(struct vfs_table *table, uint16_t cwd, const char *path,
+enum vfs_status vfs_readlink(struct vfs_table *table, vfs_ino_t cwd, const char *path,
                              const uint8_t **target, uint16_t *length);
 
 /**
@@ -581,7 +590,7 @@ enum vfs_status vfs_readlink(struct vfs_table *table, uint16_t cwd, const char *
  * @param[in] inode Inode number on that volume.
  * @return Nonzero while at least one description holds the inode.
  */
-int vfs_is_open(const struct vfs_table *table, uint16_t inode);
+int vfs_is_open(const struct vfs_table *table, vfs_ino_t inode);
 
 /**
  * @brief Check references to a specified volume in a table of descriptions.
@@ -590,7 +599,7 @@ int vfs_is_open(const struct vfs_table *table, uint16_t inode);
  * @param[in] inode Inode number to check, or zero for any inode on the volume.
  * @return Nonzero while at least one matching description is open.
  */
-int vfs_is_open_on(const struct vfs_table *storage, const struct vfs_table *mount, uint16_t inode);
+int vfs_is_open_on(const struct vfs_table *storage, const struct vfs_table *mount, vfs_ino_t inode);
 
 /**
  * @brief Read metadata after following the final symbolic link.
@@ -601,7 +610,7 @@ int vfs_is_open_on(const struct vfs_table *storage, const struct vfs_table *moun
  * @param[out] metadata Result on success.
  * @return VFS_OK on success, or a lookup error.
  */
-enum vfs_status vfs_stat(struct vfs_table *table, uint16_t cwd, const char *path,
+enum vfs_status vfs_stat(struct vfs_table *table, vfs_ino_t cwd, const char *path,
                          struct vfs_metadata *metadata);
 
 /**
@@ -613,7 +622,7 @@ enum vfs_status vfs_stat(struct vfs_table *table, uint16_t cwd, const char *path
  * @param[out] metadata Result on success.
  * @return VFS_OK on success, or a lookup error.
  */
-enum vfs_status vfs_lstat(struct vfs_table *table, uint16_t cwd, const char *path,
+enum vfs_status vfs_lstat(struct vfs_table *table, vfs_ino_t cwd, const char *path,
                           struct vfs_metadata *metadata);
 
 /**

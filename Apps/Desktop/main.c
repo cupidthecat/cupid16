@@ -859,11 +859,37 @@ static void paint_batch_count(const struct graphics_canvas *canvas) {
 /**
  * @brief Scroll a field horizontally to keep its caret visible.
  * @param[in] area Field bounds inside its dialog.
+ * @param[in] field Text and caret position.
  * @return Index of the first character to display.
  */
-static uint16_t field_first(const struct video_rect *area) {
+static uint16_t field_first(const struct video_rect *area, const struct desktop_text_field *field) {
     uint16_t cells = (area->width - 9) / FONT_CELL;
-    return dialog.field.cursor > cells ? dialog.field.cursor - cells : 0;
+    return field->cursor > cells ? field->cursor - cells : 0;
+}
+
+/**
+ * @brief Draw the visible text and selection or caret inside a single-line field.
+ * @param[in] canvas Dialog canvas.
+ * @param[in] area Field bounds inside the dialog.
+ * @param[in] field Text and caret position.
+ * @param[in] focused Nonzero when the field has keyboard focus.
+ */
+static void paint_text_field(const struct graphics_canvas *canvas, const struct video_rect *area,
+                             const struct desktop_text_field *field, int focused) {
+    uint16_t first = field_first(area, field);
+    uint16_t cells = (area->width - 9) / FONT_CELL;
+    uint16_t visible = field->length - first;
+    if (visible > cells)
+        visible = cells;
+    fill(canvas, area->x, area->y, area->width, area->height, LIGHT);
+    bevel(canvas, area->x, area->y, area->width, area->height, SHADOW, LIGHT);
+    if (field->selected)
+        fill(canvas, area->x + 4, area->y + 4, visible * FONT_CELL, 9, SELECT);
+    if (field->text)
+        filename(canvas, area->x + 4, area->y + 5, field->text + first, visible,
+                 field->selected ? LIGHT : INK);
+    if (focused && !field->selected)
+        fill(canvas, area->x + 3 + (field->cursor - first) * FONT_CELL, area->y + 4, 1, 9, INK);
 }
 
 /**
@@ -885,17 +911,7 @@ static void paint_name_field(const struct graphics_canvas *canvas) {
                    renaming ? dialog.original : files.path);
         label(canvas, 12, name.y + 5, renaming ? "New Name" : "New Folder Name", INK);
     }
-    uint16_t first = field_first(&name);
-    unsigned cells = (name.width - 8) / FONT_CELL;
-    fill(canvas, name.x, name.y, name.width, name.height, LIGHT);
-    bevel(canvas, name.x, name.y, name.width, name.height, SHADOW, LIGHT);
-    if (dialog.field.selected)
-        fill(canvas, name.x + 4, name.y + 4, dialog.field.length * FONT_CELL, 9, SELECT);
-    if (dialog.field.text)
-        filename(canvas, name.x + 4, name.y + 5, dialog.field.text + first, cells,
-                 dialog.field.selected ? LIGHT : INK);
-    if (dialog.focus == FILE_FIELD && !dialog.field.selected)
-        fill(canvas, name.x + 3 + (dialog.field.cursor - first) * FONT_CELL, name.y + 4, 1, 9, INK);
+    paint_text_field(canvas, &name, &dialog.field, dialog.focus == FILE_FIELD);
 }
 
 /**
@@ -1084,14 +1100,7 @@ static void paint_search(const struct graphics_canvas *canvas, const struct vide
     struct video_rect field = find_control_area(window, FIND_FIELD);
     const struct file_search *search = &find.search;
     label(canvas, 12, field.y + 5, "Name", INK);
-    fill(canvas, field.x, field.y, field.width, field.height, LIGHT);
-    bevel(canvas, field.x, field.y, field.width, field.height, SHADOW, LIGHT);
-    if (find.field.selected)
-        fill(canvas, field.x + 4, field.y + 4, find.field.length * FONT_CELL, 9, SELECT);
-    filename(canvas, field.x + 4, field.y + 5, find.text, SEARCH_QUERY_BYTES - 1u,
-             find.field.selected ? LIGHT : INK);
-    if (find.editing && !find.field.selected)
-        fill(canvas, field.x + 3 + find.field.cursor * FONT_CELL, field.y + 4, 1, 9, INK);
+    paint_text_field(canvas, &field, &find.field, find.editing);
     for (enum find_control id = FIND_HERE; id < FIND_CONTROL_COUNT; ++id) {
         struct video_rect box = find_control_area(window, id);
         int16_t x = box.x + (box.width - (int16_t)strlen(buttons[id]) * FONT_CELL) / 2;
@@ -1113,7 +1122,7 @@ static void paint_search(const struct graphics_canvas *canvas, const struct vide
         uint16_t ink = selected ? LIGHT : INK;
         if (selected)
             fill(canvas, 12, y + 2, window->width - 24, FIND_RESULT_HEIGHT - 3, SELECT);
-        filename(canvas, 15, y + 5, match->path + match->leaf, CUPID16_NAME_MAX, ink);
+        filename(canvas, 15, y + 5, match->path + match->leaf, FIND_NAME_WIDTH / FONT_CELL, ink);
         paint_path_tail(canvas, 15 + FIND_NAME_WIDTH, y + 5, match->path,
                         match->leaf > 1u ? match->leaf - 1u : 1u,
                         (window->width - FIND_NAME_WIDTH - 30) / FONT_CELL, ink);
@@ -2323,7 +2332,7 @@ static void click_file_dialog(void) {
             continue;
         if (control == FILE_FIELD) {
             int16_t inset = pointer.x - hit.x - 4;
-            int16_t cell = field_first(&hit) + (inset + FONT_CELL / 2) / FONT_CELL;
+            int16_t cell = field_first(&hit, &dialog.field) + (inset + FONT_CELL / 2) / FONT_CELL;
             dialog.field.cursor = clamp(cell, 0, dialog.field.length);
             dialog.field.selected = 0;
             dialog.focus = FILE_FIELD;
@@ -2349,8 +2358,9 @@ static void click_search(const struct video_rect *window, int16_t x, int16_t y, 
             continue;
         pointer.click_ready = 0;
         if (id == FIND_FIELD) {
+            uint16_t first = field_first(&box, &find.field);
             find.field.cursor =
-                clamp((x - box.x - 4 + FONT_CELL / 2) / FONT_CELL, 0, find.field.length);
+                clamp(first + (x - box.x - 4 + FONT_CELL / 2) / FONT_CELL, 0, find.field.length);
             find.field.selected = 0;
             find.editing = 1;
             redraw(window);

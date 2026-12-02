@@ -40,7 +40,7 @@ enum dialog_result {
 /** @brief State retained while the parent listing is behind a modal dialog. */
 struct file_dialog {
     struct desktop_text_field field;         ///< Editor for Create Folder and Rename.
-    char name[CUPID16_NAME_MAX + 1u];        ///< Editable text or the inspected entry name.
+    char name[CUPID16_LONG_NAME_MAX + 1u];   ///< Editable text or the inspected entry name.
     char destination[CUPID16_PATH_MAX + 1u]; ///< Directory path for Copy or Move.
     unsigned batch;                          ///< Initial count when operating on marks.
     unsigned completed;                      ///< Count committed before a partial failure.
