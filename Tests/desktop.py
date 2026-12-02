@@ -26,8 +26,8 @@ WHITE = (255, 255, 255)
 RED = (168, 0, 0)
 
 
-def expect_pixels(monitor, screenshot, expected, before_sample=None):
-    deadline = time.monotonic() + 15
+def expect_pixels(monitor, screenshot, expected, before_sample=None, *, timeout=15):
+    deadline = time.monotonic() + timeout
     while True:
         if before_sample:
             before_sample()
@@ -335,7 +335,7 @@ class SerialPointer(RelativePointer):
             time.sleep(0.011)
 
 
-def expect_file_names(monitor, screenshot, names):
+def expect_file_names(monitor, screenshot, names, *, timeout=15):
     metrics, glyphs = load_font(Path("Resources/Fonts/console.glyphs"))
     width, _, advance = metrics[:3]
     expected = {}
@@ -346,7 +346,7 @@ def expect_file_names(monitor, screenshot, names):
             for dy, bits in enumerate(glyphs[ord(character)]):
                 for dx in range(width):
                     expected[x + dx, y + dy] = ink if bits & (0x80 >> dx) else paper
-    expect_pixels(monitor, screenshot, expected)
+    expect_pixels(monitor, screenshot, expected, timeout=timeout)
 
 
 def expect_labels(monitor, screenshot, labels, ink=BLACK, paper=PAPER):
