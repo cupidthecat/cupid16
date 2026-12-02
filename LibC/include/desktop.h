@@ -8,8 +8,8 @@
 #include <stdint.h>
 
 #define DESKTOP_TITLE_BYTES 25u ///< Window title capacity, including its terminator.
-#define DESKTOP_DRAW_LIMIT 8u   ///< Drawing commands in one complete presentation.
-#define DESKTOP_TEXT_BYTES 96u  ///< Shared storage for labels in one presentation.
+#define DESKTOP_DRAW_LIMIT 16u  ///< Drawing commands in one complete presentation.
+#define DESKTOP_TEXT_BYTES 144u ///< Shared storage for labels in one presentation.
 
 /** @brief A window handle scoped to the process's connection to the desktop. */
 typedef uint16_t desktop_window_t;
@@ -45,7 +45,13 @@ struct desktop_window_spec {
 };
 
 /** @brief Drawing primitives replayed whenever the desktop repaints a window. */
-enum desktop_primitive { DESKTOP_FILL = 1, DESKTOP_LABEL };
+enum desktop_primitive {
+    DESKTOP_FILL = 1, ///< Solid rectangle.
+    DESKTOP_LABEL,   ///< Text at its drawing origin.
+    DESKTOP_CAPTION, ///< Filled rectangle with a left-aligned label.
+    DESKTOP_BUTTON,  ///< Framed rectangle with a centered label.
+    DESKTOP_MNEMONIC = 128 ///< Caption or button flag. Final text byte is 32 plus the underline index.
+};
 
 /** @brief One rectangle or one run of system-font glyphs in body coordinates. */
 struct desktop_draw {
@@ -54,7 +60,7 @@ struct desktop_draw {
     uint16_t w;     ///< Fill width in pixels. Ignored for a label.
     uint16_t h;     ///< Fill height in pixels. Ignored for a label.
     uint8_t kind;   ///< One desktop_primitive value.
-    uint8_t color;  ///< Index in the default 16-color palette.
+    uint8_t color;  ///< Palette index. For caption and button, background in the high nibble.
     uint8_t offset; ///< First label byte in desktop_frame.text.
     uint8_t length; ///< Number of label bytes, with no terminator required.
 };

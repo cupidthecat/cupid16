@@ -634,7 +634,11 @@ static int read_preview(struct desktop_files *files, const char *name) {
         else
             files->preview[i] = byte;
     }
-    memcpy(files->title, name, strlen(name) + 1u);
+    unsigned title_bytes = strlen(name);
+    if (title_bytes >= sizeof files->title)
+        title_bytes = sizeof files->title - 1u;
+    memcpy(files->title, name, title_bytes);
+    files->title[title_bytes] = 0;
     files->preview_length = length;
     files->truncated = info.st_size > length;
     return 1;

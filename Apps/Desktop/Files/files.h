@@ -15,6 +15,7 @@
 #define DESKTOP_DIRECTORY_ROWS 12u
 #define DESKTOP_MARK_LIMIT 32u
 #define DESKTOP_PREVIEW_BYTES 1024u
+#define DESKTOP_PREVIEW_TITLE_BYTES 104u ///< Enough for the widest caption on the VGA desktop.
 
 /** @brief Display modes in the folder's Display menu. */
 enum desktop_file_view { FILES_NAMES, FILES_DETAILS, FILES_ICONS, FILES_VIEW_COUNT };
@@ -66,7 +67,7 @@ struct desktop_files {
     uint16_t selected;                   ///< Selected entry when the page is nonempty.
     uint16_t more;                       ///< Nonzero when another page is available.
     const char *message;                 ///< Optional browser error.
-    char title[CUPID16_LONG_NAME_MAX + 1u]; ///< Name of the previewed file.
+    char title[DESKTOP_PREVIEW_TITLE_BYTES]; ///< Visible prefix of the previewed filename.
     char preview[DESKTOP_PREVIEW_BYTES]; ///< Sanitized bytes from the open file.
     uint16_t preview_length;             ///< Number of bytes in the preview.
     uint16_t truncated;                  ///< Nonzero when the preview omitted bytes.

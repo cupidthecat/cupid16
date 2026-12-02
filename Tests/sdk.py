@@ -50,6 +50,10 @@ def main():
         subprocess.run(make, cwd=windows, check=True)
         for sample in ("deskcount", "deskpalette"):
             program_code(windows / sample)
+        controls = kit / "examples/controls"
+        subprocess.run(make, cwd=controls, check=True)
+        program_code(controls / "deskcontrols")
+        assert (controls / "controls.c16r").read_bytes().endswith(b"Er&weiterte Einstellungen\n")
         volume = work / "programs.img"
         build_minix.build(volume, [], [(app, "/bin/greeting")])
         for image in args.images:
@@ -57,7 +61,7 @@ def main():
                 boot.read_prompt(serial)
                 reply = boot.command(serial, "run /bin/greeting")
                 assert reply == b"run /bin/greeting\r\nHello from Cupid16.\r\nExit 0\r\n" + boot.PROMPT, reply
-    print("The extracted SDK built both window examples and ran its console example in both guests.")
+    print("The extracted SDK built the window and control samples and ran its console example in both guests.")
 
 
 if __name__ == "__main__":
