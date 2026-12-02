@@ -8,31 +8,58 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   floppy:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Identify the runner image
+        id: runner-image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Cache Ubuntu packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/cupid16-apt/*.deb
+          key: ubuntu-24.04-${{ runner.arch }}-${{ steps.runner-image.outputs.version }}-${{ hashFiles('.github/workflows/boot.yml') }}
+      - name: Cache IA-16 packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/cupid16-ia16/packages/*.deb
+          key: ia16-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('Tools/install-ia16.sh') }}
       - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y gcc nasm doxygen python3-venv qemu-system-x86 libgmp10 libmpc3 libmpfr6 dosfstools mtools
-      - name: Test both configurations
+        shell: bash
         run: |
           toolchain="$RUNNER_TEMP/cupid16-ia16"
-          sh Tools/install-ia16.sh "$toolchain"
-          export PATH="$toolchain/usr/bin:$PATH"
-          export LD_LIBRARY_PATH="$toolchain/usr/x86_64-linux-gnu/ia16-elf/lib"
+          sh Tools/install-ia16.sh "$toolchain" &
+          toolchain_pid=$!
+
+          archives="$RUNNER_TEMP/cupid16-apt"
+          mkdir -p "$archives"
+          apt_options=(-o "Dir::Cache::archives=$archives" --no-install-recommends -y)
+          packages=(gcc nasm doxygen python3-venv qemu-system-x86 libgmp10 libmpc3 libmpfr6 dosfstools mtools)
+          if ! sudo apt-get "${apt_options[@]}" -o Acquire::Retries=0 install "${packages[@]}"; then
+            sudo apt-get update
+            sudo apt-get "${apt_options[@]}" install "${packages[@]}"
+          fi
+
           python3 -m venv "$RUNNER_TEMP/cupid16-test"
           "$RUNNER_TEMP/cupid16-test/bin/pip" install -r Tests/requirements.txt
-          make -j2 test PYTHON="$RUNNER_TEMP/cupid16-test/bin/python"
+          wait "$toolchain_pid"
+          printf '%s\n' "$toolchain/usr/bin" >> "$GITHUB_PATH"
+          printf 'LD_LIBRARY_PATH=%s\n' "$toolchain/usr/x86_64-linux-gnu/ia16-elf/lib" >> "$GITHUB_ENV"
+      - name: Test both configurations
+        env:
+          PYTHONUNBUFFERED: '1'
+        run: make -j"$(nproc)" --output-sync=target test PYTHON="$RUNNER_TEMP/cupid16-test/bin/python"
       - name: Compare clean debug and release distributions
-        run: |
-          toolchain="$RUNNER_TEMP/cupid16-ia16"
-          export PATH="$toolchain/usr/bin:$PATH"
-          export LD_LIBRARY_PATH="$toolchain/usr/x86_64-linux-gnu/ia16-elf/lib"
-          python3 Tests/reproducible.py
+        run: python3 Tests/reproducible.py
       - name: Build the SDK reference
         run: |
           python3 -m zipfile -e out/sdk/cupid16-sdk.zip "$RUNNER_TEMP/sdk-docs"

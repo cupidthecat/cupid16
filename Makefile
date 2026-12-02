@@ -317,27 +317,39 @@ audit: system hard-disk debug out/debug/system.img out/debug/hard-disk.img $(AUD
 	$(PYTHON) Tools/audit_cpu.py --nasm "$(NASM)" --ar "$(AR16)" --build out/debug --build out/release \
 		--startup out/sdk/crt0.o --library out/sdk/libc.a $(NATIVE_BINARIES) $(AUDIT_PROBES)
 
-test: audit desktop-system out/debug/desktop-system.img out/debug/desktop-hard-disk.img \
-      out/host/rtc-test out/host/minix-test out/host/fat-write-test out/host/graphics-test out/host/mouse-test
+.PHONY: test-host test-video test-desktop-release test-desktop-debug test-fat test-boot test-minix test-programs test-sdk
+test: audit test-boot test-minix test-desktop-release test-desktop-debug test-programs test-fat test-video test-sdk test-host
+
+test-host: out/host/rtc-test out/host/graphics-test out/host/mouse-test
 	out/host/rtc-test
 	out/host/graphics-test
 	out/host/mouse-test
 	$(PYTHON) Tests/font_resource.py
+
+test-video: release debug out/host/video-app.aout
 	$(PYTHON) Tests/video.py --qemu "$(QEMU)" --program out/host/video-app.aout \
 		out/release/cupid16.img out/debug/cupid16.img
+
+test-desktop-release test-desktop-debug: test-desktop-%: out/%/desktop-system.img out/%/desktop-hard-disk.img out/%/system.img
 	$(PYTHON) Tests/desktop.py --nasm "$(NASM)" --qemu "$(QEMU)" \
-		--startup-floppy out/release/desktop-system.img --startup-floppy out/debug/desktop-system.img \
-		--startup-hard-disk out/release/desktop-hard-disk.img --startup-hard-disk out/debug/desktop-hard-disk.img \
-		out/release/system.img out/debug/system.img
+		--startup-floppy out/$*/desktop-system.img --startup-hard-disk out/$*/desktop-hard-disk.img \
+		out/$*/system.img
+
+test-fat: out/release/system.img out/debug/system.img out/release/hard-disk.img out/host/fat-write-test
 	$(PYTHON) Tests/fat_media.py --qemu "$(QEMU)" --hard-disk out/release/hard-disk.img --fault-check out/host/fat-write-test \
 		out/release/system.img out/debug/system.img
-	$(PYTHON) Tests/boot.py --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
+
+test-boot test-minix test-programs: system hard-disk debug out/debug/system.img out/debug/hard-disk.img \
+                                   $(AUDIT_PROBES) out/host/minix-test
+	$(PYTHON) Tests/boot.py --suite $(@:test-%=%) --nasm "$(NASM)" --qemu "$(QEMU)" --minix-check out/host/minix-test \
 		--app out/host/app.aout --file-app out/host/file-app.aout --cat out/apps/cat --sh out/apps/sh --ls out/apps/ls \
 		--libc-app out/host/libc-app.aout --pipe-app out/host/pipe-app.aout --write-app out/host/write-app.aout \
 		--dir-app out/host/dir-app.aout --mkdir out/apps/mkdir --rmdir out/apps/rmdir --system-root out/system/root.img \
 		--system-release out/release/system.img --system-debug out/debug/system.img \
 		--hard-disk-release out/release/hard-disk.img --hard-disk-debug out/debug/hard-disk.img \
 		out/release/cupid16.img out/debug/cupid16.img
+
+test-sdk: sdk release debug
 	$(PYTHON) Tests/sdk.py --make "$(MAKE)" --cc "$(CC16)" --ld "$(LD16)" --qemu "$(QEMU)" \
 		$(SDK_ARCHIVE) out/release/cupid16.img out/debug/cupid16.img
 
