@@ -1179,20 +1179,12 @@ def check_boot(args):
         print("Corrupt payload rejection passed")
 
 
-def check_programs(args):
+def check_minix(args):
     with TemporaryDirectory(prefix="cupid16-") as temporary:
         work = Path(temporary)
         check_files(args.qemu, args.release, work, args.minix_check, args.app.read_bytes(),
                     args.file_app.read_bytes())
         print("MINIX file commands, a.out execution, native file syscalls, and reboot persistence passed")
-        check_native_apps(args.qemu, args.release, work, args.cat.read_bytes(),
-                          args.libc_app.read_bytes(), args.app.read_bytes())
-        print("Native C startup, heap, process, file and terminal reads, and cat passed")
-        check_pipes(args.qemu, args.release, work, args.cat.read_bytes(), args.pipe_app.read_bytes())
-        print("Pipe blocking, byte order, descriptor copies, and native pipeline passed")
-        check_shell(args.qemu, args.release, work, args.cat.read_bytes(), args.sh.read_bytes(),
-                    args.ls.read_bytes(), args.dir_app.read_bytes())
-        print("Native shell, working directories, directory streams, and ls passed")
         check_native_writes(args.qemu, args.release, work, args.cat.read_bytes(),
                             args.sh.read_bytes(), args.write_app.read_bytes())
         print("Native file writes, shell output redirection, and reboot persistence passed")
@@ -1205,6 +1197,19 @@ def check_programs(args):
         print("Installed root hierarchy, ln, rm, mv, and writable session persistence passed")
         check_root_builder(args.qemu, args.release, work)
         print("Root image reproducibility, failure handling, and indirect data passed")
+
+
+def check_programs(args):
+    with TemporaryDirectory(prefix="cupid16-") as temporary:
+        work = Path(temporary)
+        check_native_apps(args.qemu, args.release, work, args.cat.read_bytes(),
+                          args.libc_app.read_bytes(), args.app.read_bytes())
+        print("Native C startup, heap, process, file and terminal reads, and cat passed")
+        check_pipes(args.qemu, args.release, work, args.cat.read_bytes(), args.pipe_app.read_bytes())
+        print("Pipe blocking, byte order, descriptor copies, and native pipeline passed")
+        check_shell(args.qemu, args.release, work, args.cat.read_bytes(), args.sh.read_bytes(),
+                    args.ls.read_bytes(), args.dir_app.read_bytes())
+        print("Native shell, working directories, directory streams, and ls passed")
         check_packed_programs(args.qemu, (args.release, args.debug), work,
                               args.app.read_bytes(), args.sh)
         print("Packed near text and data, malformed streams, and execve cleanup passed")
@@ -1214,7 +1219,7 @@ def check_programs(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("all", "boot", "programs"), default="all")
+    parser.add_argument("--suite", choices=("all", "boot", "minix", "programs"), default="all")
     parser.add_argument("--nasm", required=True)
     parser.add_argument("--qemu", required=True)
     parser.add_argument("--minix-check", type=Path, required=True)
@@ -1239,6 +1244,8 @@ def main():
     args = parser.parse_args()
     if args.suite in ("all", "boot"):
         check_boot(args)
+    if args.suite in ("all", "minix"):
+        check_minix(args)
     if args.suite in ("all", "programs"):
         check_programs(args)
 
