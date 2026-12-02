@@ -141,11 +141,15 @@ def check_entries(qemu, session, screenshot):
             assert shell(serial, "ls") == b"   \r\n"
             serial.sendall(b"desktop\r")
             expect_pixels(monitor, screenshot, {(200, 86): ACTIVE})
-            type_keys(monitor, "delete")
+            pointer = SerialPointer(channel)
+            pointer.wait_ready(monitor, screenshot)
+            press_key(monitor, "delete")
             expect_labels(monitor, screenshot, {(235, 196): "..." + long_folder[-36:]})
-            type_keys(monitor, "tab", "ret")
+            click(247, 247)
             expect_pixels(monitor, screenshot, {(145, 150): DESK})
-            press_key(monitor, "esc")
+            click(23, 17)
+            expect_labels(monitor, screenshot, {(22, 104): "Exit to shell"})
+            click(68, 107)
             read_console(serial, PROMPT)
 
     with boot(qemu, session) as (serial, monitor):
