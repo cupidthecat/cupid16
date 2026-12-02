@@ -7,7 +7,7 @@ import struct
 from tempfile import TemporaryDirectory
 
 from boot import boot, listen, read_console, type_keys
-from desktop import ACTIVE, PAPER, PROMPT, WHITE, SerialPointer, expect_file_names
+from desktop import ACTIVE, BLUE, PAPER, PROMPT, WHITE, SerialPointer, expect_file_names
 from desktop import expect_folder_error, expect_labels, expect_pixels
 from build_minix import build
 from desktop_file_actions import shell
@@ -138,6 +138,7 @@ def check_mounts(qemu, system, work, probe):
             type_keys(monitor, "ret")
             expect_file_names(monitor, screenshot, ["nested", "note", "out", "saved"])
             type_keys(monitor, "down")
+            expect_labels(monitor, screenshot, {(170, 138): "note"}, ink=WHITE, paper=BLUE)
             open_transfer(monitor, screenshot, "note")
             enter_destination(monitor, screenshot, "/tmp")
             type_keys(monitor, "ret")
