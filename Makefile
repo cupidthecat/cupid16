@@ -363,7 +363,7 @@ out/%/segments.txt: out/%/kernel.elf $(APP_ELFS)
 	$(READELF16) --wide --program-headers $^ > $@
 
 out/%/manifest.json: $(addprefix out/%/,$(IMAGE_NAMES)) out/%/kernel.bin out/%/kernel.elf \
-                     out/%/kernel.map out/%/segments.txt out/system/root.img $(SDK_ARCHIVE) \
+                     out/%/kernel.map out/%/segments.txt out/system/root.img $(SDK_ARCHIVE) $(SYSTEM_ASSETS) \
                      $(NATIVE_BINARIES) $(APP_ELFS) $(APP_MAPS) Tools/build_manifest.py
 	$(PYTHON) Tools/build_manifest.py $@ $(filter-out %.py,$^)
 
