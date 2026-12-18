@@ -64,14 +64,14 @@ def installed(disk, path, expected):
 
 
 @contextmanager
-def machine(program, roms, folder):
+def machine(program, roms, folder, startup=boot_menu, select="Return"):
     args = [program, "-N", "-P", folder, "-R", roms, "-O", folder / "global.cfg"]
     with subprocess.Popen(args) as process:
         try:
-            wait_for(process, boot_menu, "AMI boot menu")
+            wait_for(process, startup, "boot screen", timeout=90)
             subprocess.run(["xdotool", "search", "--onlyvisible", "--name",
                             "86Box", "windowfocus"], check=True)
-            keys("Return")
+            keys(select)
             yield process
         except Exception:
             screen().save("build/at-failure.png")

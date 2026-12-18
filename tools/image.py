@@ -1,4 +1,4 @@
-"""Build a deterministic IDE image with a cupid-fs partition."""
+"""@file Build a deterministic IDE image with a cupid-fs partition."""
 from pathlib import Path
 from struct import pack, unpack_from
 import sys

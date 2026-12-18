@@ -116,3 +116,33 @@ wrap_count:
     mov dx,[bx+4]
     div word [bx+6]
     ret
+
+; number(unsigned long). The caller pops the argument. Preserve BP,
+; use up to ten words for digits and clobber AX, BX, CX, DX and flags.
+; Divide the high word first so the low quotient always fits in AX.
+global number
+extern putch
+number:
+    push bp
+    mov bp,sp
+    mov cx,[bp+4]
+    mov ax,[bp+6]
+    mov bx,10
+.digit:
+    xor dx,dx
+    div bx
+    xchg ax,cx
+    div bx
+    add dl,'0'
+    push dx
+    xchg ax,cx
+    mov dx,ax
+    or dx,cx
+    jnz .digit
+.emit:
+    call putch
+    pop dx
+    cmp sp,bp
+    jne .emit
+    pop bp
+    ret

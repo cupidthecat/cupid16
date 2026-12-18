@@ -51,9 +51,16 @@ word checksum(word sum, const byte *buf, word count);
 int equal(const char *a, const char *b);
 int writable_mount(int recovery);
 int fsck(void);
+void number(dword n);
+void memory(word conventional);
+int readline(char *line);
+void list(Node *node);
+void cat(Node *node);
 /* A fill callback may return UNCHANGED for a range of its own saved file. */
 #define UNCHANGED 2
 typedef int (*FillBlock)(word index, byte *buf, word size);
+void offline_check(int repair);
+const char *restore_kernel(FillBlock fill, word size, word sum);
 typedef struct {
     const Node *source;
     const char *line;

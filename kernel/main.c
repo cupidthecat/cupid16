@@ -7,69 +7,6 @@ static int recovery;
 static const char *open_document;
 static int resume;
 
-static void number(dword n)
-{
-    static const dword places[] = {1000000000UL, 100000000UL, 10000000UL, 1000000UL, 100000UL,
-                                   10000UL,      1000UL,      100UL,      10UL,      1UL};
-    word i, digit, started = 0;
-    for (i = 0; i < 10; ++i) {
-        digit = 0;
-        while (n >= places[i]) {
-            n -= places[i];
-            ++digit;
-        }
-        if (started || digit || i == 9) {
-            putch('0' + digit);
-            started = 1;
-        }
-    }
-}
-
-static void memory(void)
-{
-    dword free_bytes, largest;
-    heap_stats(&free_bytes, &largest);
-    number(conventional);
-    print(" KiB conventional, ");
-    number(free_bytes);
-    print(" bytes free, ");
-    number(largest);
-    print(" largest block\n");
-}
-
-static int readline(char *line)
-{
-    word n = 0, c;
-    int overflow = 0;
-    for (;;) {
-        c = key() & 255;
-        if (c == 3 || c == 27) {
-            print("^C\n");
-            return 0;
-        }
-        if (c == 13) {
-            print("\n");
-            line[n] = 0;
-            if (overflow)
-                print("Line too long\n");
-            return !overflow;
-        }
-        if (overflow)
-            continue;
-        if (c == 8 && n) {
-            print("\b \b");
-            --n;
-        } else if (c >= 32 && c < 127) {
-            if (n + 1 >= LINE)
-                overflow = 1;
-            else {
-                line[n++] = c;
-                putch(c);
-            }
-        }
-    }
-}
-
 void copy(char *dst, const char *src)
 {
     while ((*dst++ = *src++) != 0)
@@ -109,45 +46,6 @@ int path_for(const char *arg, char *out)
     }
     out[n] = 0;
     return 1;
-}
-
-static void list(Node *node)
-{
-    Entry entries[16];
-    word i;
-    if (node->type != DIR_NODE || !read_block(node, 0, entries)) {
-        print("Cannot read directory\n");
-        return;
-    }
-    for (i = 0; i < 16; ++i) {
-        if (entries[i].ino && !entries[i].name[NAME_SIZE - 1]) {
-            print(entries[i].name);
-            print("\n");
-        }
-    }
-}
-
-static void cat(Node *node)
-{
-    byte buf[SECTOR];
-    dword left = node->size;
-    word i = 0, j, sum = 0;
-    while (left) {
-        word n = left > SECTOR ? SECTOR : (word)left;
-        if (!read_block(node, i++, buf)) {
-            print("File read error\n");
-            return;
-        }
-        sum = checksum(sum, buf, n);
-        for (j = 0; j < n; ++j) {
-            if (buf[j] == '\n')
-                putch('\r');
-            putch(buf[j]);
-        }
-        left -= n;
-    }
-    if (sum != node->sum)
-        print("File checksum error\n");
 }
 
 static void redirect(char *arg, int copy_file)
@@ -251,7 +149,7 @@ static void command(char *line)
         else
             edit_path(cwd, path);
     } else if (equal(line, "mem"))
-        memory();
+        memory(conventional);
     else if (equal(line, "fsck"))
         print(fsck() ? "cupid-fs clean\n" : "Check failed or journal pending\n");
     else if (equal(line, "cp") || equal(line, "echo"))
@@ -318,7 +216,7 @@ void main16(word drive, word start, word count, word kb)
         print("Recovery (read-only)\n");
     } else
         copy(cwd, "/home/me");
-    memory();
+    memory(conventional);
     if (!recovery)
         startup();
     for (;;) {

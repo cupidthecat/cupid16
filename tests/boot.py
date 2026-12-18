@@ -1,4 +1,4 @@
-"""Boot disposable IDE disks. Send AT keys through QMP and read port E9."""
+"""@file Boot disposable disks. Send AT keys through QMP and read port E9."""
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -99,7 +99,7 @@ class Guest:
 
 
 @contextmanager
-def boot(disk, fail_write=None, stop_on_error=False):
+def boot(disk, fail_write=None, stop_on_error=False, floppy=None, ram=4):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         if fail_write is not None:
@@ -108,11 +108,14 @@ def boot(disk, fail_write=None, stop_on_error=False):
                               f'sector = "{START + fail_write}"\n')
             disk = f"blkdebug:{config}:{disk}"
         errors = "stop" if stop_on_error else "report"
-        args = ["qemu-system-i386", "-machine", "pc", "-cpu", "486", "-m", "4",
-                "-nic", "none", "-display", "none", "-serial", "none", "-boot", "c",
-                "-drive", f"file={disk},format=raw,if=ide,cache=writethrough,werror={errors}",
+        args = ["qemu-system-i386", "-machine", "pc", "-cpu", "486", "-m", str(ram),
+                "-nic", "none", "-display", "none", "-serial", "none", "-boot", "a" if floppy else "c",
                 "-debugcon", f"file:{path}/console", "-no-reboot", "-S",
                 "-qmp", f"unix:{path}/qmp,server=on,wait=off"]
+        if disk is not None:
+            args += ["-drive", f"file={disk},format=raw,if=ide,cache=writethrough,werror={errors}"]
+        if floppy:
+            args += ["-drive", f"file={floppy},format=raw,if=floppy,readonly=on"]
         with subprocess.Popen(args) as process:
             try:
                 vm = Guest(process, path)

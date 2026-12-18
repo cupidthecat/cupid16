@@ -58,7 +58,8 @@ int verify_file(const Node *node)
     return sum == node->sum;
 }
 
-static int check_tree(int verify_data)
+/* Return the first bad inode, or zero after a complete scan. */
+static word bad_inode(int verify_data)
 {
     word i, j, k, queue[64], next = 0, count = 1;
     byte seen[64];
@@ -68,21 +69,22 @@ static int check_tree(int verify_data)
     for (i = 0; i < FIRST_DATA; ++i)
         claim(i);
     if (nodes[0].type || nodes[ROOT].type != DIR_NODE)
-        return 0;
+        return ROOT;
     queue[0] = ROOT;
     seen[ROOT] = 1;
     while (next < count) {
-        Node *node = &nodes[queue[next++]];
+        word ino = queue[next++];
+        Node *node = &nodes[ino];
         if (!check_blocks(node))
-            return 0;
+            return ino;
         if (node->type == FILE_NODE) {
             if (verify_data && !verify_file(node))
-                return 0;
+                return ino;
             continue;
         }
         if (node->type != DIR_NODE || node->size != SECTOR || !read_block(node, 0, entries) ||
             checksum(0, (byte *)entries, SECTOR) != node->sum)
-            return 0;
+            return ino;
         for (i = 0; i < 16; ++i) {
             char *name = entries[i].name;
             j = entries[i].ino;
@@ -90,21 +92,21 @@ static int check_tree(int verify_data)
                 continue;
             if (j >= 64 || seen[j] || !name[0] || name[NAME_SIZE - 1] || equal(name, ".") ||
                 equal(name, ".."))
-                return 0;
+                return ino;
             for (k = 0; name[k]; ++k)
                 if (name[k] == '/')
-                    return 0;
+                    return ino;
             for (k = 0; k < i; ++k)
                 if (entries[k].ino && equal(name, entries[k].name))
-                    return 0;
+                    return ino;
             seen[j] = 1;
             queue[count++] = j;
         }
     }
     for (i = 1; i < 64; ++i)
         if (nodes[i].type && !seen[i])
-            return 0;
-    return 1;
+            return i;
+    return 0;
 }
 
 static int metadata(int log, int write)
@@ -118,15 +120,18 @@ static int metadata(int log, int write)
     return 1;
 }
 
-static int consistent(int deep)
+static int bitmap_matches(void)
 {
     word i;
-    if (!check_tree(deep))
-        return 0;
     for (i = 0; i < SECTOR; ++i)
         if (bitmap[i] != used[i])
             return 0;
     return 1;
+}
+
+static int consistent(int deep)
+{
+    return !bad_inode(deep) && bitmap_matches();
 }
 
 static word metadata_sum(void)
@@ -155,6 +160,13 @@ int fsck(void)
     return disk(2, header, 0) && !nonzero_header(0) && metadata(0, 0) && consistent(1);
 }
 
+/* Both boot paths must agree on which transactions are safe to replay. */
+static int valid_journal(void)
+{
+    return !nonzero_header(3) && header[0] == 0xc016 && header[2] == (word)~header[1] &&
+           metadata(1, 0) && metadata_sum() == header[1] && consistent(1);
+}
+
 int writable_mount(int recovery)
 {
     writable = 0;
@@ -165,8 +177,7 @@ int writable_mount(int recovery)
             print("Journal pending. Disk unchanged.\n");
             return 0;
         }
-        if (nonzero_header(3) || header[0] != 0xc016 || header[2] != (word)~header[1] ||
-            !metadata(1, 0) || metadata_sum() != header[1] || !consistent(1) || !install()) {
+        if (!valid_journal() || !install()) {
             print("Journal error\n");
             return 0;
         }
@@ -331,7 +342,7 @@ static int begin(void)
 /* A null result means the journal and home sectors both reached the disk. */
 static const char *commit(void)
 {
-    if (!check_tree(1))
+    if (bad_inode(1))
         return "Cannot save. Original unchanged.";
     memcpy(bitmap, used, sizeof bitmap);
     clear(header, sizeof header);
@@ -344,6 +355,100 @@ static const char *commit(void)
     }
     return 0;
 }
+
+#ifdef RESCUE
+/* Replace only the existing boot file. Keep its old blocks allocated
+   until the journal publishes the replacement and the new bitmap. */
+const char *restore_kernel(FillBlock fill, word size, word sum)
+{
+    Node original;
+    Save input;
+    word ino, i, spare = 0, needed = chunks(size);
+    const char *error;
+    if (!disk(2, header, 0) || nonzero_header(0) || !metadata(0, 0) || !consistent(0))
+        return "Check the disk with fsck first.";
+    ino = lookup("/boot/kernel", &original);
+    if (!ino || original.type != FILE_NODE || original.size != size || original.sum != sum)
+        return "Backup does not match /boot/kernel.";
+    if (verify_file(&original))
+        return "Kernel already intact.";
+    for (i = 1; i < 64; ++i)
+        if (i != ino && nodes[i].type == FILE_NODE && !verify_file(&nodes[i]))
+            return "Another file failed verification. Disk unchanged.";
+    if (needed > DIRECT)
+        ++needed;
+    for (i = FIRST_DATA; i < BLOCKS && spare < needed; ++i)
+        if (!(used[i >> 3] & (1 << (i & 7))))
+            ++spare;
+    if (spare < needed)
+        return "Insufficient space for a second kernel.";
+    next_block = FIRST_DATA;
+    clear(&input, sizeof input);
+    input.fill = fill;
+    input.size = size;
+    input.create_only = 1;
+    if (!write_file(&nodes[ino], &input) || nodes[ino].sum != sum)
+        return "Backup copy failed. Original unchanged.";
+    error = commit();
+    if (error)
+        return error;
+    if (!fsck() || lookup("/boot/kernel", &original) != ino || original.size != size ||
+        original.sum != sum)
+        return "Cannot verify restored kernel.";
+    return "Kernel restored. Eject the floppy and reboot.";
+}
+
+/* Only the floppy offers repair. Never guess which copy to use if the
+   commit sector is damaged or two inodes claim the same block. */
+void offline_check(int repair)
+{
+    int pending;
+    word failed;
+    if (!disk(2, header, 0)) {
+        print("Cannot read journal\n");
+        return;
+    }
+    pending = nonzero_header(0);
+    if (pending) {
+        if (!valid_journal()) {
+            print("Invalid journal. Disk unchanged.\n");
+            return;
+        }
+        print("Verified journal pending. ");
+    } else {
+        if (!metadata(0, 0)) {
+            print("Cannot read metadata\n");
+            return;
+        }
+        failed = bad_inode(1);
+        if (failed) {
+            print("Check failed at inode ");
+            number(failed);
+            print(". Disk unchanged.\n");
+            return;
+        }
+        if (bitmap_matches()) {
+            print("cupid-fs clean\n");
+            return;
+        }
+        print("Allocation bitmap mismatch. ");
+    }
+    if (!repair) {
+        print("Run repair to fix it.\n");
+        return;
+    }
+    if (pending ? !install() : commit() != 0) {
+        print("Repair failed. Run fsck again.\n");
+        return;
+    }
+    if (!fsck()) {
+        print("Cannot verify repair. Run fsck again.\n");
+        return;
+    }
+    print(pending ? "Journal replayed.\n" : "Bitmap rebuilt.\n");
+    print("cupid-fs clean\n");
+}
+#endif
 
 static void empty(Node *node)
 {

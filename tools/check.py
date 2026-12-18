@@ -1,4 +1,4 @@
-"""Inspect instruction boundaries in linked code, excluding strings and tables."""
+"""@file Inspect instruction boundaries in linked code, excluding strings and tables."""
 from pathlib import Path
 import re
 import subprocess
@@ -30,12 +30,12 @@ def audit(path):
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
-        # The first data byte in the boot sector follows the last far jump.
-        listing = (BUILD / "mbr.lst").read_text()
-        end = int(re.search(r"([0-9A-F]{8})\s+00\s+drive db", listing)[1], 16)
-        out = BUILD / "mbr.text"
-        out.write_bytes((BUILD / "mbr.bin").read_bytes()[:end])
-        audit(out)
+        for name in ("mbr", "rescue-boot"):
+            listing = (BUILD / (name + ".lst")).read_text()
+            end = int(re.search(r"([0-9A-F]{8})\s+00\s+drive db", listing)[1], 16)
+            out = BUILD / (name + ".text")
+            out.write_bytes((BUILD / (name + ".bin")).read_bytes()[:end])
+            audit(out)
     for module in sys.argv[1:] or ("loader", "kernel"):
         out = BUILD / (module + ".text")
         subprocess.run(["ia16-elf-objcopy", "-O", "binary", "-j", ".text",
