@@ -104,8 +104,12 @@ void *memcpy(void *dest, const void *src, word n);
 void save(char *path, const Node *src, const char *text);
 void copy(char *dst, const char *src);
 int path_for(const char *arg, char *out);
+int editing(const char *path);
+int program_name(const char *name);
+void launch(const Node *node, const char *args);
+word program_status(void);
 int desktop(char *cwd);
-void edit_path(char *cwd, char *path);
+void edit_path(char *cwd, char *path, int viewing);
 void document_shell(const char *path);
 void main16(word drive, word start, word count, word kb);
 

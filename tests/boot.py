@@ -269,20 +269,17 @@ def persistence(disk):
 
 
 def filled_image(spare=0):
-    empty = make_image()
+    # Always give the editor both direct and indirect blocks. The size
+    # of /bin and the manuals changes how many filler files we need.
+    extra = {"Welcome.txt": b"old\n" + bytes(128 * SECTOR)}
+    empty = make_image(extra)
     available = BLOCKS - spare - sum(b.bit_count() for b in sector(empty, 1))
-    extra = {}
     while available:
         size = min(265, available)
         if size == 9:
             size = 8
-        extra[str(len(extra))] = bytes((size - (size > 8)) * SECTOR)
+        extra[str(len(extra) - 1)] = bytes((size - (size > 8)) * SECTOR)
         available -= size
-    # Keep room for one more directory entry by filling the last sectors
-    # in a file already present on the volume.
-    if len(extra) > 15:
-        tail = extra.pop("15")
-        extra["Welcome.txt"] = b"old\n" + tail
     raw = make_image(extra)
     assert sum(b.bit_count() for b in sector(raw, 1)) == BLOCKS - spare
     return raw

@@ -1,26 +1,33 @@
 The Cupid16 terminal
 
-Press F2 in Files to reach the cupid-sh$ prompt. Type a command and
-press Enter. Use Backspace while typing, or Ctrl-C or Esc to cancel the
-line. Type desk to go back to Files.
+Press F2 in Files to reach the cupid-sh$ prompt. Type a
+command and press Enter. Use Backspace while typing, or
+Ctrl-C or Esc to cancel the line. Type desk to go back to
+Files.
 
-    Command                    What it does
-    help                       List the available commands.
-    pwd                        Show the current folder.
-    cd [path]                  Change folder. With no path, go to /home/me.
-    ls [path]                  List a folder. With no path, list this folder.
-    cat path                   Show a file in the terminal.
-    cp source destination      Copy a file.
-    echo text                  Print a line.
-    echo text > destination    Save a line as a file. Replaces the destination.
-    edit path                  Edit a file or open a new document.
-    mem                        Show conventional memory and free space in RAM.
-    fsck                       Check the disk without changing it.
-    desk                       Open Files or return to the paused editor.
-    reboot                     Restart Cupid16.
+    help [topic]             List commands or open a guide.
+    pwd                      Show the current folder.
+    cd [path]                Change folders. Try cd alone
+                             to go home.
+    ls [path]                List a folder.
+    cat path                 Show a file.
+    cp source destination    Copy a file.
+    echo text                Print a line.
+    echo text > path         Save a line, replacing path.
+    edit path                Edit a new or saved document.
+    wc path                  Count lines, words and bytes.
+    as source.asm new.c16    Assemble a new program.
+    as -f src.asm old.c16    Rebuild an existing program.
+    ./new.c16                Run a program in this folder.
+    status                   Show the last program result.
+    mem                      Show memory and free space.
+    fsck                     Check the disk without writing.
+    desk                     Return to Files or the editor.
+    reboot                   Restart Cupid16.
 
-Try these in order. After edit opens the copy, change the line, save with
-Ctrl-S and close with Esc. Use cat again to read the saved result.
+Try these in order. After edit opens the copy, change the
+line, save with Ctrl-S and close with Esc. Use cat again to
+read the saved result.
 
     cd
     pwd
@@ -29,15 +36,30 @@ Ctrl-S and close with Esc. Use cat again to read the saved result.
     ls
     cat Another note.txt
     edit Another note.txt
+    wc Another note.txt
 
-For most commands, spaces in a path work as typed. The first argument
-to cp ends at the first space. Quoting, pipelines and shell scripts are
-future features. See cupid-fs.txt for paths and file names.
+The wc command takes the whole path, including spaces. It
+counts a word as a run of bytes between spaces, tabs or
+other ASCII whitespace. The line count includes only lines
+ending in LF. Try wc Welcome.txt on a fresh disk. The
+result should be 1 7 44.
 
-If you pressed F2 from inside the editor, the prompt can see saved
-files. Type desk to return and finish your changes. That terminal
-blocks reboot and a second edit while the document is open.
+Use ls /bin and ls /usr/bin to find programs. For programs
+there you can leave off .c16. Use ./ followed by the full
+name for a program in your folder. Type help programming to
+try the assembler. Use Page Up and Page Down to read a
+guide. Close an open document first.
 
-The same shell is available during read-only recovery. Its file reads,
-mem and fsck are useful there. See boot.txt for the separate rescue$
-prompt and its disk repair commands.
+For most commands, spaces in a path work as typed. The
+first argument to cp ends at the first space. Quoting,
+pipelines and shell scripts are future features. See
+cupid-fs.txt for paths and file names.
+
+If you pressed F2 from inside the editor, the prompt can
+see saved files. Type desk to return and finish your
+changes. That terminal blocks reboot and a second edit
+while the document is open.
+
+Read-only recovery disables native programs and the viewer.
+File reads, mem and fsck are useful there. See boot.txt for
+the separate rescue$ prompt and its disk repair commands.

@@ -1,0 +1,136 @@
+Write a program in Cupid16
+
+Open the terminal with F2. These commands use the assembler
+on a fresh Cupid16 disk. You can do the whole exercise
+inside the VM.
+
+    cd
+    cp /usr/src/hello.asm hello.asm
+    cat hello.asm
+    as hello.asm hello.c16
+    ./hello.c16
+    status
+
+The program prints Hello, Cupid16. The last command shows
+7, the number the program returned to the shell. Type desk,
+select hello.c16 and press Enter. Files shows the output
+and the exit status. Press a key to go back.
+
+Make it yours
+
+Type edit hello.asm in the terminal. The example looks
+like this, with a comment at the top.
+
+    mov ax, 1
+    mov bx, 1
+    mov cx, 15
+    mov dx, message
+    call far [0]
+    mov ax, 7
+    retf
+    message: db "Hello, Cupid16", 10
+
+AX selects the write service. BX selects the screen.
+CX counts the 14 characters between the quotes plus one
+newline. DX points to the first byte. The call prints
+those bytes. The last two instructions put 7 in AX and
+return to the caller.
+
+Replace Hello, Cupid16 with Hello, friends and change 7
+to 42. The two messages have the same length. Save with
+Ctrl-S. Press F2 while the source is open and try this.
+
+    as hello.asm friends.c16
+    ./friends.c16
+    status
+    desk
+
+Your cursor should be where you left it. Press Esc to
+close the editor. The assembler reads your last save.
+Use a new name ending in .c16 and leave spaces out of
+the source path. If you change the message length,
+update CX too.
+
+To rebuild an existing program, change 42 to 8 in
+hello.asm, save it and try these commands.
+
+    as -f hello.asm friends.c16
+    ./friends.c16
+    status
+
+The -f option replaces the named program after both
+passes succeed. It checks for a version 1 program header.
+Leave off -f to keep an existing file untouched.
+
+Try a loop
+
+Type edit sum.asm and enter these lines. Save and close.
+
+    mov cx, 5
+    xor ax, ax
+    again: add ax, cx
+    loop again
+    retf
+
+Run as sum.asm sum.c16 followed by ./sum.c16 and status.
+You should see 15. Each turn adds CX to AX. Loop takes
+one off CX and jumps to again while CX is nonzero.
+
+Read a key
+
+This program waits for one key, prints it and returns.
+Try it as key.asm. Run as key.asm key.c16, then ./key.c16.
+Press a letter. Typing at the prompt resumes after retf.
+
+    mov ax, 2
+    mov bx, 0
+    mov cx, 1
+    mov dx, letter
+    call far [0]
+    mov ax, 1
+    mov bx, 1
+    mov cx, 2
+    call far [0]
+    xor ax, ax
+    retf
+    letter: db 0, 10
+
+What the assembler accepts
+
+Use lowercase instructions and register names. Write one
+instruction per line. A semicolon starts a comment outside
+a quoted string. A label ends in a colon. Start a name
+with a letter or underscore. Digits may follow. Labels
+are case-sensitive. Use up to 23 characters per label.
+Avoid register names and the word far as labels.
+
+    Registers     ax cx dx bx sp bp si di
+    Two operands  mov add sub cmp xor and or
+    One register  inc dec push pop
+    Jumps         jmp je jne jz jnz ja jb loop
+    Calls         call label, call far [0]
+    No operands   ret retf nop cld lodsb stosb
+    Data          db "text", 10, 0
+                  dw 100, 0xff, label
+
+For two operands, put a register first, then a comma and
+a register, number or label. Numbers run from 0 to 65535.
+Use decimal or 0x with lowercase hex digits. A label as
+a value gives its address. To read or write a word at an
+address, use mov ax, [total] or mov [total], ax. Reserve
+the space with total: dw 0 after the return instruction.
+
+Use ret after a call to a local label. Use retf to end the
+program. Conditional jumps and loop reach up to 127 bytes
+forward or 128 bytes back from the next instruction.
+Use jmp for longer distances.
+
+A source line can hold 127 bytes. A program can use up to
+96 labels and 16384 bytes of instructions and data. The
+assembler reads the source twice. It reports errors with
+the file name and line number. It accepts a subset of
+286 assembly. There is no C compiler in the VM yet.
+
+Type help native for the register and file reference.
+Use a spare disk image for experiments. A mistake in a
+program can stop the VM or damage the disk.

@@ -1,57 +1,79 @@
 Boot, recovery and updates
 
-Start from the hard disk to open Files. If you prefer the terminal at
-startup, press F2 and enter echo shell > /etc/boot.conf, then reboot.
-To switch back, enter echo desk > /etc/boot.conf and reboot.
+Start from the hard disk to open Files. To start in the
+terminal instead, press F2 and enter these commands.
 
-Hold Shift as Cupid16 starts to enter read-only recovery. Use ls, cat
-and fsck to inspect files and the disk. Read-only recovery also opens
-when Cupid16 cannot read its boot settings or a saved draft. If it
-reports a pending journal, a normal boot can finish a verified write.
-For a disk you are troubleshooting, boot the rescue floppy and run fsck
-first.
+    echo shell > /etc/boot.conf
+    reboot
+
+To switch back, enter the following commands.
+
+    echo desk > /etc/boot.conf
+    reboot
+
+Hold Shift as Cupid16 starts to enter read-only recovery.
+Use ls, cat and fsck to inspect files and the disk.
+Read-only recovery also opens when Cupid16 cannot read its
+boot settings or a saved draft. If it reports a pending
+journal, a normal boot can finish a verified write. For a
+disk you are troubleshooting, boot the rescue floppy and
+run fsck first.
 
 Start the rescue floppy
 
-- In 86Box, set drive A to 1.44 MB in the AMI setup screen. Insert
-  rescue.img in drive A and press A when the XTIDE screen appears.
-- In QEMU, use the working hard disk from getting-started.txt, change
-  -boot c to -boot a and add the following drive argument.
+- In 86Box, set drive A to 1.44 MB in the AMI setup screen.
+  Insert rescue.img in drive A and press A when the XTIDE
+  screen appears.
+- In QEMU, use the working hard disk from
+  getting-started.txt, change -boot c to -boot a and add
+  the following drive argument.
 
-      -drive file=build/rescue.img,format=raw,if=floppy,readonly=on
+      -drive file=build/rescue.img,format=raw,if=floppy,\
+readonly=on
 
-- Look for the rescue$ prompt. It should appear even with the IDE disk
-  missing. Use mount to retry detection if the hard disk is unavailable.
-  Use full paths, such as ls /home/me or cat /home/me/Welcome.txt.
+- Look for the rescue$ prompt. It should appear even with
+  the IDE disk missing. Use mount to retry detection if the
+  hard disk is unavailable. Use full paths, such as ls
+  /home/me or cat /home/me/Welcome.txt.
 
 Check and repair a disk
 
-- Run fsck to check the mounted hard disk. It shows whether the disk is
-  clean, has a pending write, or needs another recovery step.
-- Run repair if fsck reports a verified pending journal or an allocation
-  bitmap mismatch. A damaged journal, crosslinked files or damaged
-  directories need a known good disk copy. Repair leaves these alone.
-- Use restore if /boot/kernel is damaged and you have the rescue floppy
-  from the installed build. It checks that the backup matches and needs
-  free space to write a replacement. After success, eject the floppy
-  and reboot.
+- Run fsck to check the mounted hard disk. It shows whether
+  the disk is clean, has a pending write, or needs another
+  recovery step.
+- Run repair if fsck reports a verified pending journal or
+  an allocation bitmap mismatch. A damaged journal,
+  crosslinked files or damaged directories need a known
+  good disk copy. Repair leaves these alone.
+- Use restore if /boot/kernel is damaged and you have the
+  rescue floppy from the installed build. It checks that
+  the backup matches and needs free space to write a
+  replacement. After success, eject the floppy and reboot.
 
 Install a new kernel and try the previous one
 
-1. Boot the new version's rescue floppy. Leave the working hard disk
-   attached and run fsck. Run repair first if it reports a verified
-   pending journal.
-2. Run install. It checks the new kernel, saves the previous one and
-   switches the hard disk to the new version. The operation needs space
-   for two kernels. Running install again with the same kernel keeps
-   the saved copy.
-3. Eject the floppy and boot from the hard disk. Hold Alt during startup
-   for a one-time boot of the previous version. The current loader also
-   tries the saved kernel automatically if it cannot load or verify the
-   new one. A kernel that starts and then hangs may need a reset and Alt.
-4. If you want the previous version to be the default again, boot the
-   rescue floppy and type rollback. It puts the saved kernel back and
-   clears the saved slot. Eject the floppy and reboot.
+1. Boot the new version's rescue floppy. Leave the working
+   hard disk attached and run fsck. Run repair first if it
+   reports a verified pending journal.
+2. Run install. It checks the new kernel, saves the
+   previous one and switches the hard disk to the new
+   version. The operation needs space for two kernels.
+   Running install again with the same kernel keeps the
+   saved copy.
+3. Eject the floppy and boot from the hard disk. Hold Alt
+   during startup for a one-time boot of the previous
+   version. The current loader also tries the saved kernel
+   automatically if it cannot load or verify the new one. A
+   kernel that starts and then hangs may need a reset and
+   Alt.
+4. If you want the previous version to be the default
+   again, boot the rescue floppy and type rollback. It puts
+   the saved kernel back and clears the saved slot. Eject
+   the floppy and reboot.
 
-Older Cupid16 disks can use install and rollback from the floppy. If the
-disk predates the Alt boot option, use the floppy for a rollback.
+Older Cupid16 disks can use install and rollback from the
+floppy. If the disk predates the Alt boot option, use the
+floppy for a rollback. Install updates the kernel only. The
+programs, example source and manuals come with a new hard
+disk image. Keep your earlier disk and use a separate VM
+copy to try the contents of the new disk.

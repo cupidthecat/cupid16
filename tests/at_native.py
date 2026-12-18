@@ -1,0 +1,85 @@
+"""@file Assemble a program, run it in the shell and cold boot it in Files on a 286."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from at import installed, keys, machine, screen, wait_for
+from at_rescue import text_on_screen
+from boot import contents, make_image
+
+
+def command(line):
+    key = {" ": "space", "/": "slash", ".": "period", "-": "minus"}
+    keys(*(key.get(c, c) for c in line), "Return")
+
+
+def exercise(program, roms, folder):
+    disk = folder / "cupid16.img"
+    disk.write_bytes(make_image({"story": b"one two\n" * 9173}))
+    shutil.copyfile("tools/86box.cfg", folder / "86box.cfg")
+    with machine(program, roms, folder) as process:
+        def expect(message):
+            wait_for(process, lambda: text_on_screen(folder, message), message, timeout=60)
+
+        wait_for(process, lambda: screen().getpixel((12, 200)) == (0, 170, 170), "Files")
+        keys("F2")
+        expect("return to Files")
+        command("help programming")
+        expect("Press a key to go back")
+        keys("Page_Down")
+        expect("write service")
+        keys("Page_Up")
+        expect("Press a key to go back")
+        expect("Turn page")
+        screen().save("build/at-native-help.png")
+        keys("Escape")
+        wait_for(process, lambda: screen().getpixel((12, 200)) == (0, 0, 0), "terminal")
+        command("wc story")
+        expect("9173 18346 73384")
+        command("as /usr/src/hello.asm hello.c16")
+        expect("Created hello")
+        command("as -f /usr/src/hello.asm hello.c16")
+        expect("Updated hello")
+        raw = disk.read_bytes()
+        app = contents(raw, "home/me/hello.c16")
+        assert app.startswith(b"C16X") and installed(disk, "home/me/hello.c16", app)
+        command("./hello.c16")
+        expect("Hello, Cupid")
+        command("mem")
+        expect("523264 bytes free, 523264 largest block")
+        assert text_on_screen(folder, "639 KiB conventional")
+        screen().save("build/at-native.png")
+        print("286 counted 73384 bytes, built and ran hello.c16 and returned all memory.", flush=True)
+    # Use fresh CMOS for the second boot so both runs use the same BIOS menu.
+    second = folder / "cold"
+    second.mkdir()
+    shutil.copyfile(disk, second / disk.name)
+    shutil.copyfile("tools/86box.cfg", second / "86box.cfg")
+    with machine(program, roms, second) as process:
+        wait_for(process, lambda: screen().getpixel((12, 200)) == (0, 170, 170), "Files")
+        keys("Down", "Down", "Return")
+        wait_for(process, lambda: text_on_screen(second, "Exit status 7"), "program return")
+        assert text_on_screen(second, "Hello, Cupid")
+        screen().save("build/at-native-files.png")
+        keys("Return")
+        wait_for(process, lambda: screen().getpixel((12, 200)) == (0, 170, 170), "Files restored")
+        keys("F2")
+        wait_for(process, lambda: text_on_screen(second, "return to Files"), "terminal")
+    assert (second / disk.name).read_bytes() == raw
+    print("286 cold launch from Files, exit status 7 and return to the terminal passed.")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, XDG_CONFIG_HOME=tmp, QT_QPA_PLATFORM="xcb",
+                       ALSOFT_DRIVERS="null", QT_SCALE_FACTOR="1")
+            subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1024x768x24 -nolisten tcp",
+                            sys.executable, __file__, *sys.argv[1:], tmp], env=env, check=True)
+    elif len(sys.argv) == 4 and "xvfb-run." in os.environ.get("XAUTHORITY", ""):
+        exercise(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(sys.argv[3]))
+    else:
+        sys.exit("Usage: python3 tests/at_native.py /path/to/86Box /path/to/roms")

@@ -7,6 +7,8 @@ BUILD = Path("build")
 SECTOR = 512
 BLOCKS = 4096
 START = 32
+GUIDES = ("getting-started", "cupid-desk", "cupid-sh", "cupid-fs", "memory", "boot",
+          "programming", "native")
 
 
 def checksum(data):
@@ -73,10 +75,15 @@ def make_image(extra=None, kernel_name="kernel"):
     assert 0 < len(loader) <= 15 * SECTOR and 0 < len(kernel) <= 0xe000
     home = {"Welcome.txt": b"Welcome to Cupid16. Type help for commands.\n"}
     home.update(extra or {})
+    programs = {name: (BUILD / name).read_bytes() for name in ("wc.c16", "as.c16")}
+    sources = {"hello.asm": Path("apps/hello.asm").read_text().encode("ascii")}
+    guides = {name + ".txt": Path("docs", name + ".txt").read_text().encode("ascii")
+              for name in GUIDES}
     fs = Volume()
     fs.insert({"boot": {"kernel": kernel}, "etc": {"boot.conf": b"desk\n"},
-               "home": {"me": home}, "bin": {}, "dev": {}, "lib": {"drivers": {}},
-               "mnt": {"dos": {}}, "tmp": {}, "usr": {"bin": {}, "src": {}},
+               "home": {"me": home}, "bin": programs, "dev": {}, "lib": {"drivers": {}},
+               "mnt": {"dos": {}}, "tmp": {},
+               "usr": {"bin": {}, "src": sources, "share": {"doc": guides}},
                "var": {"log": {}, "draft": b"", "draft.info": b""}})
     image = bytearray(8 * 1024 * 1024)
     image[:SECTOR] = mbr

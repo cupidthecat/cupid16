@@ -48,6 +48,11 @@ int path_for(const char *arg, char *out)
     return 1;
 }
 
+int editing(const char *path)
+{
+    return open_document && equal(path, open_document);
+}
+
 static void redirect(char *arg, int copy_file)
 {
     char path[LINE], *target = arg, *end;
@@ -76,7 +81,7 @@ static void redirect(char *arg, int copy_file)
     }
     if (!*target || *target == '>' || !path_for(target, path))
         print("Invalid destination\n");
-    else if (open_document && equal(path, open_document))
+    else if (editing(path))
         print("File open in editor. Type desk to return.\n");
     else
         save(path, copy_file ? &source : 0, arg);
@@ -118,6 +123,52 @@ static void startup(void)
     print("Invalid /etc/boot.conf. Recovery (read-only)\n");
 }
 
+/* Bare commands come from the system folders. A slash requests a specific file. */
+static int find_program(const char *name, char *path, Node *node)
+{
+    word n = 0;
+    while (name[n]) {
+        if (name[n] == '/')
+            return path_for(name, path) && lookup(path, node);
+        ++n;
+    }
+    if (n >= NAME_SIZE)
+        return 0;
+    copy(path, "/usr/bin/");
+    copy(path + 9, name);
+    if (!program_name(name))
+        copy(path + 9 + n, ".c16");
+    return lookup(path + 4, node) || lookup(path, node);
+}
+
+#define GUIDE_DIR "/usr/share/doc/"
+
+static void help(const char *topic)
+{
+    char path[LINE];
+    word i;
+    if (!*topic) {
+        print("help mem pwd cd ls cat cp echo edit fsck desk status reboot\n"
+              "Use ls /bin and ls /usr/bin to find programs.\n"
+              "Try help programming. Other guides include\n"
+              "getting-started cupid-desk cupid-sh cupid-fs memory boot native\n");
+        return;
+    }
+    if (recovery || open_document) {
+        print("Close the document or leave recovery to open a guide.\n");
+        return;
+    }
+    for (i = 0; topic[i]; ++i)
+        if (i >= NAME_SIZE - 5 || topic[i] == '/') {
+            print("Type help for topics.\n");
+            return;
+        }
+    copy(path, GUIDE_DIR);
+    copy(path + sizeof GUIDE_DIR - 1, topic);
+    copy(path + sizeof GUIDE_DIR - 1 + i, ".txt");
+    edit_path(cwd, path, 1);
+}
+
 static void command(char *line)
 {
     char path[LINE], *arg;
@@ -133,8 +184,11 @@ static void command(char *line)
     while (*arg == ' ')
         ++arg;
     if (equal(line, "help"))
-        print("help mem pwd cd ls cat cp echo edit fsck desk reboot\n");
-    else if (equal(line, "desk")) {
+        help(arg);
+    else if (equal(line, "status")) {
+        number(program_status());
+        print("\n");
+    } else if (equal(line, "desk")) {
         if (open_document)
             resume = 1;
         else
@@ -147,7 +201,7 @@ static void command(char *line)
         else if (!*arg || !path_for(arg, path))
             print("Usage: edit path\n");
         else
-            edit_path(cwd, path);
+            edit_path(cwd, path, 0);
     } else if (equal(line, "mem"))
         memory(conventional);
     else if (equal(line, "fsck"))
@@ -178,6 +232,11 @@ static void command(char *line)
             cat(&node);
         else
             print("Is a directory\n");
+    } else if (find_program(line, path, &node)) {
+        if (recovery)
+            print("Programs disabled in recovery\n");
+        else
+            launch(&node, arg);
     } else
         print("Unknown command\n");
 }

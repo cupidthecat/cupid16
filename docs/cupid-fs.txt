@@ -1,22 +1,29 @@
 Files, folders and cupid-fs
 
-Cupid-fs stores the files on your Cupid16 hard disk. In Files, you start
-in /home/me. From the terminal, type cd with no path to get back there.
-The root folder is /. A full path starts there, as in /home/me/My note.txt.
-If you are in your home folder, My note.txt is enough.
+Cupid-fs stores the files on your Cupid16 hard disk. In
+Files, you start in /home/me. From the terminal, type cd
+with no path to get back there. The root folder is /. A
+full path starts there, as in /home/me/My note.txt. If you
+are in your home folder, My note.txt is enough.
 
-    Folder      What you will find there
-    /home/me    Your files. Start here when trying the editor or shell.
-    /boot       The installed kernel and its previous copy, if present.
-    /etc        Boot settings, including boot.conf.
-    /tmp        A folder for temporary files.
-    /var        Recovery files and logs. The editor owns draft and draft.info.
+    Folder           Contents
+    /home/me         Your personal files.
+    /boot            Kernel and any rollback copy.
+    /etc             Settings, including boot.conf.
+    /bin             The assembler and wc.
+    /usr/bin         Other commands you can run by name.
+    /usr/src         The example program hello.asm.
+    /usr/share/doc   Guides you can open with help.
+    /tmp             Temporary files.
+    /var             Logs and editor recovery files.
 
-Names can contain spaces and are case-sensitive. Welcome.txt and
-welcome.txt are different names. The current disk holds up to 16 names
-in each folder and 63 files and folders in total. Keep any one file at
-or below 132 KiB. Use another existing folder when you run out of entries
-in one. Folder creation and the DOS exchange drive are planned features.
+Names can contain spaces and are case-sensitive.
+Welcome.txt and welcome.txt are different names. The
+current disk holds up to 16 names in each folder and 63
+files and folders in total. Keep any one file at or below
+132 KiB. Use another existing folder when you run out of
+entries in one. Folder creation and the DOS exchange drive
+are planned features.
 
 Make a copy from the terminal
 
@@ -24,18 +31,22 @@ Make a copy from the terminal
     cp Welcome.txt Welcome copy.txt
     cat Welcome copy.txt
 
-The copy keeps the original bytes, including line endings. The source
-argument to cp can have no spaces. For a text document with spaces in
-its name, open it in the editor and use F4 to save a new copy in the
-same folder. Use an unused name for Save As.
+The copy keeps the original bytes, including line endings.
+The source argument to cp can have no spaces. For a text
+document with spaces in its name, open it in the editor and
+use F4 to save a new copy in the same folder. Use an unused
+name for Save As.
 
-If the disk fills during a save, leave the editor open while you decide
-what to do. The earlier saved file stays available and the latest changes
-remain in the editor. If Cupid16 says to reboot and check the journal,
-let the next boot finish a complete save before opening the file again.
-After a reset, the recovery prompt can also offer the last complete draft.
+If the disk fills during a save, leave the editor open
+while you decide what to do. The earlier saved file stays
+available and the latest changes remain in the editor. If
+Cupid16 says to reboot and check the journal, let the next
+boot finish a complete save before opening the file again.
+After a reset, the recovery prompt can also offer the last
+complete draft.
 
-Use fsck to check a disk without changing files. If it reports a problem,
-see boot.txt for the rescue commands. To keep a backup outside Cupid16,
-shut down the VM and copy its working hard disk image on the host. Boot
-a copy of that image when you want to try disk repair or an update.
+Use fsck to check a disk without changing files. If it
+reports a problem, see boot.txt for the rescue commands. To
+keep a backup outside Cupid16, shut down the VM and copy
+its working hard disk image on the host. Boot a copy of
+that image when you want to try disk repair or an update.

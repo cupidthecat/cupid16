@@ -9,7 +9,7 @@ ALLOWED = set("""
 adc add and call cbw cld cli cmc cmp cmpsb cmpsw cwd dec div enter hlt imul inc int
 ja jc jcxz jmp jna jnc jnz jz jg jge jl jle jo jno js jns jpe jpo jng jnl jnge jnle
 lahf lea leave lds les lodsb loop mov mul neg nop not or out pop push ret rol ror
-sar sbb shl shr sti sub test xchg xor rep repe stosb stosw movsb movsw
+sar sbb shl shr sti sub test xchg xor rep repe stosb stosw movsb movsw retf
 """.split())
 
 

@@ -1,28 +1,40 @@
 Checking memory in Cupid16
 
-Open the terminal with F2 and type mem. Cupid16 shows three figures.
+Open the terminal with F2 and type mem. Cupid16 shows three
+figures.
 
-    Conventional memory   Memory the BIOS makes available to Cupid16.
-    Bytes free            Total unused space the system can allocate.
-    Largest block         The largest single gap in that free space.
+    Conventional memory   RAM available through the BIOS.
+    Bytes free            Total free space in the heap.
+    Largest block         Largest gap in that space.
 
-On the supplied 1 MiB AMI 286 profile, the BIOS reports 639 KiB of
-conventional memory. At a fresh boot, mem should show 523264 bytes free
-and the same number for the largest block. The machine's installed RAM
-and the memory listed by mem measure different things.
+On the supplied 1 MiB AMI 286 profile, the BIOS reports 639
+KiB of conventional memory. At a fresh boot, mem should
+show 523264 bytes free and the same number for the largest
+block. The machine's installed RAM and the memory listed by
+mem measure different things.
 
 Try it with a document
 
 1. Run mem in the terminal, then type desk.
-2. Edit a text file or start a new one. Type a few characters, press F2
-   and run mem again. A small insertion uses a 2 KiB block while the
-   editor is open. Files already saved to disk can be larger than the
+2. Edit a text file or start a new one. Type a few
+   characters, press F2 and run mem again. A small
+   insertion uses a 2 KiB block while the editor is open.
+   Files already saved to disk can be larger than the
    amount of memory used by an edit.
-3. Type desk. Save or discard the changes and close the document. Open
-   the terminal and run mem again. Closing the editor frees the memory
-   it used for insertions.
+3. Type desk. Save or discard the changes and close the
+   document. Open the terminal and run mem again. Closing
+   the editor frees the memory it used for insertions.
 
-If an edit runs out of memory, save the changes you already made and
-close the document before trying again. If the error mentions disk
-space, see cupid-fs.txt. A reset can lose edits newer than the last
-complete recovery copy.
+If an edit runs out of memory, save the changes you already
+made and close the document before trying again. If the
+error mentions disk space, see cupid-fs.txt. A reset can
+lose edits newer than the last complete recovery copy.
+
+Running a program
+
+Each foreground program needs a single block for its
+instructions, data and stack. If you see a request for free
+bytes, compare it with the largest block in mem. Close the
+editor to free its insertions. The program gives back its
+block when it returns. Try mem before and after wc
+Welcome.txt to check.

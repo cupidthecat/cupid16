@@ -76,7 +76,7 @@ static void row(word i)
     box(53, y, 534, 18, selected == i ? NAVY : WHITE);
     icon(y, folder);
     label(12, y + 1, ink, items[i].name);
-    label(48, y + 1, ink, folder ? "Folder" : "File");
+    label(48, y + 1, ink, folder ? "Folder" : program_name(items[i].name) ? "Program" : "File");
     if (!folder)
         value(65, y + 1, ink, sizes[i]);
 }
@@ -160,7 +160,7 @@ static int select_name(const char *name)
 }
 
 /* Start in the document's directory. Save As and F2 use this same folder. */
-void edit_path(char *cwd, char *path)
+void edit_path(char *cwd, char *path, int viewing)
 {
     char saved[LINE], *name = filename(path);
     Node node;
@@ -180,13 +180,17 @@ void edit_path(char *cwd, char *path)
         goto done;
     }
     exists = select_name(name);
+    if (!exists && viewing) {
+        print("Guide not found. Type help for topics.\n");
+        goto done;
+    }
     if (exists && (types[selected] != FILE_NODE || !inode(items[selected].ino, &node))) {
         print("Cannot open file\n");
         goto done;
     }
     if (video(0x12) == 0x12) {
         draw_folder();
-        edit(path, name, exists ? &node : 0, 0);
+        edit(path, name, exists ? &node : 0, viewing);
     }
     video(3);
 done:
@@ -252,7 +256,17 @@ int desktop(char *cwd)
                     if (!inode(items[selected].ino, &source) ||
                         !path_for(items[selected].name, path))
                         goto failed;
-                    edit(path, items[selected].name, &source, k != F3);
+                    if (k != F3 && program_name(items[selected].name)) {
+                        video(3);
+                        launch(&source, "");
+                        print("\nExit status ");
+                        number(program_status());
+                        print(". Press a key to return to Files.\n");
+                        key();
+                        if (video(0x12) != 0x12)
+                            goto failed;
+                    } else
+                        edit(path, items[selected].name, &source, k != F3);
                     copy(name, filename(path));
                 }
                 break;

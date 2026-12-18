@@ -4,9 +4,10 @@ LD = ia16-elf-ld
 CFLAGS = -march=i286 -mcmodel=tiny -Os -std=c89 -pedantic-errors -ffreestanding -Wall -Wextra -Werror -Iinclude
 B = build
 COMMON = $(B)/bytes.o $(B)/bios.o $(B)/fs.o
-KERNEL = $(B)/start.o $(B)/main.o $(B)/console.o $(B)/document.o $(B)/editor.o $(B)/heap.o \
+KERNEL = $(B)/start.o $(B)/main.o $(B)/native.o $(B)/enter.o $(B)/console.o $(B)/document.o $(B)/editor.o $(B)/heap.o \
          $(B)/memory.o $(B)/save.o $(B)/desk.o $(B)/vga.o $(COMMON)
 IMAGE = $(B)/cupid16.img
+PROGRAMS = $(B)/wc.c16 $(B)/as.c16
 .PHONY: all run test check
 all: $(IMAGE) $(B)/rescue.img check
 
@@ -15,6 +16,9 @@ $(B):
 
 $(B)/mbr.bin: boot/mbr.asm | $(B)
 	nasm -f bin -l $(B)/mbr.lst $< -o $@
+
+$(B)/enter.o: boot/native.asm | $(B)
+	nasm -f elf32 $< -o $@
 
 $(B)/bios.o $(B)/vga.o $(B)/memory.o $(B)/bytes.o: $(B)/%.o: boot/%.asm | $(B)
 	nasm -f elf32 $< -o $@
@@ -48,13 +52,32 @@ $(B)/rescue.img: $(B)/rescue-boot.bin $(B)/rescue.bin $(B)/kernel.bin tools/resc
 $(B)/%.bin: $(B)/%.elf
 	ia16-elf-objcopy -O binary $< $@
 
-$(IMAGE): $(B)/mbr.bin $(B)/loader.bin $(B)/kernel.bin tools/image.py
+$(B)/wc.o: apps/wc.asm | $(B)
+	nasm -f elf32 $< -o $@
+
+$(B)/app-start.o: apps/start.asm | $(B)
+	nasm -f elf32 $< -o $@
+
+$(B)/as.o: apps/as.c include/native.h | $(B)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(B)/as.elf: $(B)/app-start.o $(B)/as.o apps/native.ld
+	$(LD) -m elf_i386 -T apps/native.ld -o $@ $(filter %.o,$^)
+
+$(B)/wc.elf: $(B)/wc.o apps/native.ld
+	$(LD) -m elf_i386 -T apps/native.ld --defsym=stack_size=1024 -o $@ $(filter %.o,$^)
+
+$(B)/%.c16: $(B)/%.elf
+	ia16-elf-objcopy -O binary $< $@
+
+$(IMAGE): $(B)/mbr.bin $(B)/loader.bin $(B)/kernel.bin $(PROGRAMS) apps/hello.asm tools/image.py $(wildcard docs/*.txt)
 	python3 tools/image.py $@
 
-check: $(B)/loader.elf $(B)/kernel.elf $(B)/rescue.elf $(B)/mbr.bin $(B)/rescue-boot.bin
+check: $(B)/loader.elf $(B)/kernel.elf $(B)/rescue.elf $(B)/mbr.bin $(B)/rescue-boot.bin $(PROGRAMS)
 	ia16-elf-size $(B)/loader.elf $(B)/kernel.elf $(B)/rescue.elf
 	python3 tools/check.py
 	python3 tools/check.py rescue
+	python3 tools/check.py $(basename $(notdir $(PROGRAMS)))
 
 $(B)/heap-test.o: tests/heap.c $(wildcard include/*.h) | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -68,7 +91,8 @@ test: all $(B)/heap-test.bin
 	python3 tests/boot.py
 	python3 tests/rescue.py
 	python3 tests/update.py
+	python3 tests/native.py
 
 run: all
 	test -e $(B)/work.img || cp $(IMAGE) $(B)/work.img
-	qemu-system-i386 -cpu 486 -m 4 -nic none -drive file=$(B)/work.img,format=raw,if=ide,cache=writethrough -boot c
+	qemu-system-i386 -cpu 486 -m 1 -nic none -drive file=$(B)/work.img,format=raw,if=ide,cache=writethrough -boot c

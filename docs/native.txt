@@ -1,0 +1,122 @@
+Native programs and system calls
+
+Use this reference with help programming. If you write a
+program in the guest, as builds the header for you. Run
+trusted code on a copy of your disk. Real mode lets a
+program change memory anywhere in the running system.
+
+Starting a program
+
+The shell searches /bin and then /usr/bin for name.c16
+when you type name. Use ./name.c16 in the current folder
+or give the full path. The first space ends the command
+name. The rest of the line after leading spaces becomes
+one argument string. Enter in Files runs a .c16 file with
+an empty argument. The caller waits until the program ends.
+
+CS, DS, ES and SS start at the program segment. SI is 16.
+Interrupts are enabled and the direction flag is clear.
+SP points to the four-byte far return address. Treat other
+register values as unspecified. Keep the return address
+intact. Return with retf and put the exit status in AX.
+The shell's status command shows the last program result.
+A rejected image or memory request gives status 126.
+
+The first 256 bytes in your segment hold startup data.
+The offsets below are decimal.
+
+      0    Far pointer to the system call entry
+      4    Word holding the start of optional resources
+      6    Word holding the number of resource bytes
+      8    Word holding the initial stack top before entry
+     16    Argument text ending in a zero byte
+    256    First byte loaded from the program payload
+
+Using a service
+
+Put the service number in AX. Set the other registers as
+listed below and use call far [0] with DS pointing at your
+program. Read the result in AX. An error returns 65535.
+Other general and segment registers keep their values.
+Flags may change. Leave room for the 20-byte service frame
+and for interrupts on your stack. Offsets refer to your
+program segment. Every buffer must fit in the allocation.
+
+  1  Write to the console
+     BX is 1 for output or 2 for errors. DX points to CX
+     bytes, at most 512 per call. LF starts a new line.
+     Returns the count.
+
+  2  Read
+     BX is the handle. DX points to a buffer of CX bytes.
+     Handle 0 waits for one key without echo. A special
+     key can return a zero byte. For files, a read stops
+     at the next 512-byte boundary or the end of the file.
+     Add the returned byte count to your total. Read again
+     until a nonempty request returns zero.
+
+  3  Open a saved file for reading
+     DX points to a name ending in a zero byte. Relative
+     paths start in the caller's folder. The system checks
+     the file checksum and returns a handle from 3 to 7.
+
+  4  Close
+     BX is a file handle. Returns zero. Any handles left
+     open expire when the program returns.
+
+  5  Seek
+     BX is a file handle. CX holds the high word and DX
+     the low word of the new byte position. Positions
+     start at zero and can go up to the file length.
+     Returns zero. Console handles cannot seek.
+
+  6  Duplicate
+     BX is a file handle. Returns a new handle. Reading
+     or seeking with either one moves the same position.
+     Closing one leaves the other usable.
+
+  7  Create a file
+     BX points to a name ending in a zero byte. DX points
+     to CX bytes of data. The system saves all the bytes
+     in one operation. Returns zero on success. Choose a
+     new name inside an existing folder. Existing files
+     and the open document are protected. If the console
+     reports a journal error, reboot and check the file
+     before you try again.
+
+  8  Replace an existing file
+     Pass the same arguments as for service 7. Only use
+     this call when you want to replace the whole file.
+     Close all handles to it first. The running program,
+     the open document, /boot and the recovery files are
+     protected. Returns zero after a successful save.
+
+Program file format
+
+For a custom assembler or linker, start with this 20-byte
+header. All fields after the four signature bytes are
+unsigned little-endian words. Counts are in bytes except
+for the last field.
+
+      0    C16X in ASCII
+      4    Version 1
+      6    Code length, at least one byte
+      8    Initialized data length
+     10    Resource length
+     12    Extra bytes to clear after the resources
+     14    Stack size, at least 1024
+     16    Entry offset in the segment, inside the code
+     18    Number of segment fixups, at most 246
+
+After the header, write the fixup offsets as words in
+ascending order, followed by code, data and resources
+with no extra bytes. Each fixup names a two-byte location
+in that payload using its offset in memory. The loader
+puts the program segment there. Fixups may not overlap.
+
+The 256-byte prefix, payload, cleared area and stack must
+fit in 65520 bytes. Cupid16 rounds the allocation up to a
+multiple of 16. The stack grows down from the top. The
+guest assembler puts instructions and inline data together
+in the code area, starts at 256 and requests a 2048-byte
+stack. Its ordinary near addresses need no fixups.
