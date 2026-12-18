@@ -65,9 +65,9 @@ class Volume:
         return self.raw
 
 
-def make_image(extra=None):
+def make_image(extra=None, kernel_name="kernel"):
     mbr, loader, kernel = [(BUILD / (name + ".bin")).read_bytes()
-                           for name in ("mbr", "loader", "kernel")]
+                           for name in ("mbr", "loader", kernel_name)]
     assert len(mbr) == SECTOR and mbr[-2:] == b"\x55\xaa"
     assert unpack_from("<II", mbr, 454) == (START, BLOCKS)
     assert 0 < len(loader) <= 15 * SECTOR and 0 < len(kernel) <= 0xe000

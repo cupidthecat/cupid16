@@ -1,13 +1,16 @@
-#include "system.h"
+/** @file Mount the startup disk and run the console or desktop. */
+#include "heap.h"
 
 static char cwd[LINE] = "/";
 static word conventional;
 static int recovery;
+static const char *open_document;
+static int resume;
 
 static void number(dword n)
 {
-    static const dword places[] = {1000000000UL, 100000000UL, 10000000UL,
-        1000000UL, 100000UL, 10000UL, 1000UL, 100UL, 10UL, 1UL};
+    static const dword places[] = {1000000000UL, 100000000UL, 10000000UL, 1000000UL, 100000UL,
+                                   10000UL,      1000UL,      100UL,      10UL,      1UL};
     word i, digit, started = 0;
     for (i = 0; i < 10; ++i) {
         digit = 0;
@@ -24,12 +27,13 @@ static void number(dword n)
 
 static void memory(void)
 {
-    dword free_bytes = (dword)(conventional - 128) * 1024;
+    dword free_bytes, largest;
+    heap_stats(&free_bytes, &largest);
     number(conventional);
     print(" KiB conventional, ");
     number(free_bytes);
     print(" bytes free, ");
-    number(free_bytes);
+    number(largest);
     print(" largest block\n");
 }
 
@@ -167,13 +171,15 @@ static void redirect(char *arg, int copy_file)
     *end = 0;
     while (*target == ' ')
         ++target;
-    if (copy_file && (!path_for(arg, path) || !lookup(path, &source) ||
-                      source.type != FILE_NODE)) {
+    if (copy_file &&
+        (!path_for(arg, path) || !lookup(path, &source) || source.type != FILE_NODE)) {
         print("Cannot read source\n");
         return;
     }
     if (!*target || *target == '>' || !path_for(target, path))
         print("Invalid destination\n");
+    else if (open_document && equal(path, open_document))
+        print("File open in editor. Type desk to return.\n");
     else
         save(path, copy_file ? &source : 0, arg);
 }
@@ -194,8 +200,8 @@ static void startup(void)
 {
     Node config;
     byte data[SECTOR];
-    if (lookup("/etc/boot.conf", &config) && config.type == FILE_NODE &&
-        config.size && config.size < SECTOR && read_block(&config, 0, data) &&
+    if (lookup("/etc/boot.conf", &config) && config.type == FILE_NODE && config.size &&
+        config.size < SECTOR && read_block(&config, 0, data) &&
         config.sum == checksum(0, data, (word)config.size)) {
         data[(word)config.size] = 0;
         if (config.size == 5 && equal((char *)data, "desk\n")) {
@@ -225,10 +231,22 @@ static void command(char *line)
     while (*arg == ' ')
         ++arg;
     if (equal(line, "help"))
-        print("help mem pwd cd ls cat cp echo fsck desk reboot\n");
-    else if (equal(line, "desk"))
-        open_desk();
-    else if (equal(line, "mem"))
+        print("help mem pwd cd ls cat cp echo edit fsck desk reboot\n");
+    else if (equal(line, "desk")) {
+        if (open_document)
+            resume = 1;
+        else
+            open_desk();
+    } else if (equal(line, "edit")) {
+        if (recovery)
+            print("Editor disabled in recovery\n");
+        else if (open_document)
+            print("Close the document first. Type desk to return.\n");
+        else if (!*arg || !path_for(arg, path))
+            print("Usage: edit path\n");
+        else
+            edit_path(cwd, path);
+    } else if (equal(line, "mem"))
         memory();
     else if (equal(line, "fsck"))
         print(fsck() ? "cupid-fs clean\n" : "Check failed or journal pending\n");
@@ -237,9 +255,12 @@ static void command(char *line)
     else if (equal(line, "pwd")) {
         print(cwd);
         print("\n");
-    } else if (equal(line, "reboot"))
-        reboot();
-    else if (equal(line, "ls") || equal(line, "cd") || equal(line, "cat")) {
+    } else if (equal(line, "reboot")) {
+        if (open_document)
+            print("Close the document first. Type desk to return.\n");
+        else
+            reboot();
+    } else if (equal(line, "ls") || equal(line, "cd") || equal(line, "cat")) {
         if (!*arg && equal(line, "cd"))
             arg = "/home/me";
         if (!path_for(arg, path) || !lookup(path, &node))
@@ -259,10 +280,29 @@ static void command(char *line)
         print("Unknown command\n");
 }
 
+/* The editor owns its stack until desk returns. Do not enter a second
+   desktop or let the shell reclaim the file backing an open document. */
+void document_shell(const char *path)
+{
+    char saved[LINE], line[LINE];
+    copy(saved, cwd);
+    open_document = path;
+    resume = 0;
+    print("Type desk to return to the document.\n");
+    while (!resume) {
+        print("cupid-sh$ ");
+        if (readline(line))
+            command(line);
+    }
+    open_document = 0;
+    copy(cwd, saved);
+}
+
 void main16(word drive, word start, word count, word kb)
 {
     char line[LINE];
     conventional = kb > 640 ? 640 : kb;
+    heap_init(conventional);
     recovery = shifts() & 3;
     print("Cupid16 real mode\n");
     if (!mount(drive, start, count)) {

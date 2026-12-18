@@ -1,3 +1,4 @@
+; @file Draw filled rectangles and BIOS font glyphs in VGA mode 12h.
 cpu 286
 bits 16
 section .text align=1

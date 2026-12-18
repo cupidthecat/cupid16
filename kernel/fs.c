@@ -1,13 +1,5 @@
+/** @file Single-sector BIOS I/O and read access to cupid-fs. */
 #include "system.h"
-
-void *memcpy(void *dest, const void *src, word n)
-{
-    byte *out = dest;
-    const byte *in = src;
-    while (n--)
-        *out++ = *in++;
-    return dest;
-}
 
 static word base, device, heads, track;
 static union {
@@ -33,15 +25,6 @@ int equal(const char *a, const char *b)
         ++b;
     }
     return *a == *b;
-}
-
-word checksum(word sum, const byte *buf, word count)
-{
-    while (count--) {
-        sum = (sum << 5) | (sum >> 11);
-        sum += *buf++;
-    }
-    return sum;
 }
 
 int disk(word block, void *buf, int write)

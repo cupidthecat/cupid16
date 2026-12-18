@@ -1,0 +1,8 @@
+# @file C89 layout for the kernel and loader.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 96
+BreakBeforeBraces: Linux
+AllowShortFunctionsOnASingleLine: None
+SortIncludes: Never
+PointerAlignment: Right

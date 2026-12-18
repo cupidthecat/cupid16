@@ -1,23 +1,5 @@
-#include "system.h"
-
-#define BLACK 0
-#define NAVY 1
-#define TEAL 3
-#define SILVER 7
-#define GRAY 8
-#define RED 12
-#define GOLD 14
-#define WHITE 15
-#define UP 0x48
-#define DOWN 0x50
-#define F2 0x3c
-#define PAGE_UP 0x49
-#define PAGE_DOWN 0x51
-
-word video(word mode);
-void span(word offset, word bytes, word height, word masks, word color);
-void glyph(word offset, word ch, word color);
-void trace(const char *s);
+/** @file Browse native directories on the VGA desktop. */
+#include "desk.h"
 
 static Entry items[16];
 static word types[16];
@@ -25,7 +7,7 @@ static dword sizes[16];
 static word count;
 static word selected;
 
-static void box(word x, word y, word w, word h, word color)
+void box(word x, word y, word w, word h, word color)
 {
     word end, masks;
     if (!w || !h || x >= 640 || y >= 480 || w > 640 - x || h > 480 - y)
@@ -35,13 +17,13 @@ static void box(word x, word y, word w, word h, word color)
     span(y * 80 + x / 8, end / 8 - x / 8 + 1, h, masks, color);
 }
 
-static void label(word col, word y, word color, const char *s)
+void label(word col, word y, word color, const char *s)
 {
     while (*s && col < 80 && y <= 464)
         glyph(y * 80 + col++, (byte)*s++, color);
 }
 
-static void value(word col, word y, word color, dword n)
+void value(word col, word y, word color, dword n)
 {
     dword place = 100000UL;
     word i, digit, started = 0;
@@ -60,7 +42,7 @@ static void value(word col, word y, word color, dword n)
     }
 }
 
-static void frame(word x, word y, word w, word h)
+void frame(word x, word y, word w, word h)
 {
     box(x + 5, y + 5, w, h, BLACK);
     box(x, y, w, h, WHITE);
@@ -103,8 +85,7 @@ static int scan(const char *path)
 {
     Node node;
     word i;
-    if (!lookup(path, &node) || node.type != DIR_NODE ||
-        !read_block(&node, 0, items))
+    if (!lookup(path, &node) || node.type != DIR_NODE || !read_block(&node, 0, items))
         return 0;
     count = 0;
     for (i = 0; i < 16; ++i) {
@@ -122,8 +103,11 @@ static int scan(const char *path)
     return 1;
 }
 
-static void draw(const char *path)
+static const char *folder;
+
+void draw_folder(void)
 {
+    const char *path = folder;
     word i, len = 0;
     box(0, 0, 640, 480, TEAL);
     box(0, 0, 640, 26, WHITE);
@@ -131,6 +115,7 @@ static void draw(const char *path)
     glyph(5 * 80 + 2, 3, RED);
     label(4, 5, BLACK, "Cupid16");
     label(15, 5, BLACK, "Files");
+    label(28, 5, BLACK, "F3  Edit     F4  New text");
     label(64, 5, BLACK, "F2  Terminal");
     frame(40, 48, 560, 380);
     while (path[len])
@@ -154,71 +139,79 @@ static void draw(const char *path)
     trace("\n");
 }
 
-/* Keep one disk block and the offsets of previous pages. */
-static int view(word item)
+static char *filename(char *path)
 {
-    Node node;
-    byte buf[SECTOR];
-    dword pages[128], pos;
-    word page = 0, cached = 0xffff, k, x, y, index, ch;
-    if (!inode(items[item].ino, &node))
-        return 0;
-    pages[0] = 0;
-    frame(56, 66, 528, 352);
-    label(9, 74, WHITE, items[item].name);
-    label(10, 394, BLACK, "PgUp / PgDn   Turn page             Esc   Close");
-    for (;;) {
-        box(66, 102, 508, 286, WHITE);
-        x = 0;
-        y = 0;
-        pos = pages[page];
-        while (pos < node.size && y < 17) {
-            index = (word)(pos >> 9);
-            if (index != cached) {
-                if (!read_block(&node, index, buf))
-                    return 0;
-                cached = index;
-            }
-            ch = buf[(word)pos & 511];
-            ++pos;
-            if (ch == '\r')
-                continue;
-            if (ch == '\n' || x == 60) {
-                x = 0;
-                ++y;
-                if (ch == '\n')
-                    continue;
-                if (y == 17) {
-                    --pos;
-                    break;
-                }
-            }
-            glyph((110 + y * 16) * 80 + 10 + x++, ch >= 32 && ch < 127 ? ch : '.', BLACK);
-        }
-        trace("Viewing ");
-        trace(items[item].name);
-        trace("\n");
-        k = key() >> 8;
-        if (k == 1 || k == 0x1c)
+    char *name = path;
+    while (*path)
+        if (*path++ == '/')
+            name = path;
+    return name;
+}
+
+static int select_name(const char *name)
+{
+    word i;
+    for (i = 0; i < count; ++i)
+        if (equal(items[i].name, name)) {
+            selected = i;
             return 1;
-        if (k == PAGE_DOWN && pos < node.size && page < 127)
-            pages[++page] = pos;
-        if (k == PAGE_UP && page)
-            --page;
+        }
+    return 0;
+}
+
+/* Start in the document's directory. Save As and F2 use this same folder. */
+void edit_path(char *cwd, char *path)
+{
+    char saved[LINE], *name = filename(path);
+    Node node;
+    int exists;
+    if (name == path + 1) {
+        print("Choose a file inside a folder\n");
+        return;
     }
+    copy(saved, cwd);
+    name[-1] = 0;
+    copy(cwd, path);
+    name[-1] = '/';
+    folder = cwd;
+    selected = 0;
+    if (!scan(cwd)) {
+        print("Cannot read directory\n");
+        goto done;
+    }
+    exists = select_name(name);
+    if (exists && (types[selected] != FILE_NODE || !inode(items[selected].ino, &node))) {
+        print("Cannot open file\n");
+        goto done;
+    }
+    if (video(0x12) == 0x12) {
+        draw_folder();
+        edit(path, name, exists ? &node : 0, 0);
+    }
+    video(3);
+done:
+    copy(cwd, saved);
 }
 
 int desktop(char *cwd)
 {
     word k, old;
+    Node source;
+    char name[NAME_SIZE];
     char path[LINE];
+    folder = cwd;
     selected = 0;
     if (video(0x12) != 0x12)
         goto failed;
+    name[0] = 0;
     for (;;) {
         if (!scan(cwd))
             goto failed;
-        draw(cwd);
+        if (name[0]) {
+            select_name(name);
+            name[0] = 0;
+        }
+        draw_folder();
         for (;;) {
             k = key() >> 8;
             old = selected;
@@ -241,14 +234,27 @@ int desktop(char *cwd)
                 selected = 0;
                 break;
             }
-            if (k == 0x1c && count) {
+            if (k == F4) {
+                if (prompt_name(name) && path_for(name, path)) {
+                    edit(path, name, 0, 0);
+                    copy(name, filename(path));
+                } else
+                    name[0] = 0;
+                break;
+            }
+            if ((k == 0x1c || k == F3) && count) {
                 if (types[selected] == DIR_NODE) {
                     if (!path_for(items[selected].name, path))
                         goto failed;
                     copy(cwd, path);
                     selected = 0;
-                } else if (!view(selected))
-                    goto failed;
+                } else {
+                    if (!inode(items[selected].ino, &source) ||
+                        !path_for(items[selected].name, path))
+                        goto failed;
+                    edit(path, items[selected].name, &source, k != F3);
+                    copy(name, filename(path));
+                }
                 break;
             }
         }

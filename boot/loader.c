@@ -1,3 +1,4 @@
+/** @file Check and load the kernel from the native boot directory. */
 #include "system.h"
 
 word ram_kb(void);
@@ -18,8 +19,8 @@ void main16(word drive, word start, word count, word unused)
         print("Cannot mount cupid-fs\n");
         return;
     }
-    if (!lookup("/boot/kernel", &kernel) || kernel.type != FILE_NODE ||
-        !kernel.size || kernel.size > 0xe000U) {
+    if (!lookup("/boot/kernel", &kernel) || kernel.type != FILE_NODE || !kernel.size ||
+        kernel.size > 0xe000U) {
         print("Invalid /boot/kernel\n");
         return;
     }

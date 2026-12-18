@@ -65,6 +65,11 @@ class Guest:
         self.press(key, True)
         self.press(key, False)
 
+    def ctrl(self, key):
+        self.press("ctrl", True)
+        self.tap(key)
+        self.press("ctrl", False)
+
     def screen(self):
         time.sleep(.08)
         path = self.log.parent / "screen.ppm"
@@ -94,9 +99,14 @@ class Guest:
 
 
 @contextmanager
-def boot(disk):
+def boot(disk, fail_write=None):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
+        if fail_write is not None:
+            config = path / "fault.conf"
+            config.write_text('[inject-error]\nevent = "write_aio"\niotype = "write"\nerrno = "5"\n'
+                              f'sector = "{START + fail_write}"\n')
+            disk = f"blkdebug:{config}:{disk}"
         args = ["qemu-system-i386", "-machine", "pc", "-cpu", "486", "-m", "4",
                 "-nic", "none", "-display", "none", "-serial", "none", "-boot", "c",
                 "-drive", f"file={disk},format=raw,if=ide,cache=writethrough",
@@ -146,6 +156,7 @@ def run(disk):
         vm.press("shift", False)
         assert b"Recovery (read-only)" in banner, banner
         assert b"\n/\n" in vm.command("pwd")
+        assert b"disabled in recovery" in vm.command("edit /home/me/Welcome.txt")
         assert b"Read-only" in vm.command("echo lost > /home/me/Welcome.txt")
     assert disk.read_bytes() == base
     print("Keyboard, directories, case and file reads passed")
@@ -253,9 +264,9 @@ def persistence(disk):
     print("Uncommitted data, partial metadata replay and corrupt journal passed")
 
 
-def full_disk(disk):
+def filled_image(spare=0):
     empty = make_image()
-    available = BLOCKS - sum(b.bit_count() for b in sector(empty, 1))
+    available = BLOCKS - spare - sum(b.bit_count() for b in sector(empty, 1))
     extra = {}
     while available:
         size = min(265, available)
@@ -269,11 +280,60 @@ def full_disk(disk):
         tail = extra.pop("15")
         extra["Welcome.txt"] = b"old\n" + tail
     raw = make_image(extra)
-    assert sector(raw, 1) == b"\xff" * SECTOR
+    assert sum(b.bit_count() for b in sector(raw, 1)) == BLOCKS - spare
+    return raw
+
+
+def full_disk(disk):
+    # Replacing a byte in the first direct block should leave every
+    # other sector in place, including the indirect pointer table.
+    raw = filled_image(1)
+    old = contents(raw, "home/me/Welcome.txt")
+    assert len(old) > 8 * SECTOR
+    disk.write_bytes(raw)
+    with boot(disk) as vm:
+        vm.wait(HOME)
+        vm.tap("f3")
+        vm.wait(b"Editing Welcome.txt\n")
+        for key in ("delete", "x"):
+            vm.tap(key)
+            vm.wait(b"Editing Welcome.txt\n")
+        vm.ctrl("s")
+        vm.wait(b"Saved\n")
+        vm.tap("esc")
+        vm.wait(HOME)
+        vm.tap("f2")
+        vm.wait()
+        assert b"clean" in vm.command("fsck")
+    assert contents(disk.read_bytes(), "home/me/Welcome.txt") == b"x" + old[1:]
+    print("One free sector was enough to replace a byte in a direct block")
+    raw = filled_image()
     disk.write_bytes(raw)
     with boot(disk) as vm:
         vm.terminal()
         assert b"clean" in vm.command("fsck")
+        vm.command("desk", marker=HOME)
+        vm.tap("f3")
+        vm.wait(b"Editing Welcome.txt\n")
+        vm.tap("x")
+        vm.wait(b"Editing Welcome.txt\n")
+        dirty = vm.screen()
+        vm.tap("esc")
+        vm.wait(b"Save changes?")
+        vm.tap("y")
+        vm.wait(b"Original unchanged.")
+        vm.wait(b"Editing Welcome.txt\n")
+        vm.tap("esc")
+        vm.wait(b"Save changes?")
+        vm.tap("esc")
+        vm.wait(b"Editing Welcome.txt\n")
+        assert dirty == vm.screen()
+        vm.tap("esc")
+        vm.wait(b"Save changes?")
+        vm.tap("n")
+        vm.wait(HOME)
+        vm.tap("f2")
+        vm.wait()
         assert b"Original unchanged" in vm.command("echo lost > Welcome.txt")
         assert b"clean" in vm.command("fsck")
     assert disk.read_bytes() == raw
@@ -325,10 +385,288 @@ def graphical(disk):
     print("VGA folders, viewer paging, terminal, new file and boot settings passed")
 
 
+HOME = b"cupid-desk /home/me\n"
+
+
+def editor(disk):
+    disk.write_bytes(make_image())
+    with boot(disk) as vm:
+        vm.wait(HOME)
+        vm.tap("f4")
+        vm.wait(b"Filename\n")
+        vm.command("Welcome.txt", marker=b"Choose a different name.")
+        vm.tap("esc")
+        vm.wait(HOME)
+        vm.tap("f4")
+        vm.wait(b"Filename\n")
+        title = b"Editing my file\n"
+        vm.command("my file", marker=title)
+        empty = vm.screen()
+        for key in ("a", "c", "left", "b", "right", "ret", "d", "e",
+                    "backspace", "x", "left", "delete", "f"):
+            vm.tap(key)
+            vm.wait(title)
+        assert vm.screen() != empty
+        vm.tap("esc")
+        vm.wait(b"Save changes?")
+        vm.tap("esc")
+        vm.wait(title)
+        vm.ctrl("s")
+        vm.wait(b"Saved\n")
+        vm.wait(title)
+        vm.tap("up")
+        vm.wait(title)
+        vm.tap("home")
+        vm.wait(title)
+        vm.tap("z")
+        vm.wait(title)
+        vm.tap("f4")
+        vm.wait(b"Filename\n")
+        vm.command("second", marker=b"Saved\n")
+        vm.wait(b"Editing second\n")
+        vm.tap("x")
+        vm.wait(b"Editing second\n")
+        vm.tap("esc")
+        vm.wait(b"Save changes?")
+        vm.tap("n")
+        vm.wait(HOME)
+        vm.tap("f2")
+        vm.wait()
+        assert b"clean" in vm.command("fsck")
+        assert b"523264 bytes free, 523264 largest block" in vm.command("mem")
+    raw = disk.read_bytes()
+    assert contents(raw, "home/me/my file") == b"abc\ndf"
+    assert contents(raw, "home/me/second") == b"zabc\ndf"
+    with boot(disk) as vm:
+        vm.terminal()
+        assert b"\nzabc\ndf" in vm.command("cat second")
+    print("Create, navigation, edit, cancel, save, save as, discard and cold boot passed")
+
+
+def large_edit(disk):
+    # Keep only one insertion block available, even with a 130 KiB document.
+    data = b"0123456789\n" * 12100 + b"tail"
+    raw = make_image({"story": data})
+    cap_ram(raw, 130)
+    disk.write_bytes(raw)
+    with boot(disk) as vm:
+        assert b"2048 bytes free, 2048 largest block" in vm.wait(HOME)
+        vm.tap("down")
+        vm.tap("ret")
+        vm.wait(b"Viewing story\n")
+        vm.tap("f3")
+        title = b"Editing story\n"
+        vm.wait(title)
+        first = vm.screen()
+        vm.ctrl("end")
+        vm.wait(title)
+        assert first != vm.screen()
+        for key in ("left", "backspace", "z"):
+            vm.tap(key)
+            vm.wait(title)
+        vm.ctrl("home")
+        vm.wait(title)
+        vm.tap("a")
+        vm.wait(title)
+        vm.tap("esc")
+        vm.wait(b"Save changes?")
+        vm.tap("y")
+        vm.wait(HOME)
+        vm.tap("f2")
+        vm.wait()
+        assert b"2048 bytes free, 2048 largest block" in vm.command("mem")
+        assert b"clean" in vm.command("fsck")
+    assert contents(disk.read_bytes(), "home/me/story") == b"a" + data[:-2] + b"zl"
+    raw = make_image()
+    cap_ram(raw, 128)
+    disk.write_bytes(raw)
+    with boot(disk) as vm:
+        vm.wait(HOME)
+        vm.tap("f3")
+        vm.wait(b"Editing Welcome.txt\n")
+        vm.tap("a")
+        vm.wait(b"Need 2048 free bytes")
+        vm.tap("esc")
+        vm.wait(HOME)
+    assert disk.read_bytes() == raw
+    print("133,104-byte edit with 2 KiB free and refusal with no heap passed")
+
+
+def edit_and_copy(disk):
+    data = b"0123456789\n" * 6100 + b"tail"
+    raw = make_image({"story": data})
+    disk.write_bytes(raw)
+    with boot(disk) as vm:
+        vm.wait(HOME)
+        vm.tap("down")
+        vm.tap("f3")
+        title = b"Editing story\n"
+        vm.wait(title)
+        vm.ctrl("end")
+        vm.wait(title)
+        vm.tap("x")
+        vm.wait(title)
+        draft = vm.screen()
+        vm.tap("f2")
+        vm.wait()
+        assert b"521216 bytes free, 521216 largest block" in vm.command("mem")
+        assert b"open in editor" in vm.command("echo lost > ../me/story")
+        assert b"Close the document" in vm.command("reboot")
+        vm.command("cp story backup")
+        vm.command("cd /tmp")
+        vm.command("desk", marker=title)
+        assert draft == vm.screen()
+        vm.tap("y")
+        vm.wait(title)
+        vm.ctrl("s")
+        vm.wait(b"Saved\n")
+        vm.wait(title)
+        vm.tap("esc")
+        vm.wait(HOME)
+        vm.tap("f2")
+        vm.wait()
+        assert b"/home/me\n" in vm.command("pwd")
+        assert b"backup\n" in vm.command("ls")
+        assert b"clean" in vm.command("fsck")
+    after = disk.read_bytes()
+    assert contents(after, "home/me/backup") == data
+    assert contents(after, "home/me/story") == data + b"xy"
+    # Read the real inode and compare physical block numbers across the save.
+    def blocks(image):
+        entries = contents(image, "home/me")
+        ino = next(unpack_from("<H", entries, i)[0] for i in range(0, SECTOR, 32)
+                   if entries[i+2:i+8] == b"story\0")
+        pos = ROOT + 3 * SECTOR + ino * 32
+        direct = unpack_from("<9H", image, pos + 8)
+        rest = unpack_from("<256H", sector(image, direct[-1]))
+        return list(direct[:-1]) + [block for block in rest if block]
+
+    old, new = blocks(raw), blocks(after)
+    assert old[:-1] == new[:-1] and old[-1] != new[-1]
+    print(f"Terminal preserved draft and cursor, copied saved file and reused {len(old)-1} sectors")
+
+
+def max_document(disk):
+    data = b"a" * (264 * SECTOR)
+    raw = make_image({"huge": data})
+    cap_ram(raw, 130)
+    disk.write_bytes(raw)
+    title = b"Editing huge\n"
+    with boot(disk) as vm:
+        vm.wait(HOME)
+        vm.tap("down")
+        vm.tap("f3")
+        vm.wait(title)
+        vm.tap("x")
+        vm.wait(b"File full (132 KiB)")
+        vm.wait(title)
+        vm.ctrl("end")
+        vm.wait(title)
+        for key in ("home", "up", "delete", "z"):
+            vm.tap(key)
+            vm.wait(title)
+        vm.ctrl("s")
+        vm.wait(b"Saved\n")
+        vm.wait(title)
+        vm.tap("esc")
+        vm.wait(HOME)
+    pos = (len(data) // 60 - 1) * 60
+    assert contents(disk.read_bytes(), "home/me/huge") == data[:pos] + b"z" + data[pos+1:]
+    print("Maximum file, long line navigation and same-size replacement passed")
+
+
+def shell_editor(disk):
+    disk.write_bytes(make_image())
+    with boot(disk) as vm:
+        vm.terminal()
+        assert b"Cannot read directory" in vm.command("edit /missing/f")
+        assert b"Cannot open file" in vm.command("edit /usr/src")
+        name = b"Editing first file\n"
+        vm.command("edit /usr/src/first file", marker=name)
+        vm.tap("a")
+        vm.wait(name)
+        vm.tap("f2")
+        vm.wait()
+        assert b"/usr/src\n" in vm.command("pwd")
+        assert b"Close the document" in vm.command("edit more")
+        vm.command("desk", marker=name)
+        vm.tap("esc")
+        vm.wait(b"Save changes?")
+        vm.tap("y")
+        vm.wait()
+        assert b"/home/me\n" in vm.command("pwd")
+        vm.command("edit /usr/src/first file", marker=name)
+        vm.tap("end")
+        vm.wait(name)
+        vm.tap("b")
+        vm.wait(name)
+        vm.ctrl("s")
+        vm.wait(b"Saved\n")
+        vm.tap("esc")
+        vm.wait()
+        assert b"clean" in vm.command("fsck")
+    assert contents(disk.read_bytes(), "usr/src/first file") == b"ab"
+    print("Shell launch, working folder, nested edit guard and reopen passed")
+
+
+def write_faults(disk):
+    # Fail each BIOS retry. The journal payload, commit marker and home
+    # inode writes must produce different results after a cold boot.
+    for sector_no in (7, 2, 3):
+        raw = make_image()
+        disk.write_bytes(raw)
+        with boot(disk, fail_write=sector_no) as vm:
+            vm.wait(HOME)
+            vm.tap("f3")
+            vm.wait(b"Editing Welcome.txt\n")
+            vm.tap("x")
+            vm.wait(b"Editing Welcome.txt\n")
+            vm.ctrl("s")
+            vm.wait(b"Disk error. Reboot to check the journal.")
+            vm.tap("esc")
+            vm.wait(b"Save changes?")
+            vm.tap("n")
+            vm.wait(HOME)
+            vm.tap("f2")
+            vm.wait()
+            assert b"Read-only" in vm.command("echo unsafe > x")
+        pending = disk.read_bytes()
+        committed = sector_no == 3
+        assert bool(any(sector(pending, 2))) == committed
+        if committed:
+            # A torn or damaged commit sector must never authorize replay.
+            broken = bytearray(pending)
+            broken[ROOT + 3 * SECTOR - 1] ^= 1
+            disk.write_bytes(broken)
+            with boot(disk) as vm:
+                assert b"Journal error" in vm.wait()
+            assert disk.read_bytes() == broken
+            disk.write_bytes(pending)
+        with boot(disk) as vm:
+            assert (b"Replayed" in vm.terminal()) == committed
+            assert b"clean" in vm.command("fsck")
+        prefix = b"x" if committed else b""
+        expected = prefix + contents(raw, "home/me/Welcome.txt")
+        assert contents(disk.read_bytes(), "home/me/Welcome.txt") == expected
+    print("IDE errors during journal, commit and inode writes recovered on cold boot")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         disk = Path(tmp) / "test.img"
+        disk.write_bytes(make_image(kernel_name="heap-test"))
+        with boot(disk) as vm:
+            vm.wait(b"Heap passed")
+            vm.wait(b"Document passed")
+        assert contents(disk.read_bytes(), "home/me/bytes") == bytes(range(256)) * 32
+        print("Heap locks, bounds, compaction, 8 KiB insertions and range limit passed")
         run(disk)
         persistence(disk)
         full_disk(disk)
         graphical(disk)
+        editor(disk)
+        large_edit(disk)
+        edit_and_copy(disk)
+        max_document(disk)
+        shell_editor(disk)
+        write_faults(disk)

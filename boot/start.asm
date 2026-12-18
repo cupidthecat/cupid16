@@ -1,3 +1,4 @@
+; @file Set up a tiny model segment and enter the loader or kernel.
 cpu 286
 bits 16
 section .start progbits alloc exec nowrite align=1

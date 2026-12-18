@@ -1,3 +1,4 @@
+/** @file Check cupid-fs and commit file replacements through its journal. */
 #include "system.h"
 
 /* The journal holds the bitmap and four inode sectors. A directory changes
@@ -46,6 +47,21 @@ static int check_blocks(const Node *node)
     return 1;
 }
 
+int verify_file(const Node *node)
+{
+    byte buf[SECTOR];
+    dword left = node->size;
+    word i, sum = 0;
+    for (i = 0; left; ++i) {
+        word n = left > SECTOR ? SECTOR : (word)left;
+        if (!read_block(node, i, buf))
+            return 0;
+        sum = checksum(sum, buf, n);
+        left -= n;
+    }
+    return sum == node->sum;
+}
+
 static int check_tree(int verify_data)
 {
     word i, j, k, queue[64], next = 0, count = 1;
@@ -64,23 +80,11 @@ static int check_tree(int verify_data)
         if (!check_blocks(node))
             return 0;
         if (node->type == FILE_NODE) {
-            if (verify_data) {
-                dword left = node->size;
-                word sum = 0;
-                for (i = 0; left; ++i) {
-                    word n = left > SECTOR ? SECTOR : (word)left;
-                    if (!read_block(node, i, entries))
-                        return 0;
-                    sum = checksum(sum, (byte *)entries, n);
-                    left -= n;
-                }
-                if (sum != node->sum)
-                    return 0;
-            }
+            if (verify_data && !verify_file(node))
+                return 0;
             continue;
         }
-        if (node->type != DIR_NODE || node->size != SECTOR ||
-            !read_block(node, 0, entries) ||
+        if (node->type != DIR_NODE || node->size != SECTOR || !read_block(node, 0, entries) ||
             checksum(0, (byte *)entries, SECTOR) != node->sum)
             return 0;
         for (i = 0; i < 16; ++i) {
@@ -88,8 +92,8 @@ static int check_tree(int verify_data)
             j = entries[i].ino;
             if (!j)
                 continue;
-            if (j >= 64 || seen[j] || !name[0] || name[NAME_SIZE - 1] ||
-                equal(name, ".") || equal(name, ".."))
+            if (j >= 64 || seen[j] || !name[0] || name[NAME_SIZE - 1] || equal(name, ".") ||
+                equal(name, ".."))
                 return 0;
             for (k = 0; name[k]; ++k)
                 if (name[k] == '/')
@@ -142,10 +146,9 @@ static int install(void)
     return disk(2, header, 1);
 }
 
-static int pending(void)
+static int nonzero_header(word i)
 {
-    word i;
-    for (i = 0; i < 256; ++i)
+    for (; i < 256; ++i)
         if (header[i])
             return 1;
     return 0;
@@ -153,7 +156,7 @@ static int pending(void)
 
 int fsck(void)
 {
-    return disk(2, header, 0) && !pending() && metadata(0, 0) && consistent(1);
+    return disk(2, header, 0) && !nonzero_header(0) && metadata(0, 0) && consistent(1);
 }
 
 int writable_mount(int recovery)
@@ -161,14 +164,13 @@ int writable_mount(int recovery)
     writable = 0;
     if (!disk(2, header, 0))
         return 0;
-    if (pending()) {
+    if (nonzero_header(0)) {
         if (recovery) {
             print("Journal pending. Disk unchanged.\n");
             return 0;
         }
-        if (header[0] != 0xc016 || header[2] != (word)~header[1] ||
-            !metadata(1, 0) || metadata_sum() != header[1] ||
-            !consistent(1) || !install()) {
+        if (nonzero_header(3) || header[0] != 0xc016 || header[2] != (word)~header[1] ||
+            !metadata(1, 0) || metadata_sum() != header[1] || !consistent(1) || !install()) {
             print("Journal error\n");
             return 0;
         }
@@ -179,25 +181,40 @@ int writable_mount(int recovery)
     return writable;
 }
 
+static word next_block;
+
 static word allocate(void)
 {
-    word n;
-    for (n = FIRST_DATA; n < BLOCKS; ++n)
+    while (next_block < BLOCKS) {
+        word n = next_block++;
         if (claim(n))
             return n;
+    }
     return 0;
 }
 
-static int write_file(Node *dest, const Node *src, const char *text)
+static int write_file(Node *dest, const Save *input)
 {
+    const Node *src = input->source;
+    const char *text = input->line;
     byte data[SECTOR];
     word indirect[256], i, n, block;
     dword left;
+    Node old;
+    int reuse = input->fill && !input->create_only && dest->type == FILE_NODE;
+    int table_changed = 0;
+    old = *dest;
     clear(dest, sizeof *dest);
-    clear(indirect, sizeof indirect);
+    if (reuse && old.indirect) {
+        if (!disk(old.indirect, indirect, 0))
+            return 0;
+    } else
+        clear(indirect, sizeof indirect);
     dest->type = FILE_NODE;
     dest->links = 1;
-    if (src)
+    if (input->fill)
+        dest->size = input->size;
+    else if (src)
         dest->size = src->size;
     else {
         clear(data, sizeof data);
@@ -209,15 +226,35 @@ static int write_file(Node *dest, const Node *src, const char *text)
         data[n++] = '\n';
         dest->size = n;
     }
+    if (dest->size > MAX_BLOCKS * 512UL)
+        return 0;
     left = dest->size;
     for (i = 0; left; ++i) {
+        int same = 0;
         n = left > SECTOR ? SECTOR : (word)left;
         if (src && !read_block(src, i, data))
             return 0;
+        if (input->fill) {
+            int result;
+            if (n < SECTOR)
+                clear(data, SECTOR);
+            result = input->fill(i, data, n);
+            if (!result)
+                return 0;
+            same = reuse && result == UNCHANGED && (dword)i * SECTOR + n <= old.size;
+        }
         dest->sum = checksum(dest->sum, data, n);
-        block = allocate();
-        if (!block || !disk(block, data, 1))
-            return 0;
+        /* The old bitmap stays reserved until the journal commits.
+           Save As always needs its own blocks. */
+        if (same)
+            block = i < DIRECT ? old.direct[i] : indirect[i - DIRECT];
+        else {
+            block = allocate();
+            if (!block || !disk(block, data, 1))
+                return 0;
+            if (i >= DIRECT)
+                table_changed = 1;
+        }
         if (i < DIRECT)
             dest->direct[i] = block;
         else
@@ -225,14 +262,19 @@ static int write_file(Node *dest, const Node *src, const char *text)
         left -= n;
     }
     if (i > DIRECT) {
-        dest->indirect = allocate();
-        if (!dest->indirect || !disk(dest->indirect, indirect, 1))
-            return 0;
+        if (!table_changed && i == chunks(old.size))
+            dest->indirect = old.indirect;
+        else {
+            clear(indirect + (i - DIRECT), (MAX_BLOCKS - i) * sizeof(word));
+            dest->indirect = allocate();
+            if (!dest->indirect || !disk(dest->indirect, indirect, 1))
+                return 0;
+        }
     }
     return !src || dest->sum == src->sum;
 }
 
-static int replace(char *path, const Node *src, const char *text)
+static word replace(char *path, const Save *input)
 {
     Entry entries[16];
     Node parent;
@@ -244,9 +286,8 @@ static int replace(char *path, const Node *src, const char *text)
     if (!*name || name == path + 1)
         return 0;
     name[-1] = 0;
-    if (equal(path, "/boot"))
-        return 0;
-    dir = lookup(path, &parent);
+    dir = equal(path, "/boot") ? 0 : lookup(path, &parent);
+    name[-1] = '/';
     if (!dir || parent.type != DIR_NODE || !read_block(&parent, 0, entries))
         return 0;
     for (i = 0; i < 16; ++i) {
@@ -254,7 +295,7 @@ static int replace(char *path, const Node *src, const char *text)
             slot = i;
         else if (equal(entries[i].name, name)) {
             ino = entries[i].ino;
-            if (nodes[ino].type != FILE_NODE)
+            if (input->create_only || nodes[ino].type != FILE_NODE)
                 return 0;
             break;
         }
@@ -274,21 +315,18 @@ static int replace(char *path, const Node *src, const char *text)
         nodes[dir].direct[0] = block;
         nodes[dir].sum = checksum(0, (byte *)entries, SECTOR);
     }
-    return write_file(&nodes[ino], src, text);
+    return write_file(&nodes[ino], input) ? ino : 0;
 }
 
-void save(char *path, const Node *src, const char *text)
+/* A null result means the journal and home sectors both reached the disk. */
+const char *store(char *path, const Save *input)
 {
-    word i;
-    if (!writable) {
-        print("Read-only filesystem\n");
-        return;
-    }
-    if (!metadata(0, 0) || !consistent(0) || !replace(path, src, text) ||
-        !check_tree(1)) {
-        print("Cannot save. Original unchanged.\n");
-        return;
-    }
+    word i, ino;
+    next_block = FIRST_DATA;
+    if (!writable)
+        return "Read-only filesystem";
+    if (!metadata(0, 0) || !consistent(0) || !(ino = replace(path, input)) || !check_tree(1))
+        return "Cannot save. Original unchanged.";
     for (i = 0; i < SECTOR; ++i)
         bitmap[i] = used[i];
     clear(header, sizeof header);
@@ -297,6 +335,23 @@ void save(char *path, const Node *src, const char *text)
     header[2] = ~header[1];
     if (!metadata(1, 1) || !disk(2, header, 1) || !install()) {
         writable = 0;
-        print("Disk error. Reboot to check the journal.\n");
+        return "Disk error. Reboot to check the journal.";
+    }
+    if (input->saved)
+        *input->saved = nodes[ino];
+    return 0;
+}
+
+void save(char *path, const Node *src, const char *text)
+{
+    Save input;
+    const char *error;
+    clear(&input, sizeof input);
+    input.source = src;
+    input.line = text;
+    error = store(path, &input);
+    if (error) {
+        print(error);
+        print("\n");
     }
 }

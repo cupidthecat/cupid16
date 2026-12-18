@@ -1,3 +1,4 @@
+; @file Read the loader and pass the first partition to it.
 cpu 286
 bits 16
 org 0x7c00

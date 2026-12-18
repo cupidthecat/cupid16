@@ -2,11 +2,12 @@
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 BUILD = Path("build")
 ALLOWED = set("""
 adc add and call cbw cld cli cmc cmp cwd dec div enter hlt imul inc int
-ja jc jmp jna jnc jnz jz jg jge jl jle jo jno js jns jpe jpo jng jnl jnge jnle
+ja jc jcxz jmp jna jnc jnz jz jg jge jl jle jo jno js jns jpe jpo jng jnl jnge jnle
 lahf lea leave lds les lodsb loop mov mul neg nop not or out pop push ret rol ror
 sar sbb shl shr sti sub test xchg xor rep stosb stosw movsb movsw
 """.split())
@@ -28,13 +29,14 @@ def audit(path):
 
 
 if __name__ == "__main__":
-    # The first data byte in the boot sector follows the last far jump.
-    listing = (BUILD / "mbr.lst").read_text()
-    end = int(re.search(r"([0-9A-F]{8})\s+00\s+drive db", listing)[1], 16)
-    out = BUILD / "mbr.text"
-    out.write_bytes((BUILD / "mbr.bin").read_bytes()[:end])
-    audit(out)
-    for module in ("loader", "kernel"):
+    if len(sys.argv) == 1:
+        # The first data byte in the boot sector follows the last far jump.
+        listing = (BUILD / "mbr.lst").read_text()
+        end = int(re.search(r"([0-9A-F]{8})\s+00\s+drive db", listing)[1], 16)
+        out = BUILD / "mbr.text"
+        out.write_bytes((BUILD / "mbr.bin").read_bytes()[:end])
+        audit(out)
+    for module in sys.argv[1:] or ("loader", "kernel"):
         out = BUILD / (module + ".text")
         subprocess.run(["ia16-elf-objcopy", "-O", "binary", "-j", ".text",
                         BUILD / (module + ".elf"), out], check=True)

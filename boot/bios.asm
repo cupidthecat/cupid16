@@ -1,3 +1,4 @@
+; @file BIOS disk, keyboard, text console and reboot calls.
 cpu 286
 bits 16
 section .text align=1

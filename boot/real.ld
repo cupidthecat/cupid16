@@ -1,3 +1,4 @@
+/** @file Keep code, data and stack in a single real-mode segment. */
 OUTPUT_FORMAT(elf32-i386)
 ENTRY(_start)
 SECTIONS {

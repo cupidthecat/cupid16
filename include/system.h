@@ -1,3 +1,7 @@
+/** @file Shared 16-bit types, disk structures and kernel entry points. */
+#ifndef CUPID_SYSTEM_H
+#define CUPID_SYSTEM_H
+
 typedef unsigned char byte;
 typedef unsigned int word;
 typedef unsigned long dword;
@@ -24,8 +28,10 @@ typedef struct {
     char name[NAME_SIZE];
 } Entry;
 
-typedef char check_layout[sizeof(Node) == 32 && sizeof(Entry) == 32 &&
-                          sizeof(void *) == 2 && sizeof(dword) == 4 ? 1 : -1];
+typedef char check_layout[sizeof(Node) == 32 && sizeof(Entry) == 32 && sizeof(void *) == 2 &&
+                                  sizeof(dword) == 4
+                              ? 1
+                              : -1];
 
 word geometry(word drive);
 int transfer(word dx, word cx, void *buf, word op);
@@ -43,8 +49,27 @@ word checksum(word sum, const byte *buf, word count);
 int equal(const char *a, const char *b);
 int writable_mount(int recovery);
 int fsck(void);
+/* A fill callback may return UNCHANGED for a range of its own saved file. */
+#define UNCHANGED 2
+typedef int (*FillBlock)(word index, byte *buf, word size);
+typedef struct {
+    const Node *source;
+    const char *line;
+    FillBlock fill;
+    dword size;
+    Node *saved;
+    int create_only;
+} Save;
+
+const char *store(char *path, const Save *input);
+int verify_file(const Node *node);
+void *memcpy(void *dest, const void *src, word n);
 void save(char *path, const Node *src, const char *text);
 void copy(char *dst, const char *src);
 int path_for(const char *arg, char *out);
 int desktop(char *cwd);
+void edit_path(char *cwd, char *path);
+void document_shell(const char *path);
 void main16(word drive, word start, word count, word kb);
+
+#endif
