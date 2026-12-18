@@ -149,13 +149,15 @@ static int pending_journal(void)
 
 int fsck(void)
 {
-    return disk(COMMIT_BLOCK, header, 0) && !pending_journal() && metadata(0, 0) && consistent(1);
+    return disk(COMMIT_BLOCK, header, 0) && !pending_journal() && metadata(0, 0) &&
+           consistent(1);
 }
 
 /* Both boot paths must agree on which transactions are safe to replay. */
 static int valid_journal(void)
 {
-    return journal_record(header) && metadata(1, 0) && metadata_sum() == header[1] && consistent(1);
+    return journal_record(header) && metadata(1, 0) && metadata_sum() == header[1] &&
+           consistent(1);
 }
 
 int writable_mount(int recovery)
@@ -180,6 +182,7 @@ int writable_mount(int recovery)
 }
 
 static word next_block;
+static word reserved_until;
 
 static word allocate(void)
 {
@@ -194,7 +197,6 @@ static word allocate(void)
 static int write_file(Node *dest, const Save *input)
 {
     const Node *src = input->source;
-    const char *text = input->line;
     byte data[SECTOR];
     word indirect[256], i, n, block;
     dword left;
@@ -214,16 +216,8 @@ static int write_file(Node *dest, const Save *input)
         dest->size = input->size;
     else if (src)
         dest->size = src->size;
-    else {
-        clear(data, sizeof data);
-        n = 0;
-        while (*text && n < SECTOR - 1)
-            data[n++] = *text++;
-        if (*text)
-            return 0;
-        data[n++] = '\n';
-        dest->size = n;
-    }
+    else
+        return 0;
     if (dest->size > MAX_BLOCKS * 512UL)
         return 0;
     left = dest->size;
@@ -272,7 +266,11 @@ static int write_file(Node *dest, const Save *input)
     return !src || dest->sum == src->sum;
 }
 
-static word file_slot(char *path, int create_only, int allow_boot)
+#define NEW_ONLY 1
+#define ALLOW_BOOT 2
+#define PROBE 4
+
+static word file_slot(char *path, word flags)
 {
     Entry entries[16];
     Node parent;
@@ -284,7 +282,7 @@ static word file_slot(char *path, int create_only, int allow_boot)
     if (!*name || name == path + 1)
         return 0;
     name[-1] = 0;
-    dir = !allow_boot && equal(path, "/boot") ? 0 : lookup(path, &parent);
+    dir = !(flags & ALLOW_BOOT) && equal(path, "/boot") ? 0 : lookup(path, &parent);
     name[-1] = '/';
     if (!dir || parent.type != DIR_NODE || !read_block(&parent, 0, entries))
         return 0;
@@ -293,7 +291,7 @@ static word file_slot(char *path, int create_only, int allow_boot)
             slot = i;
         else if (equal(entries[i].name, name)) {
             ino = entries[i].ino;
-            if (create_only || nodes[ino].type != FILE_NODE)
+            if ((flags & NEW_ONLY) || nodes[ino].type != FILE_NODE)
                 return 0;
             break;
         }
@@ -303,6 +301,8 @@ static word file_slot(char *path, int create_only, int allow_boot)
             ;
         if (slot == 16 || ino == 64)
             return 0;
+        if (flags & PROBE)
+            return ino;
         entries[slot].ino = ino;
         for (i = 0; name[i]; ++i)
             entries[slot].name[i] = name[i];
@@ -318,7 +318,7 @@ static word file_slot(char *path, int create_only, int allow_boot)
 
 static word replace(char *path, const Save *input)
 {
-    word ino = file_slot(path, input->create_only, 0);
+    word ino = file_slot(path, input->create_only ? NEW_ONLY : 0);
     if (!ino)
         return 0;
     /* A complete draft can change owners in the same journal transaction
@@ -334,7 +334,7 @@ static word replace(char *path, const Save *input)
 
 static int begin(void)
 {
-    next_block = FIRST_DATA;
+    next_block = reserved_until ? reserved_until : FIRST_DATA;
     return writable && metadata(0, 0) && consistent(0);
 }
 
@@ -366,7 +366,8 @@ static void empty(Node *node)
 static int offline_ready(void)
 {
     next_block = FIRST_DATA;
-    return disk(COMMIT_BLOCK, header, 0) && !pending_journal() && metadata(0, 0) && consistent(0);
+    return disk(COMMIT_BLOCK, header, 0) && !pending_journal() && metadata(0, 0) &&
+           consistent(0);
 }
 
 static int boot_file(const Node *node)
@@ -472,7 +473,7 @@ const char *install_kernel(FillBlock fill, word size, word sum)
         return "Previous kernel path is occupied.";
     if (!room_for(size, !previous))
         return "Insufficient space for a second kernel.";
-    previous = file_slot(path, 0, 1);
+    previous = file_slot(path, ALLOW_BOOT);
     if (!previous || !write_kernel(current, fill, size, sum))
         return "Cannot stage kernel. Original unchanged.";
     /* Keep the current inode number for older loaders. The journal moves
@@ -491,7 +492,7 @@ const char *rollback_kernel(void)
     previous = lookup(PREVIOUS_KERNEL, &old);
     if (!previous || !boot_file(&old) || !verify_file(&old))
         return "No usable previous kernel.";
-    current = file_slot(path, 0, 1);
+    current = file_slot(path, ALLOW_BOOT);
     if (!current)
         return "Cannot publish previous kernel.";
     nodes[current] = old;
@@ -557,16 +558,130 @@ static void forget(void)
     empty(&nodes[record_ino]);
 }
 
-const char *store(char *path, const Save *input)
+static const char *check_target(const char *path)
 {
-    word ino;
-    const char *error;
     if (!writable)
         return "Read-only filesystem";
     if (equal(path, DRAFT_TEXT) || equal(path, DRAFT_INFO))
         return "Reserved for editor recovery";
+    return 0;
+}
+
+/* The command owns just one partial sector and a table of block numbers.
+   A nested save starts above the last sector we took. Its journal must
+   contain only published files, so never put our blocks in its bitmap. */
+typedef struct {
+    Node file;
+    byte tail[SECTOR];
+    int state; /* Negative on failure, zero for an unchanged append. */
+    word index;
+    char *path;
+    word indirect[MAX_BLOCKS - DIRECT];
+    int refresh;
+} Output;
+
+/* boot/output.asm uses the disk inode layout and the next two fields. */
+typedef char output_layout[__builtin_offsetof(Node, size) == 4 &&
+                                   __builtin_offsetof(Node, sum) == 26 &&
+                                   __builtin_offsetof(Output, tail) == 32 &&
+                                   __builtin_offsetof(Output, state) == 544 && MAX_BLOCKS == 264
+                               ? 1
+                               : -1];
+Output pending_output;
+
+static const char unchanged[] = "Cannot save. Original unchanged.";
+
+const char *start_output(char *path, int append, word protected_block)
+{
+    word ino, n;
+    const char *error = check_target(path);
+    if (error)
+        return error;
+    if (!begin() || !(ino = file_slot(path, PROBE)))
+        return unchanged;
+    if (protected_block && nodes[ino].size && nodes[ino].direct[0] == protected_block)
+        return "Cannot replace the running program.";
+    clear(&pending_output, sizeof pending_output);
+    empty(&pending_output.file);
+    pending_output.state = 1;
+    if (append && nodes[ino].type) {
+        pending_output.file = nodes[ino];
+        pending_output.index = (word)(pending_output.file.size >> 9);
+        n = (word)pending_output.file.size & (SECTOR - 1);
+        if (!verify_file(&pending_output.file) ||
+            (pending_output.file.indirect &&
+             !disk(pending_output.file.indirect, pending_output.indirect, 0)) ||
+            (n && !read_block(&pending_output.file, pending_output.index, pending_output.tail)))
+            return unchanged;
+        pending_output.state = 0;
+    }
+    pending_output.path = path;
+    return 0;
+}
+
+int stage_output(const byte *data)
+{
+    word block, index = pending_output.index++;
+    if (pending_output.refresh && !begin())
+        return 0;
+    pending_output.refresh = 0;
+    block = allocate();
+    if (!block || !disk(block, (void *)data, 1))
+        return 0;
+    reserved_until = next_block;
+    if (index < DIRECT)
+        pending_output.file.direct[index] = block;
+    else
+        pending_output.indirect[index - DIRECT] = block;
+    return 1;
+}
+
+static const char *publish(void)
+{
+    word ino, n = (word)pending_output.file.size & (SECTOR - 1);
+    if (!pending_output.state)
+        return 0;
+    if (n) {
+        clear(pending_output.tail + n, SECTOR - n);
+        if (!stage_output(pending_output.tail))
+            return unchanged;
+    }
+    if (pending_output.refresh && !begin())
+        return unchanged;
+    if (chunks(pending_output.file.size) > DIRECT) {
+        pending_output.file.indirect = allocate();
+        if (!pending_output.file.indirect ||
+            !disk(pending_output.file.indirect, pending_output.indirect, 1))
+            return unchanged;
+    }
+    ino = file_slot(pending_output.path, 0);
+    if (!ino)
+        return unchanged;
+    nodes[ino] = pending_output.file;
+    return commit();
+}
+
+const char *finish_output(int success)
+{
+    const char *error = pending_output.state < 0 ? unchanged : success ? publish() : 0;
+    pending_output.path = 0;
+    reserved_until = 0;
+    return error;
+}
+
+const char *store(char *path, const Save *input)
+{
+    word ino;
+    const char *error = check_target(path);
+    if (error)
+        return error;
+    if (pending_output.path) {
+        if (equal(path, pending_output.path))
+            return "File in use for output";
+        pending_output.refresh = 1;
+    }
     if (!begin() || !(ino = replace(path, input)))
-        return "Cannot save. Original unchanged.";
+        return unchanged;
     /* Only the editor supplies a result inode. A shell write while the
        editor is suspended must leave the recovery copy intact. */
     if (input->saved && active)
@@ -638,18 +753,4 @@ const char *discard_draft(void)
     else
         writable = 0;
     return error;
-}
-
-void save(char *path, const Node *src, const char *text)
-{
-    Save input;
-    const char *error;
-    clear(&input, sizeof input);
-    input.source = src;
-    input.line = text;
-    error = store(path, &input);
-    if (error) {
-        print(error);
-        print("\n");
-    }
 }

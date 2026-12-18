@@ -21,6 +21,7 @@ static struct {
 } symbols[SYMBOLS];
 
 static word nsym, pc, pass, line;
+static word channel = 2;
 static char *cursor;
 static const char *error;
 
@@ -34,7 +35,7 @@ static word length(const char *s)
 
 static void print(const char *s)
 {
-    native(WRITE, 1, length(s), (word)s);
+    native(WRITE, channel, length(s), (word)s);
 }
 
 static void number(word n)
@@ -467,6 +468,7 @@ int main(char *args)
         return 1;
     }
     native(CLOSE, fd, 0, 0);
+    channel = 1;
     print(op == CREATE ? "Created " : "Updated ");
     print(dest);
     print("\n");

@@ -10,7 +10,7 @@ are in your home folder, My note.txt is enough.
     /home/me         Your personal files.
     /boot            Kernel and any rollback copy.
     /etc             Settings, including boot.conf.
-    /bin             The assembler and wc.
+    /bin             The assembler, cat and wc.
     /usr/bin         Other commands you can run by name.
     /usr/src         The example program hello.asm.
     /usr/share/doc   Guides you can open with help.
@@ -32,10 +32,22 @@ Make a copy from the terminal
     cat Welcome copy.txt
 
 The copy keeps the original bytes, including line endings.
-The source argument to cp can have no spaces. For a text
-document with spaces in its name, open it in the editor and
-use F4 to save a new copy in the same folder. Use an unused
-name for Save As.
+The source argument to cp can have no spaces. Try this to
+copy a name that includes a space.
+
+    cat < "Welcome copy.txt" > backup.txt
+
+You can also use F4 in the editor to save a copy. Choose
+an unused name for Save As.
+
+Saving command output
+
+While a program writes to a file with >, the old copy
+stays readable. Cupid16 needs space for the new data
+until the program exits successfully. With >> it reuses
+the full sectors already in the file. Both copies count
+toward disk space during a replacement. The 132 KiB limit
+applies to the whole file after an append.
 
 If the disk fills during a save, leave the editor open
 while you decide what to do. The earlier saved file stays

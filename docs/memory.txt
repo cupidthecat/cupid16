@@ -38,3 +38,9 @@ bytes, compare it with the largest block in mem. Close the
 editor to free its insertions. The program gives back its
 block when it returns. Try mem before and after wc
 Welcome.txt to check.
+
+The cat and wc programs each fit in a 2 KiB block. They
+read up to 512 bytes at a time. Try cat < big > copy with
+a saved file called big. The file can be larger than the
+largest free block. You still need enough free disk space
+for the copy.

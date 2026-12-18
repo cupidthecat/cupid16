@@ -202,6 +202,9 @@ def guides(disk):
         vm.tap("b")
         assert b"b\n" in vm.wait()
         status(vm, 0)
+        vm.command("./key.c16 < Welcome.txt > letter.txt")
+        status(vm, 0)
+        assert contents(disk.read_bytes(), "home/me/letter.txt") == b"W\n"
         assert FREE in vm.command("mem")
     print("All eight help topics, the loop example and guest keyboard input passed")
 

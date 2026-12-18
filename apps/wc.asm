@@ -1,19 +1,11 @@
-; @file Count newlines, words and bytes in one saved Cupid16 file.
+; @file Count newlines, words and bytes in a file or on standard input.
 cpu 286
 bits 16
 section .text align=1
 global _start
 
-; SI points at the entire file name, including any spaces.
 _start:
-    cmp byte [si],0
-    je .usage
-    mov dx,si
-    mov ax,3
-    call far [0]
-    cmp ax,-1
-    je .failed
-    mov bx,ax
+%include "apps/input.inc"
     xor di,di
 .read:
     mov ax,2
@@ -52,14 +44,9 @@ _start:
 .more:
     loop .next
     jmp .read
-.usage:
-    mov dx,usage
-    mov cx,usage_end-usage
-    jmp .error
 .failed:
     mov dx,failed
     mov cx,failed_end-failed
-.error:
     mov ax,1
     mov bx,2
     call far [0]
@@ -73,7 +60,7 @@ _start:
     mov ax,[si]
     mov cx,[si+2]
     add si,4
-; Divide the high word first. At most six digits fit on this disk.
+; Divide the high word first so counts above 65535 still fit.
     mov bp,sp
 .digit:
     xor dx,dx
@@ -100,14 +87,16 @@ _start:
     mov cx,di
     sub cx,dx
     mov ax,1
-    mov bx,1
+    mov bx,ax
     call far [0]
-    xor ax,ax
+    cmp ax,cx
+    mov ax,0
+    je .done
+    inc ax
+.done:
     retf
 
 section .rodata align=1
-usage db 'Usage: wc file',10
-usage_end:
 failed db 'Cannot read file',10
 failed_end:
 

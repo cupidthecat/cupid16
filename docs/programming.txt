@@ -30,7 +30,7 @@ like this, with a comment at the top.
     retf
     message: db "Hello, Cupid16", 10
 
-AX selects the write service. BX selects the screen.
+AX selects the write service. BX selects standard output.
 CX counts the 14 characters between the quotes plus one
 newline. DX points to the first byte. The call prints
 those bytes. The last two instructions put 7 in AX and
@@ -94,6 +94,18 @@ Press a letter. Typing at the prompt resumes after retf.
     xor ax, ax
     retf
     letter: db 0, 10
+
+Try the same program with files. On a fresh disk, this
+reads W from Welcome.txt and saves W followed by a newline.
+
+    ./key.c16 < Welcome.txt > letter.txt
+    cat letter.txt
+
+Handle 0 now reads the file and handle 1 writes the new
+one. Keep the final xor ax, ax. That tells the shell to
+save the result. The original greeting example returns 7,
+so redirecting it discards its output. To save a greeting,
+change its return value to zero and assemble it again.
 
 What the assembler accepts
 

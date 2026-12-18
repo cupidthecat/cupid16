@@ -53,38 +53,111 @@ int editing(const char *path)
     return open_document && equal(path, open_document);
 }
 
-static void redirect(char *arg, int copy_file)
+static void report(const char *error)
 {
-    char path[LINE], *target = arg, *end;
-    Node source;
-    while (*target && *target != (copy_file ? ' ' : '>'))
-        ++target;
-    if (!*target) {
-        if (copy_file)
-            print("Usage: cp source destination\n");
-        else {
-            print(arg);
-            print("\n");
-        }
-        return;
+    program_status = error != 0;
+    if (error) {
+        print(error);
+        print("\n");
     }
-    end = target++;
-    while (end > arg && end[-1] == ' ')
-        --end;
-    *end = 0;
+}
+
+static const char busy[] = "File open in editor. Type desk to return.";
+
+static const char *copy_file(char *arg)
+{
+    char path[LINE], *target = arg;
+    Node source;
+    Save input;
+    while (*target && *target != ' ')
+        ++target;
+    if (!*target)
+        return "Usage: cp source destination";
+    *target++ = 0;
     while (*target == ' ')
         ++target;
-    if (copy_file &&
-        (!path_for(arg, path) || !lookup(path, &source) || source.type != FILE_NODE)) {
-        print("Cannot read source\n");
-        return;
+    if (!path_for(arg, path) || !lookup(path, &source) || source.type != FILE_NODE)
+        return "Cannot read source";
+    if (!*target || !path_for(target, path))
+        return "Invalid destination";
+    if (editing(path))
+        return busy;
+    clear(&input, sizeof input);
+    input.source = &source;
+    return store(path, &input);
+}
+
+/* Each program gets one argument string. A redirect takes the text up to
+   the next unquoted operator, so existing paths with spaces still work. */
+static int parse(char *line, Redirect *io)
+{
+    char *path = 0, *p = line;
+    char op;
+    *io->input = *io->output = 0;
+    io->append = 0;
+    do {
+        char quote = 0, *start, *end, *dest;
+        while (*p == ' ')
+            ++p;
+        start = end = dest = p;
+        while (*p) {
+            char c = *p;
+            if (quote) {
+                if (c == quote)
+                    quote = 0;
+                else
+                    *dest++ = c;
+            } else if (c == '<' || c == '>') {
+                if (p > start && p[-1] >= '0' && p[-1] <= '9' &&
+                    (p == start + 1 || p[-2] == ' '))
+                    return 0;
+                break;
+            } else if (c == '|' || c == '&' || c == ';')
+                return 0;
+            else if (c == '"' || c == '\'')
+                quote = c;
+            else
+                *dest++ = c;
+            if (quote || c != ' ')
+                end = dest;
+            ++p;
+        }
+        op = *p;
+        if (op)
+            ++p;
+        *end = 0;
+        if (quote || !*start || (path && !path_for(start, path)))
+            return 0;
+        if (op) {
+            path = op == '<' ? io->input : io->output;
+            if (*path)
+                return 0;
+            if (op == '>' && *p == '>') {
+                ++p;
+                io->append = 1;
+            }
+        }
+    } while (op);
+    return 1;
+}
+
+static const char *write_line(const char *text, Redirect *io)
+{
+    word n = 0;
+    const char *error;
+    if (!*io->output) {
+        print(text);
+        print("\n");
+        return 0;
     }
-    if (!*target || *target == '>' || !path_for(target, path))
-        print("Invalid destination\n");
-    else if (editing(path))
-        print("File open in editor. Type desk to return.\n");
-    else
-        save(path, copy_file ? &source : 0, arg);
+    error = start_output(io->output, io->append, 0);
+    if (error)
+        return error;
+    while (text[n])
+        ++n;
+    write_output((const byte *)text, n);
+    write_output((const byte *)"\n", 1);
+    return finish_output(1);
 }
 
 static void open_desk(void)
@@ -173,20 +246,40 @@ static void command(char *line)
 {
     char path[LINE], *arg;
     Node node;
+    Redirect io;
+    int redirected;
     while (*line == ' ')
         ++line;
     if (!*line)
         return;
+    if (!parse(line, &io)) {
+        report("Invalid redirection or unsupported syntax");
+        return;
+    }
+    redirected = *io.input || *io.output;
+    if (*io.output && editing(io.output)) {
+        report(busy);
+        return;
+    }
     for (arg = line; *arg && *arg != ' '; ++arg)
         ;
     if (*arg)
         *arg++ = 0;
     while (*arg == ' ')
         ++arg;
-    if (equal(line, "help"))
+    if (!*io.input && (equal(line, "echo") || equal(line, "pwd")))
+        report(write_line(equal(line, "pwd") ? cwd : arg, &io));
+    else if (redirected || (equal(line, "cat") && (!*arg || equal(arg, "-")))) {
+        if (recovery)
+            report("Programs disabled in recovery");
+        else if (find_program(line, path, &node))
+            launch(&node, arg, &io);
+        else
+            report("Unknown program or unsupported redirection");
+    } else if (equal(line, "help"))
         help(arg);
     else if (equal(line, "status")) {
-        number(program_status());
+        number(program_status);
         print("\n");
     } else if (equal(line, "desk")) {
         if (open_document)
@@ -206,12 +299,9 @@ static void command(char *line)
         memory(conventional);
     else if (equal(line, "fsck"))
         print(fsck() ? "cupid-fs clean\n" : "Check failed or journal pending\n");
-    else if (equal(line, "cp") || equal(line, "echo"))
-        redirect(arg, equal(line, "cp"));
-    else if (equal(line, "pwd")) {
-        print(cwd);
-        print("\n");
-    } else if (equal(line, "reboot")) {
+    else if (equal(line, "cp"))
+        report(copy_file(arg));
+    else if (equal(line, "reboot")) {
         if (open_document)
             print("Close the document first. Type desk to return.\n");
         else
@@ -236,9 +326,11 @@ static void command(char *line)
         if (recovery)
             print("Programs disabled in recovery\n");
         else
-            launch(&node, arg);
-    } else
+            launch(&node, arg, 0);
+    } else {
+        program_status = 127;
         print("Unknown command\n");
+    }
 }
 
 /* The editor owns its stack until desk returns. Do not enter a second

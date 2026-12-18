@@ -14,6 +14,7 @@ Files.
     cp source destination    Copy a file.
     echo text                Print a line.
     echo text > path         Save a line, replacing path.
+    echo text >> path        Add a line at the end.
     edit path                Edit a new or saved document.
     wc path                  Count lines, words and bytes.
     as source.asm new.c16    Assemble a new program.
@@ -50,10 +51,44 @@ name for a program in your folder. Type help programming to
 try the assembler. Use Page Up and Page Down to read a
 guide. Close an open document first.
 
-For most commands, spaces in a path work as typed. The
-first argument to cp ends at the first space. Quoting,
-pipelines and shell scripts are future features. See
-cupid-fs.txt for paths and file names.
+Using files for input and output
+
+Try this on a fresh disk. The final command should show
+two lines, each with the counts 1 7 44.
+
+    cat < Welcome.txt > "My copy.txt"
+    wc < "My copy.txt" > counts
+    wc Welcome.txt >> counts
+    cat counts
+
+The < sign supplies input to a program. Use > to save
+its output in a new file or replace one you already have.
+Use >> to add to a file. Both forms create a missing
+file. You can also save the output of echo and pwd.
+Error messages still go to the screen.
+
+If the program returns a nonzero status, Cupid16 discards
+its redirected output. The earlier file stays in place.
+Other files the program saved separately can still change.
+Use status to check the result. Try wc missing > counts
+and then cat counts. Both lines should still be there.
+
+With no file name, cat and wc read standard input. You
+can also use a single dash in place of a name. At the
+keyboard, try cat, type a few lines and press Ctrl-D to
+finish. The keyboard sends Enter as a newline. With wc
+you see only the totals after Ctrl-D.
+
+Put single or double quotes around literal signs such as
+< and >. Try echo "small < large". For most commands,
+spaces in a path work as typed. The source name for cp or
+as still ends at the first space, even inside quotes.
+Use cat < "My copy.txt" > backup to copy a spaced name.
+
+Use one input and one output at most, after the command
+and its arguments. Numbered redirects, pipelines and
+shell scripts are future features. See cupid-fs.txt for
+paths and file names.
 
 If you pressed F2 from inside the editor, the prompt can
 see saved files. Type desk to return and finish your

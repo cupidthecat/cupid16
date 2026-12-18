@@ -12,10 +12,12 @@ typedef struct {
     word ino, refs;
 } Stream;
 
-static Stream streams[HANDLES - FIRST];
+/* One extra reader leaves all five OPEN slots free with redirected input. */
+static Stream streams[HANDLES - FIRST + 1], keyboard, terminal, sink;
 static Stream *files[HANDLES];
 static word image, limit, output;
 static word executable_block;
+static int output_error;
 static union {
     byte bytes[SECTOR];
     struct {
@@ -60,22 +62,27 @@ static word attach(Stream *stream)
     return ERROR;
 }
 
-static word open_file(word offset)
+static Stream *reader(const char *path)
 {
     word i;
-    char path[LINE];
-    if (pathname(offset, path))
-        for (i = 0; i < HANDLES - FIRST; ++i) {
-            Stream *s = streams + i;
-            if (!s->refs) {
-                s->ino = lookup(path, &s->node);
-                if (!s->ino || s->node.type != FILE_NODE || !verify_file(&s->node))
-                    break;
-                s->pos = 0;
-                return attach(s);
-            }
+    for (i = 0; i < sizeof streams / sizeof streams[0]; ++i) {
+        Stream *s = streams + i;
+        if (!s->refs) {
+            s->ino = lookup(path, &s->node);
+            if (!s->ino || s->node.type != FILE_NODE || !verify_file(&s->node))
+                break;
+            s->pos = 0;
+            return s;
         }
-    return ERROR;
+    }
+    return 0;
+}
+
+static word open_file(word offset)
+{
+    char path[LINE];
+    Stream *s = pathname(offset, path) ? reader(path) : 0;
+    return s ? attach(s) : ERROR;
 }
 
 /* Reads stop at a sector boundary. A duplicate sees the same file position. */
@@ -109,7 +116,7 @@ static int replaceable(const char *path)
     word i, ino = lookup(path, &old);
     if (!ino || old.type != FILE_NODE || (old.size && old.direct[0] == executable_block))
         return 0;
-    for (i = FIRST; i < HANDLES; ++i)
+    for (i = 0; i < HANDLES; ++i)
         if (files[i] && files[i]->ino == ino)
             return 0;
     return 1;
@@ -145,34 +152,43 @@ word native_call(word op, word handle, word count, word offset)
         return open_file(offset);
     if (op == CREATE || op == REPLACE)
         return save_file(handle, offset, count, op == REPLACE);
-    if (op == READ || op == WRITE) {
-        if (!valid(offset, count))
-            return ERROR;
-        if (op == WRITE && (handle == 1 || handle == 2)) {
-            if (count > SECTOR || !heap_get(image, offset, buffer.bytes, count))
-                return ERROR;
-            for (i = 0; i < count; ++i) {
-                if (buffer.bytes[i] == '\n')
-                    putch('\r');
-                putch(buffer.bytes[i]);
-            }
-            return count;
-        }
-        if (op == READ && !handle) {
-            if (!count)
-                return 0;
-            buffer.bytes[0] = (byte)key();
-            return heap_put(image, offset, buffer.bytes, 1) ? 1 : ERROR;
-        }
-    }
     if (handle >= HANDLES || !(s = files[handle]))
         return ERROR;
     switch (op) {
+    case WRITE:
+        if (s != &terminal && s != &sink)
+            return ERROR;
+        if (count > SECTOR || !valid(offset, count) ||
+            !heap_get(image, offset, buffer.bytes, count)) {
+            if (s == &sink)
+                output_error = 1;
+            return ERROR;
+        }
+        if (s == &sink)
+            return write_output(buffer.bytes, count) ? count : ERROR;
+        for (i = 0; i < count; ++i) {
+            if (buffer.bytes[i] == '\n')
+                putch('\r');
+            putch(buffer.bytes[i]);
+        }
+        return count;
     case READ:
-        return read_file(s, offset, count);
+        if (!valid(offset, count))
+            return ERROR;
+        if (s == &keyboard) {
+            if (!count)
+                return 0;
+            buffer.bytes[0] = (byte)key();
+            if (buffer.bytes[0] == 4)
+                return 0;
+            if (buffer.bytes[0] == 13)
+                buffer.bytes[0] = '\n';
+            return heap_put(image, offset, buffer.bytes, 1) ? 1 : ERROR;
+        }
+        return s->ino ? read_file(s, offset, count) : ERROR;
     case SEEK:
         pos = ((dword)count << 16) | offset;
-        if (pos > s->node.size)
+        if (!s->ino || pos > s->node.size)
             return ERROR;
         s->pos = pos;
         return 0;
@@ -226,19 +242,44 @@ int program_name(const char *name)
     return end - name > 4 && equal(end - 4, ".c16");
 }
 
-static word status;
+word program_status;
 
-word program_status(void)
+static const char *run(word segment, word entry, word zero, Redirect *io)
 {
-    return status;
+    const char *error;
+    program_status = 1;
+    clear(files, sizeof files);
+    clear(streams, sizeof streams);
+    files[0] = io && *io->input ? reader(io->input) : &keyboard;
+    if (!files[0])
+        return "Cannot read input";
+    files[0]->refs = 1;
+    terminal.refs = 2;
+    files[1] = files[2] = &terminal;
+    if (io && *io->output) {
+        error = start_output(io->output, io->append, executable_block);
+        if (error)
+            return error;
+        files[1] = &sink;
+        sink.refs = terminal.refs = 1;
+        output_error = 0;
+    }
+    program_status = enter_program(segment, limit, entry, zero);
+    if (!io || !*io->output)
+        return 0;
+    error = finish_output(!program_status && !output_error);
+    if (program_status && !error && !output_error)
+        return "Command failed. Output discarded.";
+    return output_error ? "Invalid output buffer. Original unchanged." : error;
 }
 
-void launch(const Node *node, const char *args)
+void launch(const Node *node, const char *args, Redirect *io)
 {
     Program *p = &buffer.header.p;
+    const char *error;
     dword payload, total;
     word segment, skip;
-    status = 126;
+    program_status = 126;
     if (node->type != FILE_NODE || node->size < sizeof *p || !read_block(node, 0, buffer.bytes))
         goto invalid;
     if (!same_bytes(p->magic, "C16X", 4) || p->version != 1 ||
@@ -268,10 +309,14 @@ void launch(const Node *node, const char *args)
         memcpy(buffer.bytes + 6, &length, 2);
         copy((char *)buffer.bytes + ARGUMENT, args);
         heap_put(image, 0, buffer.bytes, ORIGIN);
-        clear(files, sizeof files);
-        clear(streams, sizeof streams);
         executable_block = node->direct[0];
-        status = enter_program(segment, limit, entry, ORIGIN + (word)payload);
+        error = run(segment, entry, ORIGIN + (word)payload, io);
+        if (error) {
+            if (!program_status)
+                program_status = 1;
+            print(error);
+            print("\n");
+        }
         heap_unlock(image);
         heap_free(OWNER, image);
         return;

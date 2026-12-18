@@ -15,7 +15,8 @@ from image import make_image, checksum, SECTOR, START, BLOCKS
 ROOT = START * SECTOR
 PROMPT = b"cupid-sh$ "
 KEYS = {" ": "spc", "/": "slash", ".": "dot", "\n": "ret",
-        "\b": "backspace", "-": "minus", "=": "equal", ">": "dot"}
+        "\b": "backspace", "-": "minus", "=": "equal", ">": "dot", "<": "comma",
+        "'": "apostrophe", '"': "apostrophe", "|": "backslash", "&": "7", ";": "semicolon"}
 
 
 class Guest:
@@ -86,7 +87,7 @@ class Guest:
 
     def command(self, text, hold_shift=False, marker=PROMPT):
         for char in text + "\n":
-            shifted = char.isupper() or char == ">" or (char == "\n" and hold_shift)
+            shifted = char.isupper() or char in '<>"|&' or (char == "\n" and hold_shift)
             if shifted:
                 self.press("shift", True)
             key = KEYS.get(char, char.lower())

@@ -10,9 +10,10 @@ Starting a program
 The shell searches /bin and then /usr/bin for name.c16
 when you type name. Use ./name.c16 in the current folder
 or give the full path. The first space ends the command
-name. The rest of the line after leading spaces becomes
-one argument string. Enter in Files runs a .c16 file with
-an empty argument. The caller waits until the program ends.
+name. The shell removes quotes and file redirections and
+passes the remaining text as one argument string. Enter
+in Files runs a .c16 file with an empty argument. The
+caller waits until the program ends.
 
 CS, DS, ES and SS start at the program segment. SI is 16.
 Interrupts are enabled and the direction flag is clear.
@@ -42,15 +43,19 @@ Flags may change. Leave room for the 20-byte service frame
 and for interrupts on your stack. Offsets refer to your
 program segment. Every buffer must fit in the allocation.
 
-  1  Write to the console
-     BX is 1 for output or 2 for errors. DX points to CX
-     bytes, at most 512 per call. LF starts a new line.
-     Returns the count.
+  1  Write
+     BX is 1 for output, 2 for errors or a duplicate of
+     either. DX points to CX bytes, at most 512 per call.
+     LF starts a new line on screen. A redirected file
+     receives the exact bytes you send. Check that AX
+     matches CX before sending the next part.
 
   2  Read
      BX is the handle. DX points to a buffer of CX bytes.
-     Handle 0 waits for one key without echo. A special
-     key can return a zero byte. For files, a read stops
+     Handle 0 reads from the keyboard or the file named
+     after <. Keyboard reads wait for one key without
+     echo. Enter gives LF and Ctrl-D ends input. A special
+     key can give a zero byte. For files, a read stops
      at the next 512-byte boundary or the end of the file.
      Add the returned byte count to your total. Read again
      until a nonempty request returns zero.
@@ -61,18 +66,18 @@ program segment. Every buffer must fit in the allocation.
      the file checksum and returns a handle from 3 to 7.
 
   4  Close
-     BX is a file handle. Returns zero. Any handles left
+     BX is an open handle. Returns zero. Any handles left
      open expire when the program returns.
 
   5  Seek
      BX is a file handle. CX holds the high word and DX
      the low word of the new byte position. Positions
      start at zero and can go up to the file length.
-     Returns zero. Console handles cannot seek.
+     Returns zero. Only input files can seek.
 
   6  Duplicate
-     BX is a file handle. Returns a new handle. Reading
-     or seeking with either one moves the same position.
+     BX is any open handle, including 0, 1 or 2. Returns
+     a handle from 3 to 7. Both handles share a position.
      Closing one leaves the other usable.
 
   7  Create a file
@@ -90,6 +95,22 @@ program segment. Every buffer must fit in the allocation.
      Close all handles to it first. The running program,
      the open document, /boot and the recovery files are
      protected. Returns zero after a successful save.
+
+Writing a filter
+
+Read from 0, write results to 1 and send messages to 2.
+Try cat < Welcome.txt > copy and wc < copy. The shell
+opens the input before the program runs. Standard output
+can grow to 132 KiB, including any bytes already in a
+file opened with >>. You still have five spare handles.
+
+Return zero to publish the output. A nonzero result or
+a failed output write discards the redirected bytes.
+The final save can also fail when you return. Use status
+to check it. A failed save changes a zero result to 1.
+Closing handle 1 does not publish the file early.
+Services 7 and 8 save other files independently and
+cannot use the current output path.
 
 Program file format
 

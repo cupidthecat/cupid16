@@ -258,9 +258,9 @@ int desktop(char *cwd)
                         goto failed;
                     if (k != F3 && program_name(items[selected].name)) {
                         video(3);
-                        launch(&source, "");
+                        launch(&source, "", 0);
                         print("\nExit status ");
-                        number(program_status());
+                        number(program_status);
                         print(". Press a key to return to Files.\n");
                         key();
                         if (video(0x12) != 0x12)

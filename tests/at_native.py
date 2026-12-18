@@ -12,7 +12,8 @@ from boot import cap_ram, contents, make_image
 
 
 def command(line):
-    key = {" ": "space", "/": "slash", ".": "period", "-": "minus"}
+    key = {" ": "space", "/": "slash", ".": "period", "-": "minus",
+           "<": "shift+comma", ">": "shift+period"}
     keys(*(key.get(c, c) for c in line), "Return")
 
 
@@ -50,6 +51,44 @@ def limits(program, roms, folder, recovery):
     assert disk.read_bytes() == raw
 
 
+def redirected(program, roms, folder):
+    folder.mkdir()
+    disk = folder / "cupid16.img"
+    story = bytes(range(256)) * 300 + b"end"
+    raw = make_image({"story": story, "note": b"old\n"})
+    cap_ram(raw, 130)
+    disk.write_bytes(raw)
+    shutil.copyfile("tools/86box.cfg", folder / "86box.cfg")
+    with machine(program, roms, folder) as process:
+        def expect(message):
+            wait_for(process, lambda: text_on_screen(folder, message), message, timeout=60)
+
+        def saved(name, data):
+            wait_for(process, lambda: installed(disk, "home/me/" + name, data), name, timeout=90)
+
+        wait_for(process, lambda: screen().getpixel((12, 200)) == (0, 170, 170), "Files")
+        keys("F2")
+        expect("return to Files")
+        command("cat <story >copy")
+        saved("copy", story)
+        command("wc <copy >note")
+        counts = b"300 601 76803\n"
+        saved("note", counts)
+        command("echo done >>note")
+        saved("note", counts + b"done\n")
+        command("wc missing >note")
+        expect("Cannot read file")
+        command("mem")
+        expect("2048 bytes free")
+        expect("largest block")
+        command("fsck")
+        expect("cupid-fs clean")
+        screen().save("build/at-redirection.png")
+    assert installed(disk, "home/me/note", counts + b"done\n")
+    assert installed(disk, "home/me/copy", story)
+    print("286 streamed 76,803 binary bytes, counted, appended and kept a failed command's target.")
+
+
 def exercise(program, roms, folder):
     disk = folder / "cupid16.img"
     disk.write_bytes(make_image({"story": b"one two\n" * 9173}))
@@ -73,6 +112,9 @@ def exercise(program, roms, folder):
         wait_for(process, lambda: screen().getpixel((12, 200)) == (0, 0, 0), "terminal")
         command("wc story")
         expect("9173 18346 73384")
+        command("wc <story >/tmp/counts")
+        wait_for(process, lambda: installed(disk, "tmp/counts", b"9173 18346 73384\n"),
+                 "saved word counts")
         command("as /usr/src/hello.asm hello.c16")
         expect("Created hello")
         command("as -f /usr/src/hello.asm hello.c16")
@@ -107,6 +149,7 @@ def exercise(program, roms, folder):
     limits(program, roms, folder / "shift", True)
     limits(program, roms, folder / "small", False)
     print("286 refused launch in recovery and ran wc after a failed allocation on a 2 KiB heap.")
+    redirected(program, roms, folder / "redirect")
 
 
 if __name__ == "__main__":

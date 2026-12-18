@@ -5,9 +5,9 @@ CFLAGS = -march=i286 -mcmodel=tiny -Os -std=c89 -pedantic-errors -ffreestanding 
 B = build
 COMMON = $(B)/bytes.o $(B)/bios.o $(B)/fs.o
 KERNEL = $(B)/start.o $(B)/main.o $(B)/native.o $(B)/enter.o $(B)/console.o $(B)/document.o $(B)/editor.o $(B)/heap.o \
-         $(B)/memory.o $(B)/save.o $(B)/desk.o $(B)/vga.o $(COMMON)
+         $(B)/memory.o $(B)/save.o $(B)/output.o $(B)/desk.o $(B)/vga.o $(COMMON)
 IMAGE = $(B)/cupid16.img
-PROGRAMS = $(B)/wc.c16 $(B)/as.c16
+PROGRAMS = $(B)/wc.c16 $(B)/cat.c16 $(B)/as.c16
 .PHONY: all run test check
 all: $(IMAGE) $(B)/rescue.img check
 
@@ -20,7 +20,7 @@ $(B)/mbr.bin: boot/mbr.asm | $(B)
 $(B)/enter.o: boot/native.asm | $(B)
 	nasm -f elf32 $< -o $@
 
-$(B)/bios.o $(B)/vga.o $(B)/memory.o $(B)/bytes.o: $(B)/%.o: boot/%.asm | $(B)
+$(B)/bios.o $(B)/vga.o $(B)/memory.o $(B)/bytes.o $(B)/output.o: $(B)/%.o: boot/%.asm | $(B)
 	nasm -f elf32 $< -o $@
 
 $(B)/start.o $(B)/stage.o: boot/start.asm | $(B)
@@ -52,7 +52,7 @@ $(B)/rescue.img: $(B)/rescue-boot.bin $(B)/rescue.bin $(B)/kernel.bin tools/resc
 $(B)/%.bin: $(B)/%.elf
 	ia16-elf-objcopy -O binary $< $@
 
-$(B)/wc.o: apps/wc.asm | $(B)
+$(B)/wc.o $(B)/cat.o: $(B)/%.o: apps/%.asm apps/input.inc | $(B)
 	nasm -f elf32 $< -o $@
 
 $(B)/app-start.o: apps/start.asm | $(B)
@@ -64,7 +64,7 @@ $(B)/as.o: apps/as.c include/native.h | $(B)
 $(B)/as.elf: $(B)/app-start.o $(B)/as.o apps/native.ld
 	$(LD) -m elf_i386 -T apps/native.ld -o $@ $(filter %.o,$^)
 
-$(B)/wc.elf: $(B)/wc.o apps/native.ld
+$(B)/wc.elf $(B)/cat.elf: $(B)/%.elf: $(B)/%.o apps/native.ld
 	$(LD) -m elf_i386 -T apps/native.ld --defsym=stack_size=1024 -o $@ $(filter %.o,$^)
 
 $(B)/%.c16: $(B)/%.elf
@@ -83,7 +83,7 @@ $(B)/heap-test.o: tests/heap.c $(wildcard include/*.h) | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(B)/heap-test.elf: $(B)/start.o $(B)/heap-test.o $(B)/document.o $(B)/save.o \
-                    $(B)/heap.o $(B)/memory.o $(COMMON) boot/real.ld
+                    $(B)/heap.o $(B)/memory.o $(B)/output.o $(COMMON) boot/real.ld
 	$(LD) -m elf_i386 -T boot/real.ld --defsym=limit=0xe000 -o $@ $(filter %.o,$^)
 
 test: all $(B)/heap-test.bin
@@ -92,6 +92,7 @@ test: all $(B)/heap-test.bin
 	python3 tests/rescue.py
 	python3 tests/update.py
 	python3 tests/native.py
+	python3 tests/redirect.py
 
 run: all
 	test -e $(B)/work.img || cp $(IMAGE) $(B)/work.img

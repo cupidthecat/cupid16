@@ -310,7 +310,6 @@ const char *doc_save(char *path, int create_only)
     Save input;
     const char *error;
     input.source = 0;
-    input.line = 0;
     input.size = length;
     input.fill = fill_block;
     input.saved = &saved;
