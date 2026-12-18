@@ -1,0 +1,50 @@
+typedef unsigned char byte;
+typedef unsigned int word;
+typedef unsigned long dword;
+
+#define SECTOR 512
+#define LINE 128
+#define BLOCKS 4096
+#define FIRST_DATA 12
+#define ROOT 1
+#define FILE_NODE 1
+#define DIR_NODE 2
+#define DIRECT 8
+#define MAX_BLOCKS (DIRECT + 256)
+#define NAME_SIZE 30
+
+typedef struct {
+    word type, links;
+    dword size;
+    word direct[DIRECT], indirect, sum, reserved[2];
+} Node;
+
+typedef struct {
+    word ino;
+    char name[NAME_SIZE];
+} Entry;
+
+typedef char check_layout[sizeof(Node) == 32 && sizeof(Entry) == 32 &&
+                          sizeof(void *) == 2 && sizeof(dword) == 4 ? 1 : -1];
+
+word geometry(word drive);
+int transfer(word dx, word cx, void *buf, word op);
+word key(void);
+word shifts(void);
+void putch(word ch);
+void reboot(void);
+void print(const char *s);
+int mount(word drive, word start, word count);
+int disk(word block, void *buf, int write);
+int inode(word ino, Node *node);
+int read_block(const Node *node, word index, void *buf);
+word lookup(const char *path, Node *node);
+word checksum(word sum, const byte *buf, word count);
+int equal(const char *a, const char *b);
+int writable_mount(int recovery);
+int fsck(void);
+void save(char *path, const Node *src, const char *text);
+void copy(char *dst, const char *src);
+int path_for(const char *arg, char *out);
+int desktop(char *cwd);
+void main16(word drive, word start, word count, word kb);
