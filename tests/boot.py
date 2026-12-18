@@ -99,7 +99,7 @@ class Guest:
 
 
 @contextmanager
-def boot(disk, fail_write=None, stop_on_error=False, floppy=None, ram=4):
+def boot(disk, fail_write=None, stop_on_error=False, floppy=None, ram=1):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         if fail_write is not None:

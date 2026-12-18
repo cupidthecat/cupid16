@@ -8,12 +8,46 @@ import tempfile
 
 from at import installed, keys, machine, screen, wait_for
 from at_rescue import text_on_screen
-from boot import contents, make_image
+from boot import cap_ram, contents, make_image
 
 
 def command(line):
     key = {" ": "space", "/": "slash", ".": "period", "-": "minus"}
     keys(*(key.get(c, c) for c in line), "Return")
+
+
+def limits(program, roms, folder, recovery):
+    folder.mkdir()
+    shutil.copyfile("tools/86box.cfg", folder / "86box.cfg")
+    disk = folder / "cupid16.img"
+    raw = bytearray(Path("build/cupid16.img").read_bytes())
+    if not recovery:
+        # Installed RAM stays at 1 MiB. Leave just 2 KiB above the kernel.
+        cap_ram(raw, 130)
+    disk.write_bytes(raw)
+    with machine(program, roms, folder) as process:
+        def expect(message):
+            wait_for(process, lambda: text_on_screen(folder, message), message, timeout=60)
+
+        if recovery:
+            subprocess.run(["xdotool", "keydown", "Shift_L"], check=True)
+            try:
+                expect("read-only")
+            finally:
+                subprocess.run(["xdotool", "keyup", "Shift_L"], check=True)
+            command("wc /usr/src/hello.asm")
+            expect("disabled in recovery")
+        else:
+            wait_for(process, lambda: screen().getpixel((12, 200)) == (0, 170, 170), "Files")
+            keys("F2")
+            expect("return to Files")
+            command("as")
+            expect("free bytes for this program")
+            command("wc /usr/src/hello.asm")
+            source = contents(raw, "usr/src/hello.asm")
+            expect("%d %d %d" % (source.count(b"\n"), len(source.split()), len(source)))
+        screen().save(f"build/at-native-{folder.name}.png")
+    assert disk.read_bytes() == raw
 
 
 def exercise(program, roms, folder):
@@ -70,6 +104,9 @@ def exercise(program, roms, folder):
         wait_for(process, lambda: text_on_screen(second, "return to Files"), "terminal")
     assert (second / disk.name).read_bytes() == raw
     print("286 cold launch from Files, exit status 7 and return to the terminal passed.")
+    limits(program, roms, folder / "shift", True)
+    limits(program, roms, folder / "small", False)
+    print("286 refused launch in recovery and ran wc after a failed allocation on a 2 KiB heap.")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,80 @@
 # Cupid16 progress
 
+## 2026-12-18 | Native programs, guest assembly and help
+
+Source revision `1af5d62` follows `d496de1`. The clean images have these
+SHA-256 hashes.
+
+- `build/cupid16.img` (8 MiB) `dcbf654936397cfe5eff80e3c68dd996e9f8f2c81a477fdd960c2834f25e567e`
+- `build/rescue.img` (1.44 MiB) `3c71663f78aae732114f18b46182248c0b9a6b81ec69ed94e8332f317af96abe`
+
+Use a new hard disk copy to get the programs and guides. The rescue
+floppy updates just the kernel. In Files press F2 and try `help programming`.
+Press Esc, then run `as /usr/src/hello.asm hello.c16`, `./hello.c16`
+and `status`. The example prints a greeting and returns 7. The native
+format and services are in `docs/native.txt`.
+
+In a clean Ubuntu source copy, use the IA-16 tools and the 86Box 6.0
+setup described below. The floppy tests need a saved AMI configuration
+with drive A set to 1.44 MB.
+
+```sh
+source ~/.config/cupid16/toolchain.sh
+make -j4 test
+sha256sum build/cupid16.img build/rescue.img
+python3 tests/at_native.py /path/to/86Box /path/to/roms
+python3 tests/at_document.py /path/to/86Box /path/to/roms
+python3 tests/at.py /path/to/86Box /path/to/roms
+python3 tests/at_rescue.py /path/to/86Box /path/to/roms /path/to/ami286.nvr
+python3 tests/at_update.py /path/to/86Box /path/to/roms /path/to/ami286.nvr
+```
+
+- The loader, kernel and rescue program use 1,807, 22,468 and 9,807
+  bytes on disk. The kernel also needs 13,720 bytes of zeroed data
+  and reserves 8 KiB for its stack. The linked instruction checks
+  include the native programs. The assembler uses 3,386 bytes on
+  disk and a 25,232-byte heap block while running.
+- On the 1 MiB AMI 286 at 12.5 MHz with ET4000AX and XTIDE AT, the
+  BIOS reported 639 KiB conventional. Free heap and largest block both
+  measured 523,264 bytes at startup and after the programs returned.
+  The 67,104-byte editor test measured 521,216 bytes for each figure
+  during editing and 523,264 after closing. Cold draft recovery passed.
+- The 286 paged through the guide, counted 73,384 bytes, assembled and
+  rebuilt hello.c16, ran it, then started the saved program from Files
+  on a cold boot. The result was 7 and Files reopened. The same profile
+  booted the rescue floppy, restored a damaged kernel, booted the fixed
+  disk and repaired a separate bad bitmap. Install, Alt boot,
+  checksum fallback and permanent rollback passed on the 286.
+- The QEMU 486 suite now defaults to 1 MiB throughout. The older boot
+  tests also passed with 4 MiB. The suite exercised every guide, keyboard
+  input, a 68,000-byte source prefix, 32-bit seek and counts, duplicate
+  handles, invalid images, full disks and a paused editor. A 2 KiB heap
+  admitted wc and refused the assembler. Editing and rebuilding in the
+  guest changed a return value from 12 to 18. Failed log and home writes
+  left the old or new executable runnable after a cold boot.
+- Shift boot on the 286 refused to start a program in read-only recovery.
+  With the BIOS report capped at 130 KiB on a disposable disk, the 286
+  refused the assembler and ran wc with a 2 KiB heap. Normal boot, Shift
+  and the low-memory run left the disk unchanged. The guest assembler
+  produced the same instruction and data bytes as NASM for hello.asm.
+- The first full-disk test relied on the unused tail of the disk to
+  make Welcome.txt large. Packing the guides exposed the assumption.
+  The fixture now gives it indirect blocks before filling the disk.
+  The one-sector save and the full-disk refusal both passed.
+- In a separate timing build, assembly wc and an IA-16 GCC -Os C89
+  comparison both counted 9,173 lines, 18,346 words and 73,384 bytes.
+  The 286 clocked 41, 45, 45 and 41 BIOS ticks in assembly, C, C and
+  assembly order, measured around program entry and return. Assembly
+  took 263 bytes on disk and 2,048 in RAM. C took 576 and 2,368. Both
+  reserved a 1 KiB stack. The deepest nonzero stack bytes after return
+  were 24 and 58 bytes below the top. Those are lower bounds.
+
+One program runs at a time. The assembler emits at most 16 KiB and
+supports a subset of the 286. A bad program can still damage the running
+system. Next, allow a child to inherit redirected input and output.
+Test a file larger than a segment and keep the previous output intact
+after a failed command or a full disk.
+
 ## 2026-12-18 | Kernel install, rollback and user guides
 
 The images have these SHA-256 hashes.
