@@ -1,5 +1,56 @@
 # Cupid16 progress
 
+## 2026-12-18 | Rescue floppy and offline repairs
+
+The images from `667eb67` have these SHA-256 hashes.
+
+- `build/cupid16.img` (8 MiB) `fc0f73281b52350ef8a3b6e2371a139ef939da9a68506d23101d57acf3fe0044`
+- `build/rescue.img` (1.44 MiB) `46558e913cdb6da39624e7520c1fb076a0d4ae88f719fabbdace48f87020bfd6`
+
+Use the Ubuntu tools and AMI settings below. The rescue and large document
+tests also use Tesseract with English data to read the VGA console. The
+rescue test copies an AMI CMOS file with a 1.44 MB drive A. Fresh CMOS
+reported a 720 KB drive and XTIDE booted C on the first attempt.
+
+```sh
+make -j4 test
+sha256sum build/cupid16.img build/rescue.img
+python3 tests/at.py /path/to/86Box /path/to/roms
+python3 tests/at_document.py /path/to/86Box /path/to/roms
+python3 tests/at_rescue.py /path/to/86Box /path/to/roms /path/to/ami286.nvr
+```
+
+To boot the floppy, insert `rescue.img` in drive A and press A during XTIDE
+startup. Use `fsck` to inspect the first hard disk. Use `repair` to rebuild a
+bad bitmap or replay a verified transaction. Use `restore` for damaged
+kernel data. The floppy checks the existing inode's size and checksum
+against its backup. This build needs 39 free sectors to restore the kernel.
+Eject the floppy and reboot after a successful restore.
+
+- On the 12.5 MHz AMI 286 in 86Box 6.0, the rescue shell found a damaged
+  kernel without changing the IDE disk. Restore produced the exact kernel
+  bytes. A cold boot from IDE reached Files and the terminal. A separate
+  run repaired a bitmap and preserved the files and inodes.
+- With 1 MiB installed, the BIOS reported 639 KiB conventional memory.
+  Free heap and largest gap both measured 523,264 bytes before editing,
+  521,216 while editing and 523,264 after closing. The shell copied all
+  67,104 original bytes while the editor waited. The editor resumed at
+  the end and saved both insertions. Cold recovery of an unsaved draft passed.
+- The QEMU 486 rescue tests used 1 MiB. They covered absent media, a missing
+  kernel, corrupt metadata, crosslinks, a full disk, bad backups and failed
+  IDE writes during repair and restore. The 4 MiB suite also passed, including
+  the BIOS memory caps and the 2 KiB heap tests.
+- The loader, kernel and rescue program occupy 1,418, 19,386 and 7,983
+  bytes on disk. Both boot sectors and all linked programs passed the
+  instruction checks. The console number printer went from 98 bytes of
+  code and a 40-byte table to 40 bytes of assembly. It saves BP and up
+  to 20 bytes of digits on the stack. The C version used 10 bytes before
+  pushing a character. This was a size comparison. Timing was unmeasured.
+
+Restore cannot recreate a missing kernel entry or fix a damaged directory.
+A 16-bit checksum can miss corruption. The next boot task is to install
+a new kernel beside the working copy and support rollback.
+
 ## 2026-12-18 | Recover an unsaved document
 
 This revision builds on `c4965c4`. The clean 8 MiB IDE image has SHA-256
@@ -61,10 +112,8 @@ recovery. A reset can lose edits made after the last successful checkpoint.
   cold boot. Separate tests let retries fail. Bad draft checksums opened
   read-only recovery. A changed original required Save As.
 
-### Next work
+### Remaining limits
 
-- Add a rescue floppy that can start the shell and check the hard disk
-  with a damaged root or missing kernel. Test both emulators.
 - Only one document can be open. F2 pauses the editor. Window and shell
   session restore, scheduling and DOS handoff still need work.
 - The journal assumes ordered sector writes. Drive cache reordering,
