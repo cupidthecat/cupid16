@@ -5,6 +5,8 @@ static int mounted;
 static word conventional;
 static word floppy;
 
+#define BACKUP_VERSION 1
+
 static word little_word(const byte *p)
 {
     return p[0] | ((word)p[1] << 8);
@@ -40,7 +42,7 @@ static int read_backup(word index, byte *buf, word size)
     return backup_sector(index + 1, buf);
 }
 
-static void restore(void)
+static void apply_backup(int update)
 {
     byte buf[SECTOR];
     word size, expected, left, index = 0, sum = 0;
@@ -48,9 +50,13 @@ static void restore(void)
         print("Cannot read kernel backup\n");
         return;
     }
+    if (update && little_word(buf + 12) != BACKUP_VERSION) {
+        print("Unsupported kernel backup version\n");
+        return;
+    }
     size = left = little_word(buf + 8);
     expected = little_word(buf + 10);
-    if (!size || size > 0xe000U) {
+    if (!size || size > KERNEL_LIMIT) {
         print("Invalid backup size\n");
         return;
     }
@@ -66,6 +72,8 @@ static void restore(void)
     }
     if (sum != expected)
         print("Damaged kernel backup\n");
+    else if (update)
+        print(install_kernel(read_backup, size, sum));
     else
         print(restore_kernel(read_backup, size, sum));
     print("\n");
@@ -82,24 +90,30 @@ static void command(char *line)
     while (*arg == ' ')
         ++arg;
     if (equal(line, "help"))
-        print("help mount fsck repair restore mem ls cat reboot\n"
-              "Use absolute paths. Only repair and restore can write.\n"
+        print("help mount fsck repair restore install rollback mem ls cat reboot\n"
+              "Use absolute paths.\n"
               "repair fixes the bitmap or replays the journal.\n"
-              "restore replaces a damaged /boot/kernel from this floppy.\n");
+              "restore repairs a damaged /boot/kernel from this floppy.\n"
+              "install saves the old kernel and installs the floppy's kernel.\n"
+              "rollback puts the previous kernel back and clears its saved entry.\n");
     else if (equal(line, "mem"))
         memory(conventional);
     else if (equal(line, "mount"))
         mount_hard_disk();
     else if (equal(line, "reboot"))
         reboot();
-    else if (equal(line, "fsck") || equal(line, "repair") || equal(line, "restore")) {
+    else if (equal(line, "fsck") || equal(line, "repair") || equal(line, "restore") ||
+             equal(line, "install") || equal(line, "rollback")) {
         if (!mounted)
             print("Hard disk not mounted\n");
         else if (*arg)
             print("Use this command without arguments\n");
-        else if (equal(line, "restore"))
-            restore();
-        else
+        else if (equal(line, "install") || equal(line, "restore"))
+            apply_backup(equal(line, "install"));
+        else if (equal(line, "rollback")) {
+            print(rollback_kernel());
+            print("\n");
+        } else
             offline_check(equal(line, "repair"));
     } else if (equal(line, "ls") || equal(line, "cat")) {
         if (!mounted)

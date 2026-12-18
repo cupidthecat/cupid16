@@ -1,0 +1,53 @@
+Files and the text editor
+
+In Files, use Up and Down to select an item. Enter opens a folder or
+views the selected file. Backspace goes up one folder. Press F2 to
+open the terminal in the displayed folder, then type desk to go back.
+
+    In Files or the viewer     What it does
+    F3                         Edits the selected or displayed file.
+    F4 in Files                Opens a new document after you enter a name.
+    Page Up, Page Down         Moves a page at a time when viewing text.
+    Esc                        Closes the viewer.
+
+    In the editor              What it does
+    Arrow keys                  Move the cursor.
+    Home, End                   Go to the start or end of the displayed line.
+    Ctrl-Home, Ctrl-End         Jump to the start or end of the document.
+    Backspace, Delete           Remove a byte behind or ahead of the cursor.
+    Ctrl-S                      Save to the current name.
+    F4                          Save under a new name in the same folder.
+    F2                          Pause the editor and open the terminal.
+    Esc                         Close, with a prompt if you have unsaved work.
+
+The title shows the byte position and file length. An asterisk means
+there are unsaved changes. Press Y to save, N to discard or Esc to keep
+editing when asked. The editor wraps long lines on screen. Enter starts a
+new line in the file. Bytes outside the displayed character set appear
+as dots and are preserved unless you edit them.
+
+Try saving a second copy
+
+1. Select Welcome.txt and press F3. Press Ctrl-End to go to the end.
+2. Add a line, then press F4 and name the copy Welcome draft.txt.
+3. Press Esc to return to Files. Open each file and check that your new
+   line appears only in the copy.
+
+You can open the terminal with F2 while a document is open. The terminal
+sees the last saved version on disk. Type desk to resume at the same
+cursor. Close the first document before editing a second or rebooting.
+
+Recover your work after a reset
+
+After about two seconds without a key, the editor can save a recovery
+copy of the document and cursor. It also tries before you enter the
+terminal with F2. Wait for Recovery copy updated if you are trying a
+reset on a disposable disk. Changes after the last complete copy can
+be lost if you reset the VM.
+
+After reboot, press R to open the recovered document at the saved
+cursor or D to discard the draft. If Cupid16 reports that the saved
+file changed, press F4 and choose a different name. Press Ctrl-S when
+you are happy with the result. If a save fails because the disk is full,
+the editor keeps the open changes and tells you whether it updated the
+recovery copy.

@@ -31,9 +31,15 @@ static int exercise(void)
     if (!d || heap_lock(b) != seg - 64 || !heap_unlock(b) ||
         !heap_get(b, 0, result, sizeof result))
         return 0;
-    for (i = 0; i < sizeof pattern; ++i)
-        if (result[i] != pattern[i])
-            return 0;
+    if (!same_bytes(pattern, result, sizeof pattern))
+        return 0;
+    result[sizeof result - 1] ^= 1;
+    if (same_bytes(pattern, result, sizeof pattern) ||
+        !same_bytes(pattern, result, sizeof pattern - 1))
+        return 0;
+    result[0] ^= 1;
+    if (same_bytes(pattern, result, 1) || !same_bytes(pattern, result, 0))
+        return 0;
     heap_release(1);
     heap_release(2);
     heap_stats(&total, &largest);

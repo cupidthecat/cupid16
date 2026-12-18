@@ -1,5 +1,60 @@
 # Cupid16 progress
 
+## 2026-12-18 | Kernel install, rollback and user guides
+
+The images have these SHA-256 hashes.
+
+- `build/cupid16.img` (8 MiB) `060c00188677d33e0cd46da1c7c93b868aa2f856c1563ab19606b88314e7671d`
+- `build/rescue.img` (1.44 MiB) `37b374317d381def3e10b0dd812830668f6b8293e53c73a260522377fde052fc`
+
+Boot the new rescue floppy and run `install` to keep a verified previous
+kernel at `/boot/kernel.old`. Eject the floppy to test the new kernel.
+Hold Alt while the current loader starts to try the old copy for one
+boot. The loader also tries it after a read or checksum failure. The
+floppy's `rollback` command makes the previous copy permanent. Repeating
+an install of identical bytes preserves the rollback copy.
+
+The loader can read boot entries from verified journal metadata before
+the kernel replays it. The `C16KERN` floppy header holds the file length,
+checksum and format version at byte offsets 8, 10 and 12. Install accepts
+version 1. A QEMU test installed, started and rolled back the actual new
+kernel on a copy of `014b3bc` with a personal file and its original loader.
+The old loader needs the floppy for rollback. It predates Alt and fallback.
+
+```sh
+make -j4 test
+sha256sum build/cupid16.img build/rescue.img
+python3 tests/at_update.py /path/to/86Box /path/to/roms /path/to/ami286.nvr
+```
+
+- QEMU passed the full build and tests. At 1 MiB the update tests covered
+  a failed data write, failed log and commit writes, an interrupted home
+  inode write, a damaged commit record and a cold boot after interrupted
+  rollback. Bad packages and a full disk left the disk unchanged.
+- 86Box 6.0 with the AMI 286 at 12.5 MHz and 1 MiB installed booted the
+  updated kernel, booted the previous one with Alt, fell back after a
+  damaged checksum and cold booted after permanent rollback. The draft
+  recovery and editing tests also passed on the 286, including resuming
+  a document beyond 64 KiB after a copy in the terminal.
+- The loader, kernel and rescue program occupy 1,807, 19,414 and 9,807
+  bytes on disk. The linked instruction checks passed. Conventional
+  memory on the 1 MiB 286 was 639 KiB. The free heap and largest gap were
+  both 523,264 bytes at boot.
+- Cupid-fs compares matching allocation maps and duplicate kernel data
+  using 286 `repe cmpsw` plus an odd-byte check. In two trials on the
+  12.5 MHz AMI 286, 4,096 comparisons of matching 512-byte buffers took
+  181 BIOS ticks in C and 18 in assembly. Both routines occupy 39 bytes.
+  The rescue program is 28 bytes smaller than the C update build. The
+  kernel grew from 19,386 bytes at `014b3bc` to 19,414 bytes with this work.
+- `README.txt` indexes the user guides for startup, Files and editing,
+  the terminal, cupid-fs, memory and recovery. The shell and boot settings
+  examples were exercised through a cold QEMU boot.
+
+The loader checks data before starting a kernel. Use Alt or the rescue
+floppy if a kernel hangs after it starts. Torn sectors and drive cache
+reordering remain unverified. The next kernel task is a native executable
+header and a shared shell and desktop launch path with an exit status.
+
 ## 2026-12-18 | Rescue floppy and offline repairs
 
 The images from `667eb67` have these SHA-256 hashes.

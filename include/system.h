@@ -16,6 +16,14 @@ typedef unsigned long dword;
 #define DIRECT 8
 #define MAX_BLOCKS (DIRECT + 256)
 #define NAME_SIZE 30
+#define COMMIT_BLOCK 2
+#define HOME_INODES 3
+#define LOG_BITMAP 7
+#define LOG_INODES 8
+#define COMMIT_MAGIC 0xc016U
+#define KERNEL_PATH "/boot/kernel"
+#define PREVIOUS_KERNEL "/boot/kernel.old"
+#define KERNEL_LIMIT 0xe000U
 
 typedef struct {
     word type, links;
@@ -47,7 +55,10 @@ int disk(word block, void *buf, int write);
 int inode(word ino, Node *node);
 int read_block(const Node *node, word index, void *buf);
 word lookup(const char *path, Node *node);
+word lookup_table(word table, const char *path, Node *node);
+int journal_record(const word *record);
 word checksum(word sum, const byte *buf, word count);
+int same_bytes(const void *a, const void *b, word count);
 int equal(const char *a, const char *b);
 int writable_mount(int recovery);
 int fsck(void);
@@ -61,6 +72,8 @@ void cat(Node *node);
 typedef int (*FillBlock)(word index, byte *buf, word size);
 void offline_check(int repair);
 const char *restore_kernel(FillBlock fill, word size, word sum);
+const char *install_kernel(FillBlock fill, word size, word sum);
+const char *rollback_kernel(void);
 typedef struct {
     const Node *source;
     const char *line;

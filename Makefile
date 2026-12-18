@@ -67,6 +67,7 @@ test: all $(B)/heap-test.bin
 	python3 tools/check.py heap-test
 	python3 tests/boot.py
 	python3 tests/rescue.py
+	python3 tests/update.py
 
 run: all
 	test -e $(B)/work.img || cp $(IMAGE) $(B)/work.img

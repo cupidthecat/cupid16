@@ -112,26 +112,17 @@ static word bad_inode(int verify_data)
 static int metadata(int log, int write)
 {
     word i;
-    if (!disk(log ? 7 : 1, bitmap, write))
+    if (!disk(log ? LOG_BITMAP : 1, bitmap, write))
         return 0;
     for (i = 0; i < 4; ++i)
-        if (!disk((log ? 8 : 3) + i, nodes + 16 * i, write))
-            return 0;
-    return 1;
-}
-
-static int bitmap_matches(void)
-{
-    word i;
-    for (i = 0; i < SECTOR; ++i)
-        if (bitmap[i] != used[i])
+        if (!disk((log ? LOG_INODES : HOME_INODES) + i, nodes + 16 * i, write))
             return 0;
     return 1;
 }
 
 static int consistent(int deep)
 {
-    return !bad_inode(deep) && bitmap_matches();
+    return !bad_inode(deep) && same_bytes(bitmap, used, SECTOR);
 }
 
 static word metadata_sum(void)
@@ -144,12 +135,13 @@ static int install(void)
     if (!metadata(0, 1))
         return 0;
     clear(header, sizeof header);
-    return disk(2, header, 1);
+    return disk(COMMIT_BLOCK, header, 1);
 }
 
-static int nonzero_header(word i)
+static int pending_journal(void)
 {
-    for (; i < 256; ++i)
+    word i;
+    for (i = 0; i < SECTOR / sizeof(word); ++i)
         if (header[i])
             return 1;
     return 0;
@@ -157,22 +149,21 @@ static int nonzero_header(word i)
 
 int fsck(void)
 {
-    return disk(2, header, 0) && !nonzero_header(0) && metadata(0, 0) && consistent(1);
+    return disk(COMMIT_BLOCK, header, 0) && !pending_journal() && metadata(0, 0) && consistent(1);
 }
 
 /* Both boot paths must agree on which transactions are safe to replay. */
 static int valid_journal(void)
 {
-    return !nonzero_header(3) && header[0] == 0xc016 && header[2] == (word)~header[1] &&
-           metadata(1, 0) && metadata_sum() == header[1] && consistent(1);
+    return journal_record(header) && metadata(1, 0) && metadata_sum() == header[1] && consistent(1);
 }
 
 int writable_mount(int recovery)
 {
     writable = 0;
-    if (!disk(2, header, 0))
+    if (!disk(COMMIT_BLOCK, header, 0))
         return 0;
-    if (nonzero_header(0)) {
+    if (pending_journal()) {
         if (recovery) {
             print("Journal pending. Disk unchanged.\n");
             return 0;
@@ -281,7 +272,7 @@ static int write_file(Node *dest, const Save *input)
     return !src || dest->sum == src->sum;
 }
 
-static word replace(char *path, const Save *input)
+static word file_slot(char *path, int create_only, int allow_boot)
 {
     Entry entries[16];
     Node parent;
@@ -293,7 +284,7 @@ static word replace(char *path, const Save *input)
     if (!*name || name == path + 1)
         return 0;
     name[-1] = 0;
-    dir = equal(path, "/boot") ? 0 : lookup(path, &parent);
+    dir = !allow_boot && equal(path, "/boot") ? 0 : lookup(path, &parent);
     name[-1] = '/';
     if (!dir || parent.type != DIR_NODE || !read_block(&parent, 0, entries))
         return 0;
@@ -302,7 +293,7 @@ static word replace(char *path, const Save *input)
             slot = i;
         else if (equal(entries[i].name, name)) {
             ino = entries[i].ino;
-            if (input->create_only || nodes[ino].type != FILE_NODE)
+            if (create_only || nodes[ino].type != FILE_NODE)
                 return 0;
             break;
         }
@@ -322,6 +313,14 @@ static word replace(char *path, const Save *input)
         nodes[dir].direct[0] = block;
         nodes[dir].sum = checksum(0, (byte *)entries, SECTOR);
     }
+    return ino;
+}
+
+static word replace(char *path, const Save *input)
+{
+    word ino = file_slot(path, input->create_only, 0);
+    if (!ino)
+        return 0;
     /* A complete draft can change owners in the same journal transaction
        that clears its old inode. Saving it needs no extra data sectors. */
     if (input->use_draft) {
@@ -346,56 +345,158 @@ static const char *commit(void)
         return "Cannot save. Original unchanged.";
     memcpy(bitmap, used, sizeof bitmap);
     clear(header, sizeof header);
-    header[0] = 0xc016;
+    header[0] = COMMIT_MAGIC;
     header[1] = metadata_sum();
     header[2] = ~header[1];
-    if (!metadata(1, 1) || !disk(2, header, 1) || !install()) {
+    if (!metadata(1, 1) || !disk(COMMIT_BLOCK, header, 1) || !install()) {
         writable = 0;
         return "Disk error. Reboot to check the journal.";
     }
     return 0;
 }
 
+static void empty(Node *node)
+{
+    clear(node, sizeof *node);
+    node->type = FILE_NODE;
+    node->links = 1;
+}
+
 #ifdef RESCUE
+static int offline_ready(void)
+{
+    next_block = FIRST_DATA;
+    return disk(COMMIT_BLOCK, header, 0) && !pending_journal() && metadata(0, 0) && consistent(0);
+}
+
+static int boot_file(const Node *node)
+{
+    return node->type == FILE_NODE && node->size && node->size <= KERNEL_LIMIT;
+}
+
+static int room_for(word size, int directory)
+{
+    word i, spare = 0, needed = chunks(size);
+    if (needed > DIRECT)
+        ++needed;
+    needed += directory;
+    for (i = FIRST_DATA; i < BLOCKS && spare < needed; ++i)
+        if (!(used[i >> 3] & (1 << (i & 7))))
+            ++spare;
+    return spare == needed;
+}
+
+static int write_kernel(word ino, FillBlock fill, word size, word sum)
+{
+    Save input;
+    clear(&input, sizeof input);
+    input.fill = fill;
+    input.size = size;
+    input.create_only = 1;
+    return write_file(&nodes[ino], &input) && nodes[ino].sum == sum;
+}
+
 /* Replace only the existing boot file. Keep its old blocks allocated
    until the journal publishes the replacement and the new bitmap. */
 const char *restore_kernel(FillBlock fill, word size, word sum)
 {
     Node original;
-    Save input;
-    word ino, i, spare = 0, needed = chunks(size);
+    word ino, i;
     const char *error;
-    if (!disk(2, header, 0) || nonzero_header(0) || !metadata(0, 0) || !consistent(0))
+    if (!offline_ready())
         return "Check the disk with fsck first.";
-    ino = lookup("/boot/kernel", &original);
-    if (!ino || original.type != FILE_NODE || original.size != size || original.sum != sum)
+    ino = lookup(KERNEL_PATH, &original);
+    if (!ino || !boot_file(&original) || original.size != size || original.sum != sum)
         return "Backup does not match /boot/kernel.";
     if (verify_file(&original))
         return "Kernel already intact.";
     for (i = 1; i < 64; ++i)
         if (i != ino && nodes[i].type == FILE_NODE && !verify_file(&nodes[i]))
             return "Another file failed verification. Disk unchanged.";
-    if (needed > DIRECT)
-        ++needed;
-    for (i = FIRST_DATA; i < BLOCKS && spare < needed; ++i)
-        if (!(used[i >> 3] & (1 << (i & 7))))
-            ++spare;
-    if (spare < needed)
+    if (!room_for(size, 0))
         return "Insufficient space for a second kernel.";
-    next_block = FIRST_DATA;
-    clear(&input, sizeof input);
-    input.fill = fill;
-    input.size = size;
-    input.create_only = 1;
-    if (!write_file(&nodes[ino], &input) || nodes[ino].sum != sum)
+    if (!write_kernel(ino, fill, size, sum))
         return "Backup copy failed. Original unchanged.";
     error = commit();
     if (error)
         return error;
-    if (!fsck() || lookup("/boot/kernel", &original) != ino || original.size != size ||
+    if (!fsck() || lookup(KERNEL_PATH, &original) != ino || original.size != size ||
         original.sum != sum)
         return "Cannot verify restored kernel.";
     return "Kernel restored. Eject the floppy and reboot.";
+}
+
+/* An exact match lets an install retry keep its existing rollback copy. */
+static int matches_kernel(const Node *node, FillBlock fill)
+{
+    byte old[SECTOR], incoming[SECTOR];
+    word left = (word)node->size, i = 0, n;
+    while (left) {
+        n = left > SECTOR ? SECTOR : left;
+        if (!read_block(node, i, old) || !fill(i, incoming, n))
+            return -1;
+        if (!same_bytes(old, incoming, n))
+            return 0;
+        left -= n;
+        ++i;
+    }
+    return 1;
+}
+
+static const char *finish_boot_change(const char *message)
+{
+    const char *error = commit();
+    if (error)
+        return error;
+    return fsck() ? message : "Cannot verify boot files. Run fsck.";
+}
+
+const char *install_kernel(FillBlock fill, word size, word sum)
+{
+    char path[] = PREVIOUS_KERNEL;
+    Node original, old;
+    word current, previous;
+    int same;
+    if (!offline_ready())
+        return "Check the disk with fsck first.";
+    current = lookup(KERNEL_PATH, &original);
+    if (!current || !boot_file(&original) || !verify_file(&original))
+        return "Working kernel required. Use restore or rollback.";
+    if (original.size == size && original.sum == sum) {
+        same = matches_kernel(&original, fill);
+        if (same)
+            return same > 0 ? "Kernel already installed." : "Cannot compare kernel copies.";
+    }
+    previous = lookup(path, &old);
+    if (previous && old.type != FILE_NODE)
+        return "Previous kernel path is occupied.";
+    if (!room_for(size, !previous))
+        return "Insufficient space for a second kernel.";
+    previous = file_slot(path, 0, 1);
+    if (!previous || !write_kernel(current, fill, size, sum))
+        return "Cannot stage kernel. Original unchanged.";
+    /* Keep the current inode number for older loaders. The journal moves
+       its original data blocks to kernel.old when it publishes the update. */
+    nodes[previous] = original;
+    return finish_boot_change("Kernel installed. Eject the floppy and reboot.");
+}
+
+const char *rollback_kernel(void)
+{
+    char path[] = KERNEL_PATH;
+    Node old;
+    word previous, current;
+    if (!offline_ready())
+        return "Check the disk with fsck first.";
+    previous = lookup(PREVIOUS_KERNEL, &old);
+    if (!previous || !boot_file(&old) || !verify_file(&old))
+        return "No usable previous kernel.";
+    current = file_slot(path, 0, 1);
+    if (!current)
+        return "Cannot publish previous kernel.";
+    nodes[current] = old;
+    empty(&nodes[previous]);
+    return finish_boot_change("Rolled back kernel. Eject the floppy and reboot.");
 }
 
 /* Only the floppy offers repair. Never guess which copy to use if the
@@ -404,11 +505,11 @@ void offline_check(int repair)
 {
     int pending;
     word failed;
-    if (!disk(2, header, 0)) {
+    if (!disk(COMMIT_BLOCK, header, 0)) {
         print("Cannot read journal\n");
         return;
     }
-    pending = nonzero_header(0);
+    pending = pending_journal();
     if (pending) {
         if (!valid_journal()) {
             print("Invalid journal. Disk unchanged.\n");
@@ -427,7 +528,7 @@ void offline_check(int repair)
             print(". Disk unchanged.\n");
             return;
         }
-        if (bitmap_matches()) {
+        if (same_bytes(bitmap, used, SECTOR)) {
             print("cupid-fs clean\n");
             return;
         }
@@ -449,13 +550,6 @@ void offline_check(int repair)
     print("cupid-fs clean\n");
 }
 #endif
-
-static void empty(Node *node)
-{
-    clear(node, sizeof *node);
-    node->type = FILE_NODE;
-    node->links = 1;
-}
 
 static void forget(void)
 {

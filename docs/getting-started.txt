@@ -1,0 +1,49 @@
+Getting started with Cupid16
+
+You need the Cupid16 hard disk image, cupid16.img. Keep rescue.img from
+the same build so you can repair or restore the hard disk later. If you
+already have both images, go straight to the emulator instructions. From
+the source checkout, make all creates both under build/ with the IA-16
+cross-toolchain, NASM and Python 3 installed.
+
+Start in 86Box
+
+1. Make a folder for the VM. Copy tools/86box.cfg and a writable copy of
+   cupid16.img into it. Try edits and updates on the VM copy.
+2. Open the folder in 86Box 6.0 with its ROM set. To start it from a
+   terminal, replace the two paths in this command.
+
+       /path/to/86Box -P /path/to/vm -R /path/to/roms
+
+3. Press Enter at EXIT FOR BOOT if the AMI setup screen appears. The
+   XTIDE screen should find the disk. After that, Cupid16 opens Files
+   in your home folder.
+4. To keep the VM settings between boots, use VGA or EGA, an AT keyboard,
+   1.44 MB drive A and both hard disks set to Not Installed in the AMI
+   setup screen. XTIDE detects the hard disk itself. The supplied 86Box
+   profile uses an AMI 286 at 12.5 MHz, VGA and 1 MiB of RAM.
+
+If you use QEMU
+
+Make a working copy and boot that copy. These commands assume you have
+the images under build/ and are using a Linux or WSL terminal.
+
+    cp build/cupid16.img build/my-cupid16.img
+    qemu-system-i386 -cpu 486 -m 1 -nic none -boot c \
+        -drive file=build/my-cupid16.img,format=raw,if=ide,cache=writethrough
+
+Use the same working image on later boots to pick up your saved files.
+The QEMU preset uses a 486. Use 86Box for the 286 experience.
+
+Try it out
+
+1. In Files, select Welcome.txt and press Enter. Page Down and Page Up
+   move around a longer document. Esc closes it.
+2. Press F4, name a file My note.txt and type a few lines. Press Ctrl-S
+   to save and Esc to close. It should appear in your home folder.
+3. Press F2 to open the terminal. Try ls, then cat My note.txt. Type
+   desk to go back. Read cupid-sh.txt for more commands to try.
+4. To see that your file persists, save and close the editor. Open the
+   terminal again and run reboot. Reopen My note.txt after startup.
+
+See boot.txt if you land in a read-only shell or need to use the floppy.

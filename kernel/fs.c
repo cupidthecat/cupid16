@@ -56,14 +56,30 @@ int mount(word drive, word start, word count)
            scratch.ptrs[5] == BLOCKS && scratch.ptrs[6] == ROOT;
 }
 
-int inode(word ino, Node *node)
+int journal_record(const word *record)
 {
-    if (!ino || ino >= 64 || !disk(3 + ino / 16, &scratch, 0))
+    word i;
+    if (record[0] != COMMIT_MAGIC || record[2] != (word)~record[1])
+        return 0;
+    for (i = 3; i < SECTOR / sizeof(word); ++i)
+        if (record[i])
+            return 0;
+    return 1;
+}
+
+static int table_inode(word table, word ino, Node *node)
+{
+    if (!ino || ino >= 64 || !disk(table + ino / 16, &scratch, 0))
         return 0;
     *node = scratch.nodes[ino % 16];
     if (node->type == DIR_NODE)
         return node->size == SECTOR;
     return node->type == FILE_NODE && node->size <= MAX_BLOCKS * 512UL;
+}
+
+int inode(word ino, Node *node)
+{
+    return table_inode(HOME_INODES, ino, node);
 }
 
 int read_block(const Node *node, word index, void *buf)
@@ -81,11 +97,11 @@ int read_block(const Node *node, word index, void *buf)
     return block >= FIRST_DATA && disk(block, buf, 0);
 }
 
-word lookup(const char *path, Node *node)
+word lookup_table(word table, const char *path, Node *node)
 {
     char name[NAME_SIZE];
     word ino = ROOT, i;
-    if (*path != '/' || !inode(ino, node) || node->type != DIR_NODE)
+    if (*path != '/' || !table_inode(table, ino, node) || node->type != DIR_NODE)
         return 0;
     ++path;
     while (*path) {
@@ -106,10 +122,15 @@ word lookup(const char *path, Node *node)
         if (i == 16)
             return 0;
         ino = scratch.entries[i].ino;
-        if (!inode(ino, node))
+        if (!table_inode(table, ino, node))
             return 0;
         if (*path)
             ++path;
     }
     return ino;
+}
+
+word lookup(const char *path, Node *node)
+{
+    return lookup_table(HOME_INODES, path, node);
 }
