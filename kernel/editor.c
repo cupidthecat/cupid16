@@ -16,6 +16,45 @@ static dword top, cursor, length;
 static byte screen[ROWS][WIDTH];
 static word caret[ROWS];
 static int read_error;
+static Draft draft;
+static Node snapshot;
+static int resuming;
+static const char conflict[] = "File changed. Press F4 to save under a new name.";
+
+int recover_text(char *cwd)
+{
+    char path[LINE];
+    word ch;
+    int found = load_draft(&draft, &snapshot);
+    if (!found)
+        return 1;
+    if (found < 0 || !path_for(draft.path, path) || !equal(path, draft.path) ||
+        equal(path, DRAFT_TEXT) || equal(path, DRAFT_INFO))
+        return 0;
+    print("Unsaved draft  ");
+    print(path);
+    print("\nR  Recover     D  Discard\n");
+    for (;;) {
+        ch = key() & 255;
+        if (ch == 'd' || ch == 'D')
+            return discard_draft() == 0;
+        if (ch == 'r' || ch == 'R') {
+            resuming = 1;
+            edit_path(cwd, path);
+            return !resuming;
+        }
+    }
+}
+
+static const char *checkpoint(const char *path, int fresh)
+{
+    draft.version = 1;
+    draft.fresh = fresh;
+    draft.cursor = cursor;
+    clear(draft.path, sizeof draft.path);
+    copy(draft.path, path);
+    return doc_checkpoint(&draft);
+}
 
 static int get(dword pos)
 {
@@ -194,17 +233,32 @@ int prompt_name(char *name)
 void edit(char *path, const char *name, const Node *source, int viewing)
 {
     char filename[NAME_SIZE], target[LINE];
-    int dirty = 0, fresh = !source, closing = 0;
+    int dirty = resuming, fresh = resuming ? draft.fresh : !source, closing = 0;
+    int pending = 0, changed = 0;
+    dword previous;
     word raw, scan, ch;
     const char *status = 0;
     copy(filename, name);
     window();
-    if (!doc_open(source)) {
+    if (equal(path, DRAFT_TEXT) || equal(path, DRAFT_INFO)) {
+        message("Reserved for editor recovery. Press a key.");
+        key();
+        return;
+    }
+    if (resuming) {
+        changed = fresh ? source != 0
+                        : !source || source->sum != draft.original_sum ||
+                              source->size != draft.original_size || !verify_file(source);
+        status = changed ? conflict : "Draft recovered. Ctrl-S saves. F4 saves a copy.";
+    }
+    if (!doc_open(resuming ? &snapshot : source, resuming)) {
         message("Cannot read file or checksum failed. Press a key.");
         key();
         return;
     }
-    top = cursor = 0;
+    top = 0;
+    cursor = resuming ? draft.cursor : 0;
+    resuming = 0;
     length = doc_size();
     for (;;) {
         read_error = 0;
@@ -228,7 +282,15 @@ void edit(char *path, const char *name, const Node *source, int viewing)
         trace(viewing ? "Viewing " : "Editing ");
         trace(filename);
         trace("\n");
-        raw = key();
+        previous = cursor;
+        raw = pending ? idle_key() : key();
+        if (!raw && pending) {
+            pending = 0;
+            status = checkpoint(path, fresh);
+            if (!status)
+                status = changed ? conflict : "Recovery copy updated. Ctrl-S saves the file.";
+            continue;
+        }
         scan = raw >> 8;
         ch = raw & 255;
         status = 0;
@@ -237,8 +299,14 @@ void edit(char *path, const char *name, const Node *source, int viewing)
                 break;
             message("Save changes?   Y  Save    N  Discard    Esc  Cancel");
             ch = key() & 255;
-            if (ch == 'n' || ch == 'N')
+            if (ch == 'n' || ch == 'N') {
+                status = discard_draft();
+                if (status) {
+                    message(status);
+                    key();
+                }
                 break;
+            }
             if (ch != 'y' && ch != 'Y')
                 continue;
             closing = 1;
@@ -248,7 +316,15 @@ void edit(char *path, const char *name, const Node *source, int viewing)
         if (read_error && !closing)
             continue;
         if (scan == F2) {
+            if (pending) {
+                status = checkpoint(path, fresh);
+                pending = 0;
+            }
             video(3);
+            if (status) {
+                print(status);
+                print("\n");
+            }
             do {
                 document_shell(path);
                 if (video(0x12) == 0x12)
@@ -283,6 +359,11 @@ void edit(char *path, const char *name, const Node *source, int viewing)
         else if (ch == 19 || scan == F4) {
             int save_as = scan == F4;
             char other[NAME_SIZE];
+            if (changed && !save_as) {
+                closing = 0;
+                status = conflict;
+                continue;
+            }
             if (save_as) {
                 int ok = prompt_name(other);
                 window();
@@ -296,7 +377,7 @@ void edit(char *path, const char *name, const Node *source, int viewing)
                     copy(filename, other);
                     copy(path, target);
                 }
-                fresh = dirty = 0;
+                fresh = dirty = pending = changed = 0;
                 if (closing)
                     break;
                 status = "Saved";
@@ -309,12 +390,14 @@ void edit(char *path, const char *name, const Node *source, int viewing)
             status = doc_change(at, remove ? -1 : ch == 13 ? '\n' : (int)ch);
             if (!status) {
                 cursor = at + !remove;
-                dirty = 1;
+                pending = dirty = 1;
                 length = doc_size();
                 if (at < top)
                     top = back_rows(at, 0);
             }
         }
+        if (dirty && cursor != previous)
+            pending = 1;
     }
     doc_close();
 }

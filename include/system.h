@@ -36,6 +36,8 @@ typedef char check_layout[sizeof(Node) == 32 && sizeof(Entry) == 32 && sizeof(vo
 word geometry(word drive);
 int transfer(word dx, word cx, void *buf, word op);
 word key(void);
+word idle_key(void);
+void clear(void *dest, word count);
 word shifts(void);
 void putch(word ch);
 void reboot(void);
@@ -58,9 +60,24 @@ typedef struct {
     FillBlock fill;
     dword size;
     Node *saved;
-    int create_only;
+    int create_only, use_draft;
 } Save;
 
+/* The journal publishes the text and this record together. An empty
+   record means no draft, even if the last edit removed every byte. */
+#define DRAFT_TEXT "/var/draft"
+#define DRAFT_INFO "/var/draft.info"
+typedef struct {
+    word version, fresh;
+    dword cursor, original_size;
+    word original_sum;
+    char path[LINE];
+} Draft;
+
+int load_draft(Draft *record, Node *text);
+const char *write_draft(const Draft *record, const Save *input);
+const char *discard_draft(void);
+int recover_text(char *cwd);
 const char *store(char *path, const Save *input);
 int verify_file(const Node *node);
 void *memcpy(void *dest, const void *src, word n);

@@ -15,6 +15,10 @@ typedef struct {
 static Piece pieces[PIECES];
 static word count, tail, filled;
 static Node original;
+static int detached;
+/* Full sectors before the first edit still match the recovery file.
+   MAX_BLOCKS means the whole draft, including a short last sector, matches. */
+static word stable;
 static dword length;
 /* Four slots cover the viewport even when the text starts mid-sector. */
 static byte cache[4][SECTOR];
@@ -27,7 +31,7 @@ static dword first;
 void doc_close(void)
 {
     heap_release(OWNER);
-    count = tail = filled = 0;
+    count = tail = filled = stable = 0;
     length = 0;
     cached[0] = cached[1] = cached[2] = cached[3] = 0xffff;
     last = PIECES;
@@ -37,6 +41,8 @@ void doc_close(void)
 static void reset(const Node *node)
 {
     doc_close();
+    original.size = original.sum = 0;
+    detached = 0;
     if (node && node->size) {
         original = *node;
         pieces[0].handle = 0;
@@ -46,11 +52,14 @@ static void reset(const Node *node)
     }
 }
 
-int doc_open(const Node *source)
+int doc_open(const Node *source, int recovered)
 {
     if (source && (source->type != FILE_NODE || !verify_file(source)))
         return 0;
     reset(source);
+    detached = recovered;
+    if (recovered)
+        stable = MAX_BLOCKS;
     return 1;
 }
 
@@ -183,7 +192,8 @@ static int fill_block(word index, byte *out, word n)
         n -= amount;
         pos = 0;
     }
-    return n ? 0 : same ? UNCHANGED : 1;
+    /* After recovery the ranges refer to the draft, not the saved file. */
+    return n ? 0 : same && !detached ? UNCHANGED : 1;
 }
 
 static void make_room(word index)
@@ -205,6 +215,8 @@ const char *doc_change(dword pos, int ch)
         return "Outside document";
     if (ch >= 0 && length >= MAX_BLOCKS * 512UL)
         return "File full (132 KiB)";
+    if (pos >> 9 < stable)
+        stable = (word)(pos >> 9);
     last = PIECES;
     known_start = INVALID;
     i = locate(&pos);
@@ -260,6 +272,38 @@ const char *doc_change(dword pos, int ch)
     return 0;
 }
 
+static int draft_block(word index, byte *out, word n)
+{
+    if (!fill_block(index, out, n))
+        return 0;
+    return index < stable ? UNCHANGED : 1;
+}
+
+const char *doc_checkpoint(Draft *record)
+{
+    Node saved;
+    Save input;
+    const char *error;
+    if (!detached) {
+        record->original_size = original.size;
+        record->original_sum = original.sum;
+    }
+    clear(&input, sizeof input);
+    input.size = length;
+    input.fill = draft_block;
+    input.saved = &saved;
+    input.use_draft = stable == MAX_BLOCKS;
+    error = write_draft(record, &input);
+    if (!error && detached) {
+        /* The old draft sectors are now free. Switch all ranges at once. */
+        reset(&saved);
+        detached = 1;
+    }
+    if (!error)
+        stable = MAX_BLOCKS;
+    return error;
+}
+
 const char *doc_save(char *path, int create_only)
 {
     Node saved;
@@ -271,6 +315,7 @@ const char *doc_save(char *path, int create_only)
     input.fill = fill_block;
     input.saved = &saved;
     input.create_only = create_only;
+    input.use_draft = stable == MAX_BLOCKS;
     error = store(path, &input);
     if (!error)
         reset(&saved);

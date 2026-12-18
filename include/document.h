@@ -3,7 +3,8 @@
 #define CUPID_DOCUMENT_H
 #include "system.h"
 
-int doc_open(const Node *source);
+int doc_open(const Node *source, int recovered);
+const char *doc_checkpoint(Draft *record);
 void doc_close(void);
 dword doc_size(void);
 int doc_line_start(dword pos, dword *start);

@@ -1,8 +1,60 @@
-; @file Near C calls for moving data between real-mode segments.
+; @file Kernel memory, document and keyboard helpers for the 286.
 cpu 286
 bits 16
 section .text align=1
-global segment_copy, data_segment
+global segment_copy, data_segment, clear, idle_key
+
+; clear(dest, count). DS = SS. Save DI and ES (four bytes, six at peak).
+; Caller pops arguments. Clobbers AX, BX, CX and flags.
+clear:
+    mov bx,sp
+    push di
+    push es
+    push ds
+    pop es
+    mov di,[bx+2]
+    mov cx,[bx+4]
+    xor ax,ax
+    cld
+    shr cx,1
+    rep stosw
+    jnc .done
+    stosb
+.done:
+    pop es
+    pop di
+    ret
+
+; idle_key() returns the BIOS key in AX, or zero after 36 timer ticks.
+; Preserve ES and SI (four bytes). INT 16h uses the BIOS interrupt stack
+; frame on our stack. Clobbers AX and flags. Return with interrupts on.
+idle_key:
+    push es
+    push si
+    xor ax,ax
+    mov es,ax
+    mov si,[es:0x046c]
+.poll:
+    mov ah,1
+    int 0x16
+    jnz .read
+    mov ax,[es:0x046c]
+    sub ax,si
+    cmp ax,36
+    jae .timeout
+    sti
+    hlt
+    jmp .poll
+.read:
+    xor ah,ah
+    int 0x16
+    jmp .done
+.timeout:
+    xor ax,ax
+.done:
+    pop si
+    pop es
+    ret
 
 ; Return the tiny model data segment in AX. No local stack.
 data_segment:

@@ -9,12 +9,8 @@ static word header[256];
 static byte used[SECTOR];
 static int writable;
 
-static void clear(void *ptr, word count)
-{
-    byte *p = ptr;
-    while (count--)
-        *p++ = 0;
-}
+static word draft_ino, record_ino;
+static int active;
 
 static int claim(word block)
 {
@@ -315,20 +311,29 @@ static word replace(char *path, const Save *input)
         nodes[dir].direct[0] = block;
         nodes[dir].sum = checksum(0, (byte *)entries, SECTOR);
     }
+    /* A complete draft can change owners in the same journal transaction
+       that clears its old inode. Saving it needs no extra data sectors. */
+    if (input->use_draft) {
+        if (!active || !input->saved || nodes[draft_ino].size != input->size)
+            return 0;
+        nodes[ino] = nodes[draft_ino];
+        return ino;
+    }
     return write_file(&nodes[ino], input) ? ino : 0;
 }
 
-/* A null result means the journal and home sectors both reached the disk. */
-const char *store(char *path, const Save *input)
+static int begin(void)
 {
-    word i, ino;
     next_block = FIRST_DATA;
-    if (!writable)
-        return "Read-only filesystem";
-    if (!metadata(0, 0) || !consistent(0) || !(ino = replace(path, input)) || !check_tree(1))
+    return writable && metadata(0, 0) && consistent(0);
+}
+
+/* A null result means the journal and home sectors both reached the disk. */
+static const char *commit(void)
+{
+    if (!check_tree(1))
         return "Cannot save. Original unchanged.";
-    for (i = 0; i < SECTOR; ++i)
-        bitmap[i] = used[i];
+    memcpy(bitmap, used, sizeof bitmap);
     clear(header, sizeof header);
     header[0] = 0xc016;
     header[1] = metadata_sum();
@@ -337,9 +342,103 @@ const char *store(char *path, const Save *input)
         writable = 0;
         return "Disk error. Reboot to check the journal.";
     }
-    if (input->saved)
-        *input->saved = nodes[ino];
     return 0;
+}
+
+static void empty(Node *node)
+{
+    clear(node, sizeof *node);
+    node->type = FILE_NODE;
+    node->links = 1;
+}
+
+static void forget(void)
+{
+    empty(&nodes[draft_ino]);
+    empty(&nodes[record_ino]);
+}
+
+const char *store(char *path, const Save *input)
+{
+    word ino;
+    const char *error;
+    if (!writable)
+        return "Read-only filesystem";
+    if (equal(path, DRAFT_TEXT) || equal(path, DRAFT_INFO))
+        return "Reserved for editor recovery";
+    if (!begin() || !(ino = replace(path, input)))
+        return "Cannot save. Original unchanged.";
+    /* Only the editor supplies a result inode. A shell write while the
+       editor is suspended must leave the recovery copy intact. */
+    if (input->saved && active)
+        forget();
+    error = commit();
+    if (!error && input->saved) {
+        *input->saved = nodes[ino];
+        active = 0;
+    }
+    return error;
+}
+
+int load_draft(Draft *record, Node *text)
+{
+    Node info;
+    draft_ino = lookup(DRAFT_TEXT, text);
+    record_ino = lookup(DRAFT_INFO, &info);
+    if (!draft_ino || !record_ino || text->type != FILE_NODE || info.type != FILE_NODE)
+        return -1;
+    if (!info.size && !text->size)
+        return 0;
+    if (info.size != sizeof *record || !read_block(&info, 0, header) ||
+        checksum(0, (byte *)header, sizeof *record) != info.sum || !verify_file(text))
+        return -1;
+    memcpy(record, header, sizeof *record);
+    if (record->version != 1 || record->fresh > 1 || record->cursor > text->size ||
+        record->path[0] != '/' || record->path[LINE - 1])
+        return -1;
+    active = 1;
+    return 1;
+}
+
+const char *write_draft(const Draft *record, const Save *input)
+{
+    Node *info = &nodes[record_ino];
+    const char *error;
+    if (!draft_ino || !record_ino || !begin() ||
+        (input->use_draft ? !active : !write_file(&nodes[draft_ino], input)))
+        return "Draft update failed. Latest edits in RAM.";
+    empty(info);
+    info->size = sizeof *record;
+    info->sum = checksum(0, (const byte *)record, sizeof *record);
+    clear(header, sizeof header);
+    memcpy(header, record, sizeof *record);
+    info->direct[0] = allocate();
+    if (!info->direct[0] || !disk(info->direct[0], header, 1))
+        return "Draft update failed. Latest edits in RAM.";
+    error = commit();
+    if (!error) {
+        *input->saved = nodes[draft_ino];
+        active = 1;
+    }
+    return error;
+}
+
+const char *discard_draft(void)
+{
+    const char *error;
+    if (!active)
+        return 0;
+    if (!begin()) {
+        writable = 0;
+        return "Cannot clear recovery copy. Reboot to check disk.";
+    }
+    forget();
+    error = commit();
+    if (!error)
+        active = 0;
+    else
+        writable = 0;
+    return error;
 }
 
 void save(char *path, const Node *src, const char *text)

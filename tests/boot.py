@@ -99,7 +99,7 @@ class Guest:
 
 
 @contextmanager
-def boot(disk, fail_write=None):
+def boot(disk, fail_write=None, stop_on_error=False):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         if fail_write is not None:
@@ -107,9 +107,10 @@ def boot(disk, fail_write=None):
             config.write_text('[inject-error]\nevent = "write_aio"\niotype = "write"\nerrno = "5"\n'
                               f'sector = "{START + fail_write}"\n')
             disk = f"blkdebug:{config}:{disk}"
+        errors = "stop" if stop_on_error else "report"
         args = ["qemu-system-i386", "-machine", "pc", "-cpu", "486", "-m", "4",
                 "-nic", "none", "-display", "none", "-serial", "none", "-boot", "c",
-                "-drive", f"file={disk},format=raw,if=ide,cache=writethrough",
+                "-drive", f"file={disk},format=raw,if=ide,cache=writethrough,werror={errors}",
                 "-debugcon", f"file:{path}/console", "-no-reboot", "-S",
                 "-qmp", f"unix:{path}/qmp,server=on,wait=off"]
         with subprocess.Popen(args) as process:
@@ -609,6 +610,314 @@ def shell_editor(disk):
     print("Shell launch, working folder, nested edit guard and reopen passed")
 
 
+RECOVER = b"R  Recover     D  Discard"
+TITLE = b"Editing Welcome.txt\n"
+
+
+def check_empty(raw):
+    assert contents(raw, "var/draft") == contents(raw, "var/draft.info") == b""
+
+
+def make_draft(disk):
+    raw = make_image()
+    disk.write_bytes(raw)
+    with boot(disk) as vm:
+        vm.wait(HOME)
+        vm.tap("f3")
+        vm.wait(TITLE)
+        for key in ("x", "y", "left"):
+            vm.tap(key)
+            vm.wait(TITLE)
+        vm.wait(b"Recovery copy updated.")
+        vm.wait(TITLE)
+        # Stop the VM with the editor still open.
+    saved = disk.read_bytes()
+    original = contents(raw, "home/me/Welcome.txt")
+    assert contents(saved, "home/me/Welcome.txt") == original
+    assert contents(saved, "var/draft") == b"xy" + original
+    assert unpack_from("<HHI", contents(saved, "var/draft.info")) == (1, 0, 1)
+    return saved
+
+
+def recover(disk):
+    saved = make_draft(disk)
+    original = contents(saved, "home/me/Welcome.txt")
+    with boot(disk) as vm:
+        assert b"/home/me/Welcome.txt\n" in vm.wait(RECOVER)
+        vm.tap("r")
+        assert b"Draft recovered" in vm.wait(TITLE)
+        vm.tap("z")
+        vm.wait(TITLE)
+        vm.tap("f2")
+        vm.wait()
+        assert b"Reserved" in vm.command("echo gone > /var/draft")
+        assert b"Reserved" in vm.command("cp Welcome.txt /var/draft.info")
+        vm.command("cp Welcome.txt copy")
+        vm.command("desk", marker=TITLE)
+        vm.tap("a")
+        vm.wait(TITLE)
+        vm.ctrl("s")
+        vm.wait(b"Saved\n")
+    after = disk.read_bytes()
+    assert contents(after, "home/me/Welcome.txt") == b"xzay" + original
+    assert contents(after, "home/me/copy") == original
+    check_empty(after)
+    with boot(disk) as vm:
+        vm.terminal()
+        assert b"clean" in vm.command("fsck")
+    disk.write_bytes(saved)
+    with boot(disk) as vm:
+        vm.wait(RECOVER)
+        vm.tap("d")
+        vm.wait(HOME)
+    check_empty(disk.read_bytes())
+    assert contents(disk.read_bytes(), "home/me/Welcome.txt") == original
+    print("Idle checkpoint, cold restore, cursor, reserved names, save and discard passed")
+    return saved
+
+
+def power_cut(disk, saved):
+    # Pause on the failing IDE command, before the BIOS can retry the
+    # write or return an error. Boot the partially installed disk cold.
+    for block in (2, 3):
+        disk.write_bytes(saved)
+        with boot(disk, fail_write=block, stop_on_error=True) as vm:
+            vm.wait(RECOVER)
+            vm.tap("r")
+            vm.wait(TITLE)
+            vm.tap("m")
+            vm.wait(TITLE)
+            vm.tap("f2")
+            until = time.monotonic() + 6
+            while vm.qmp("query-status")["status"] != "io-error":
+                assert time.monotonic() < until, vm.log.read_bytes()[-250:]
+                time.sleep(.02)
+            assert b"Disk error" not in vm.log.read_bytes()
+            vm.process.kill()
+            vm.process.wait(timeout=5)
+        pending = disk.read_bytes()
+        assert bool(any(sector(pending, 2))) == (block == 3)
+        with boot(disk) as vm:
+            assert (b"Replayed" in vm.wait(RECOVER)) == (block == 3)
+        raw = disk.read_bytes()
+        original = contents(saved, "home/me/Welcome.txt")
+        assert contents(raw, "home/me/Welcome.txt") == original
+        assert contents(raw, "var/draft") == (b"xmy" if block == 3 else b"xy") + original
+        assert unpack_from("<I", contents(raw, "var/draft.info"), 4)[0] == (2 if block == 3 else 1)
+    print("Power cuts before commit and during home writes retained matching text and cursor")
+
+
+def draft_faults(disk, saved):
+    # Stop after all BIOS retries fail. The journal marker must cover both
+    # files, including an update that changes only the cursor and one byte.
+    original = contents(saved, "home/me/Welcome.txt")
+    for block in (7, 2, 3):
+        disk.write_bytes(saved)
+        with boot(disk, fail_write=block) as vm:
+            vm.wait(RECOVER)
+            vm.tap("r")
+            vm.wait(TITLE)
+            vm.tap("z")
+            vm.wait(TITLE)
+            vm.tap("f2")
+            vm.wait(b"Disk error")
+        with boot(disk) as vm:
+            assert (b"Replayed" in vm.wait(RECOVER)) == (block == 3)
+            vm.tap("r")
+            vm.wait(TITLE)
+            vm.tap("a")
+            vm.wait(TITLE)
+            vm.ctrl("s")
+            vm.wait(b"Saved\n")
+        after = disk.read_bytes()
+        prefix = b"xzay" if block == 3 else b"xay"
+        assert contents(after, "home/me/Welcome.txt") == prefix + original
+        check_empty(after)
+
+    # An interrupted Save must never pair a new original with a stale draft.
+    for block in (2, 3):
+        disk.write_bytes(saved)
+        with boot(disk, fail_write=block) as vm:
+            vm.wait(RECOVER)
+            vm.tap("r")
+            vm.wait(TITLE)
+            vm.ctrl("s")
+            vm.wait(b"Disk error")
+        with boot(disk) as vm:
+            vm.wait(RECOVER if block == 2 else HOME)
+        after = disk.read_bytes()
+        if block == 2:
+            assert contents(after, "var/draft") == b"xy" + original
+            assert contents(after, "home/me/Welcome.txt") == original
+        else:
+            check_empty(after)
+            assert contents(after, "home/me/Welcome.txt") == b"xy" + original
+    print("Failed draft updates and interrupted Save recovered consistent versions")
+
+
+def file_location(raw, path):
+    directory, name = path.rsplit("/", 1)
+    entries = contents(raw, directory)
+    for i in range(0, SECTOR, 32):
+        ino, key = unpack_from("<H30s", entries, i)
+        if ino and key.rstrip(b"\0") == name.encode():
+            pos = ROOT + 3 * SECTOR + ino * 32
+            block = unpack_from("<H", raw, pos + 8)[0]
+            return pos, ROOT + block * SECTOR
+    raise AssertionError(path)
+
+
+def damaged_draft(disk, saved):
+    for path in ("var/draft", "var/draft.info"):
+        raw = bytearray(saved)
+        _, pos = file_location(raw, path)
+        raw[pos] ^= 1
+        disk.write_bytes(raw)
+        with boot(disk) as vm:
+            assert b"Cannot recover draft" in vm.wait()
+            assert b"Read-only" in vm.command("echo no > /tmp/test")
+        assert disk.read_bytes() == raw
+    raw = bytearray(saved)
+    ino, pos = file_location(raw, "home/me/Welcome.txt")
+    original = contents(raw, "home/me/Welcome.txt")
+    edited = b"!" + original[1:]
+    raw[pos:pos+len(edited)] = edited
+    raw[ino+26:ino+28] = pack("<H", checksum(edited))
+    disk.write_bytes(raw)
+    with boot(disk) as vm:
+        vm.wait(RECOVER)
+        vm.tap("r")
+        assert b"File changed" in vm.wait(TITLE)
+        vm.ctrl("s")
+        assert b"File changed" in vm.wait(TITLE)
+        vm.tap("f4")
+        vm.wait(b"Filename\n")
+        vm.command("separate", marker=b"Saved\n")
+    raw = disk.read_bytes()
+    check_empty(raw)
+    assert contents(raw, "home/me/Welcome.txt") == edited
+    assert contents(raw, "home/me/separate") == b"xy" + original
+    print("Damaged draft and metadata opened read-only. Changed original required Save As")
+
+
+def tight_draft(disk):
+    title = b"Editing 0\n"
+    # A maximum file takes 264 data sectors, one indirect table and one
+    # sector for the draft record. Leave three more for one tail update.
+    for spare in (266, 269):
+        raw = filled_image(spare)
+        disk.write_bytes(raw)
+        original = contents(raw, "home/me/0")
+        assert len(original) == 264 * SECTOR
+        with boot(disk) as vm:
+            vm.wait(HOME)
+            vm.tap("down")
+            vm.tap("f3")
+            vm.wait(title)
+            vm.ctrl("end")
+            vm.wait(title)
+            for key in ("backspace", "x"):
+                vm.tap(key)
+                vm.wait(title)
+            vm.tap("f2")
+            vm.wait(timeout=15)
+            vm.command("desk", marker=title)
+            for key in ("backspace", "y"):
+                vm.tap(key)
+                vm.wait(title)
+            vm.tap("f2")
+            assert (b"Draft update failed" in vm.wait(timeout=15)) == (spare == 266)
+        after = disk.read_bytes()
+        expected = original[:-1] + (b"x" if spare == 266 else b"y")
+        assert contents(after, "home/me/0") == original
+        assert contents(after, "var/draft") == expected
+        location = file_location(after, "var/draft")[1]
+        with boot(disk) as vm:
+            vm.wait(RECOVER)
+            vm.tap("r")
+            vm.wait(title)
+            vm.ctrl("s")
+            vm.wait(b"Saved\n", timeout=15)
+        after = disk.read_bytes()
+        check_empty(after)
+        assert file_location(after, "home/me/0")[1] == location
+        assert contents(after, "home/me/0") == expected
+    print("Zero free sectors preserved and saved the last draft. Three updated its tail")
+
+
+def new_draft(disk):
+    disk.write_bytes(make_image())
+    name = b"Editing blank page\n"
+    with boot(disk) as vm:
+        vm.terminal()
+        vm.command("edit /usr/src/blank page", marker=name)
+        for key in ("q", "backspace"):
+            vm.tap(key)
+            vm.wait(name)
+        vm.tap("f2")
+        vm.wait()
+    raw = disk.read_bytes()
+    assert contents(raw, "var/draft") == b"" and contents(raw, "var/draft.info")
+    assert b"blank page" not in contents(raw, "usr/src")
+    with boot(disk) as vm:
+        assert b"/usr/src/blank page" in vm.wait(RECOVER)
+        vm.tap("r")
+        vm.wait(name)
+        vm.tap("f2")
+        vm.wait()
+        assert b"/usr/src\n" in vm.command("pwd")
+        vm.command("desk", marker=name)
+        vm.tap("q")
+        vm.wait(name)
+        vm.ctrl("s")
+        vm.wait(b"Saved\n")
+        vm.tap("esc")
+        vm.wait(HOME)
+    raw = disk.read_bytes()
+    assert contents(raw, "usr/src/blank page") == b"q"
+    check_empty(raw)
+    print("Empty draft, new unsaved filename and working folder recovered")
+
+
+def large_draft(disk):
+    data = bytes(range(256)) * 528
+    raw = make_image({"max": data})
+    cap_ram(raw, 130)
+    disk.write_bytes(raw)
+    title = b"Editing max\n"
+    with boot(disk) as vm:
+        vm.wait(HOME)
+        vm.tap("down")
+        vm.tap("f3")
+        vm.wait(title)
+        vm.ctrl("end")
+        vm.wait(title)
+        for k in ("backspace", "z"):
+            vm.tap(k)
+            vm.wait(title)
+        vm.tap("f2")
+        vm.wait()
+    raw = disk.read_bytes()
+    assert contents(raw, "home/me/max") == data
+    assert contents(raw, "var/draft") == data[:-1] + b"z"
+    with boot(disk) as vm:
+        vm.wait(RECOVER)
+        vm.tap("r")
+        vm.wait(title)
+        vm.tap("backspace")
+        vm.wait(title)
+        vm.tap("b")
+        vm.wait(title)
+        vm.tap("f4")
+        vm.wait(b"Filename\n")
+        vm.command("copy", marker=b"Saved\n")
+    raw = disk.read_bytes()
+    assert contents(raw, "home/me/max") == data
+    assert contents(raw, "home/me/copy") == data[:-1] + b"b"
+    check_empty(raw)
+    print("Recovered all 135,168 bytes and the 32-bit cursor with a 2 KiB heap")
+
+
 def write_faults(disk):
     # Fail each BIOS retry. The journal payload, commit marker and home
     # inode writes must produce different results after a cold boot.
@@ -670,3 +979,10 @@ if __name__ == "__main__":
         max_document(disk)
         shell_editor(disk)
         write_faults(disk)
+        saved = recover(disk)
+        power_cut(disk, saved)
+        draft_faults(disk, saved)
+        damaged_draft(disk, saved)
+        tight_draft(disk)
+        new_draft(disk)
+        large_draft(disk)

@@ -204,12 +204,16 @@ static void startup(void)
         config.size < SECTOR && read_block(&config, 0, data) &&
         config.sum == checksum(0, data, (word)config.size)) {
         data[(word)config.size] = 0;
-        if (config.size == 5 && equal((char *)data, "desk\n")) {
-            open_desk();
+        if ((config.size == 5 && equal((char *)data, "desk\n")) ||
+            (config.size == 6 && equal((char *)data, "shell\n"))) {
+            if (!recover_text(cwd)) {
+                writable_mount(1);
+                recovery = 1;
+                print("Cannot recover draft. Recovery (read-only)\n");
+            } else if (config.size == 5)
+                open_desk();
             return;
         }
-        if (config.size == 6 && equal((char *)data, "shell\n"))
-            return;
     }
     writable_mount(1);
     recovery = 1;

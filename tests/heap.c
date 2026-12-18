@@ -46,7 +46,7 @@ static int edit_blocks(void)
 {
     dword i, pos, total, largest;
     char path[] = "/home/me/bytes";
-    if (!doc_open(0))
+    if (!doc_open(0, 0))
         return 0;
     for (i = 0; i < 8192; ++i)
         if (doc_change(i, (byte)i))

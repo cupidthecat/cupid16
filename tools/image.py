@@ -77,7 +77,7 @@ def make_image(extra=None, kernel_name="kernel"):
     fs.insert({"boot": {"kernel": kernel}, "etc": {"boot.conf": b"desk\n"},
                "home": {"me": home}, "bin": {}, "dev": {}, "lib": {"drivers": {}},
                "mnt": {"dos": {}}, "tmp": {}, "usr": {"bin": {}, "src": {}},
-               "var": {"log": {}}})
+               "var": {"log": {}, "draft": b"", "draft.info": b""}})
     image = bytearray(8 * 1024 * 1024)
     image[:SECTOR] = mbr
     image[SECTOR:SECTOR + len(loader)] = loader
