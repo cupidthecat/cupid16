@@ -89,16 +89,19 @@ static const char *copy_file(char *arg)
 
 /* Each program gets one argument string. A redirect takes the text up to
    the next unquoted operator, so existing paths with spaces still work. */
-static int parse(char *line, Redirect *io)
+static word parse(char *line, Redirect *io, char **commands)
 {
     char *path = 0, *p = line;
     char op;
+    word count = 0;
     *io->input = *io->output = 0;
     io->append = 0;
     do {
         char quote = 0, *start, *end, *dest;
         while (*p == ' ')
             ++p;
+        if (!path)
+            commands[count++] = p;
         start = end = dest = p;
         while (*p) {
             char c = *p;
@@ -112,7 +115,9 @@ static int parse(char *line, Redirect *io)
                     (p == start + 1 || p[-2] == ' '))
                     return 0;
                 break;
-            } else if (c == '|' || c == '&' || c == ';')
+            } else if (c == '|')
+                break;
+            else if (c == '&' || c == ';')
                 return 0;
             else if (c == '"' || c == '\'')
                 quote = c;
@@ -128,7 +133,13 @@ static int parse(char *line, Redirect *io)
         *end = 0;
         if (quote || !*start || (path && !path_for(start, path)))
             return 0;
-        if (op) {
+        if (op == '|') {
+            if (*io->output || count == STAGES)
+                return 0;
+            path = 0;
+        } else if (op) {
+            if (op == '<' && count > 1)
+                return 0;
             path = op == '<' ? io->input : io->output;
             if (*path)
                 return 0;
@@ -138,7 +149,7 @@ static int parse(char *line, Redirect *io)
             }
         }
     } while (op);
-    return 1;
+    return count;
 }
 
 static const char *write_line(const char *text, Redirect *io)
@@ -242,17 +253,75 @@ static void help(const char *topic)
     edit_path(cwd, path, 1);
 }
 
+static char *arguments(char *name)
+{
+    while (*name && *name != ' ')
+        ++name;
+    if (*name)
+        *name++ = 0;
+    while (*name == ' ')
+        ++name;
+    return name;
+}
+
+/* These built-ins produce one line, small enough to fill a pipe before
+   the first native reader starts. Leave status intact when displaying it. */
+static const char *builtin_line(const char *name, const char *arg)
+{
+    static char digits[6];
+    char *p = digits + 5;
+    word n = program_status;
+    if (equal(name, "echo"))
+        return arg;
+    if (equal(name, "pwd"))
+        return cwd;
+    if (!equal(name, "status"))
+        return 0;
+    do {
+        *--p = '0' + n % 10;
+        n /= 10;
+    } while (n);
+    return p;
+}
+
+static void pipe_commands(char **commands, word count, Redirect *io)
+{
+    Stage stages[STAGES];
+    char path[LINE];
+    const char *text = 0;
+    word i, n = 0;
+    if (recovery) {
+        report("Programs disabled in recovery");
+        return;
+    }
+    for (i = 0; i < count; ++i) {
+        char *name = commands[i], *arg = arguments(name);
+        if (!i && !*io->input && (text = builtin_line(name, arg)) != 0)
+            continue;
+        if (!find_program(name, path, &stages[n].node)) {
+            report("Unknown program in pipeline");
+            return;
+        }
+        stages[n++].args = arg;
+    }
+    pipeline(stages, n, io, text);
+}
+
 static void command(char *line)
 {
     char path[LINE], *arg;
     Node node;
     Redirect io;
+    char *commands[STAGES];
+    const char *text;
+    word count;
     int redirected;
     while (*line == ' ')
         ++line;
     if (!*line)
         return;
-    if (!parse(line, &io)) {
+    count = parse(line, &io, commands);
+    if (!count) {
         report("Invalid redirection or unsupported syntax");
         return;
     }
@@ -261,15 +330,16 @@ static void command(char *line)
         report(busy);
         return;
     }
-    for (arg = line; *arg && *arg != ' '; ++arg)
-        ;
-    if (*arg)
-        *arg++ = 0;
-    while (*arg == ' ')
-        ++arg;
-    if (!*io.input && (equal(line, "echo") || equal(line, "pwd")))
-        report(write_line(equal(line, "pwd") ? cwd : arg, &io));
-    else if (redirected || (equal(line, "cat") && (!*arg || equal(arg, "-")))) {
+    if (count > 1) {
+        pipe_commands(commands, count, &io);
+        return;
+    }
+    arg = arguments(line);
+    if (!*io.input && (text = builtin_line(line, arg)) != 0) {
+        const char *error = write_line(text, &io);
+        if (error || !equal(line, "status"))
+            report(error);
+    } else if (redirected || (equal(line, "cat") && (!*arg || equal(arg, "-")))) {
         if (recovery)
             report("Programs disabled in recovery");
         else if (find_program(line, path, &node))
@@ -278,10 +348,7 @@ static void command(char *line)
             report("Unknown program or unsupported redirection");
     } else if (equal(line, "help"))
         help(arg);
-    else if (equal(line, "status")) {
-        number(program_status);
-        print("\n");
-    } else if (equal(line, "desk")) {
+    else if (equal(line, "desk")) {
         if (open_document)
             resume = 1;
         else

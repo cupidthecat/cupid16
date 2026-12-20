@@ -10,9 +10,12 @@ from at import keys, machine, screen, wait_for
 from boot import ROOT, SECTOR, contents, file_location, make_image
 
 
-def text_on_screen(folder, text):
+def text_on_screen(folder, text, viewport=None):
     image = folder / "screen.png"
-    screen().save(image)
+    view = screen()
+    if viewport:
+        view = view.crop(viewport).convert("L")
+    view.save(image)
     result = subprocess.run(["tesseract", str(image), "stdout", "--psm", "6"],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
     return text.lower() in result.stdout.decode(errors="replace").lower()

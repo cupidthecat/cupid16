@@ -44,3 +44,17 @@ read up to 512 bytes at a time. Try cat < big > copy with
 a saved file called big. The file can be larger than the
 largest free block. You still need enough free disk space
 for the copy.
+
+The grep command needs one 6304-byte block. It keeps the
+current line and one sector of input in memory. When
+space is tight, read the file with grep -F text < file.
+That uses one program block.
+
+Running several programs together
+
+Try cat < Welcome.txt | wc. Both programs need space at
+the same time. With only 2 KiB free, either fits alone
+but the pair won't start. Try wc Welcome.txt instead.
+If any stage fails to load, the shell releases the blocks
+it reserved and leaves the output file alone. Use mem to
+check the free space after a command or after Ctrl-C.

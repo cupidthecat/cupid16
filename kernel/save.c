@@ -591,7 +591,7 @@ Output pending_output;
 
 static const char unchanged[] = "Cannot save. Original unchanged.";
 
-const char *start_output(char *path, int append, word protected_block)
+const char *start_output(char *path, int append, int (*running)(const Node *))
 {
     word ino, n;
     const char *error = check_target(path);
@@ -599,7 +599,7 @@ const char *start_output(char *path, int append, word protected_block)
         return error;
     if (!begin() || !(ino = file_slot(path, PROBE)))
         return unchanged;
-    if (protected_block && nodes[ino].size && nodes[ino].direct[0] == protected_block)
+    if (running && running(&nodes[ino]))
         return "Cannot replace the running program.";
     clear(&pending_output, sizeof pending_output);
     empty(&pending_output.file);

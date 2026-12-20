@@ -1,5 +1,59 @@
 # Cupid16 progress
 
+## 2026-12-20 | Foreground pipelines and grep
+
+This work follows `ce9933c`. The disk images have these SHA-256 hashes.
+
+- `build/cupid16.img` `77eaabc1826b979cbe07f794e67e710fe7892319aeace43e57205268c0f90865`
+- `build/rescue.img` `b18ee19ee919f1d9c3f3892ab50c1763ebb0702f3c69860af31f4da575be0c09`
+
+Press F2 in Files and try `grep -F Cupid16 < Welcome.txt | wc`.
+The shell runs up to four foreground commands together. Each pipe
+holds up to 512 bytes. The IRQ0 handler gives native stages turns,
+and Ctrl-C returns 130 and discards staged output. See
+`docs/cupid-sh.txt` for examples.
+
+```sh
+source ~/.config/cupid16/toolchain.sh
+make -j4 test
+python3 tests/at_pipe.py /path/to/86Box /path/to/roms
+python3 tests/at_update.py /path/to/86Box /path/to/roms /path/to/ami286.nvr
+sha256sum build/cupid16.img build/rescue.img
+```
+
+- The linked 286 instruction checks passed. The loader, kernel and
+  rescue program take 1,807, 26,110 and 9,731 bytes on disk. The
+  kernel uses another 17,624 bytes of zeroed data and reserves an
+  8 KiB stack.
+- The 1 MiB QEMU 486 suite passed on `ce9933c` and on the pipeline
+  and grep build. It covered cold boot, draft recovery, disk write
+  failures, pipe waits, Ctrl-C and a failed low-memory launch.
+  GNU grep matched the saved search output across sector boundaries,
+  including a 4 KiB line and a final line without a newline.
+- 86Box 6.0 build 9001 ran an AMI 286 at 12.5 MHz with ET4000AX
+  VGA, XTIDE AT and 1 MiB installed. The BIOS reported 639 KiB
+  conventional. Both heap figures returned to 523,264 bytes after
+  the jobs. The 286 copied 76,803 bytes through four stages, ran a
+  second task during a spin loop and returned to the shell with
+  Ctrl-C. Its grep output matched GNU grep byte for byte. A 4097-byte
+  line returned 2 and left the previous output file intact.
+- The 286 also booted the rescue floppy, installed a test kernel,
+  booted the old copy with Alt, fell back after checksum damage and
+  cold booted after permanent rollback.
+- Capping the BIOS report at 130 KiB left a 2 KiB heap in one gap.
+  The 286 refused a second program and kept the disk unchanged.
+  A separate run of `echo a | wc >small` on that boot saved `1 1 2`.
+- The assembly grep uses 416 bytes on disk and a 6,304-byte heap
+  block. A C89 implementation built with IA-16 GCC `-Os` used 504
+  and 6,384 bytes with the same 1 KiB stack reservation. Both wrote
+  the same matches in QEMU. Timing and stack high-water were
+  unmeasured.
+
+The filter takes one literal phrase and caps lines at 4096 bytes.
+The shell still shares the current folder across foreground stages.
+Next, stream commands from a saved script and report syntax errors
+with the source path and line number.
+
 ## 2026-12-18 | Native programs, guest assembly and help
 
 Source revision `1af5d62` follows `d496de1`. The clean images have these

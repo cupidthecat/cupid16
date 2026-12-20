@@ -1,4 +1,4 @@
-/** @file Load one native program into a locked block and serve its file handles. */
+/** @file Run a foreground job with a locked segment and file table per program. */
 #include "heap.h"
 #include "native.h"
 
@@ -12,12 +12,32 @@ typedef struct {
     word ino, refs;
 } Stream;
 
-/* One extra reader leaves all five OPEN slots free with redirected input. */
-static Stream streams[HANDLES - FIRST + 1], keyboard, terminal, sink;
-static Stream *files[HANDLES];
-static word image, limit, output;
-static word executable_block;
-static int output_error;
+/* boot/native.asm uses these six words at each stack switch. */
+typedef struct {
+    word sp, segment, ax, bx, cx, dx;
+} Context;
+
+typedef struct {
+    Stream read_end, write_end;
+    word pos, size;
+    byte data[SECTOR];
+} Pipe;
+
+typedef struct {
+    Context cpu;
+    word image, limit, executable_block;
+    Stream *files[HANDLES];
+    Stream streams[HANDLES - FIRST + 1];
+    Pipe *input, *output;
+    int waiting, done;
+    word status;
+} Task;
+
+static Task tasks[STAGES], *current;
+static Pipe pipes[STAGES - 1];
+static Stream keyboard, terminal, sink;
+static word total_tasks, output;
+static int output_error, interrupted;
 static union {
     byte bytes[SECTOR];
     struct {
@@ -26,23 +46,28 @@ static union {
     } header;
 } buffer;
 
-word enter_program(word segment, word top, word entry, word zero_start);
+word enter_program(Context *cpu);
+void timer_start(void);
+void timer_stop(void);
+int break_pending(void);
+int key_ready(void);
+void sleep_tick(void);
 
 static int valid(word offset, word n)
 {
-    return offset <= limit && n <= limit - offset;
+    return offset <= current->limit && n <= current->limit - offset;
 }
 
 static int pathname(word offset, char *path)
 {
     char name[LINE];
     word i, n;
-    if (offset >= limit)
+    if (offset >= current->limit)
         return 0;
-    n = limit - offset;
+    n = current->limit - offset;
     if (n > LINE)
         n = LINE;
-    if (!heap_get(image, offset, name, n) || !name[0])
+    if (!heap_get(current->image, offset, name, n) || !name[0])
         return 0;
     for (i = 0; i < n; ++i)
         if (!name[i])
@@ -54,8 +79,8 @@ static word attach(Stream *stream)
 {
     word i;
     for (i = FIRST; i < HANDLES; ++i)
-        if (!files[i]) {
-            files[i] = stream;
+        if (!current->files[i]) {
+            current->files[i] = stream;
             ++stream->refs;
             return i;
         }
@@ -65,8 +90,8 @@ static word attach(Stream *stream)
 static Stream *reader(const char *path)
 {
     word i;
-    for (i = 0; i < sizeof streams / sizeof streams[0]; ++i) {
-        Stream *s = streams + i;
+    for (i = 0; i < sizeof current->streams / sizeof current->streams[0]; ++i) {
+        Stream *s = current->streams + i;
         if (!s->refs) {
             s->ino = lookup(path, &s->node);
             if (!s->ino || s->node.type != FILE_NODE || !verify_file(&s->node))
@@ -96,7 +121,7 @@ static word read_file(Stream *s, word offset, word n)
         n = SECTOR - start;
     if (n) {
         if (!read_block(&s->node, (word)(s->pos >> 9), buffer.bytes) ||
-            !heap_put(image, offset, buffer.bytes + start, n))
+            !heap_put(current->image, offset, buffer.bytes + start, n))
             return ERROR;
         s->pos += n;
     }
@@ -105,20 +130,33 @@ static word read_file(Stream *s, word offset, word n)
 
 static int fill(word index, byte *dest, word n)
 {
-    return heap_get(image, output + index * SECTOR, dest, n);
+    return heap_get(current->image, output + index * SECTOR, dest, n);
 }
 
 /* An open reader must never follow a sector recycled by a subsequent save.
-   The running image is nonempty and owns its first block exclusively. */
+   Each running program owns its first block exclusively. */
+static int running(const Node *node)
+{
+    word i;
+    if (node->size)
+        for (i = 0; i < total_tasks; ++i)
+            if (tasks[i].executable_block == node->direct[0])
+                return 1;
+    return 0;
+}
+
 static int replaceable(const char *path)
 {
     Node old;
-    word i, ino = lookup(path, &old);
-    if (!ino || old.type != FILE_NODE || (old.size && old.direct[0] == executable_block))
+    word i, j, ino = lookup(path, &old);
+    if (!ino || old.type != FILE_NODE || running(&old))
         return 0;
-    for (i = 0; i < HANDLES; ++i)
-        if (files[i] && files[i]->ino == ino)
-            return 0;
+    for (i = 0; i < total_tasks; ++i)
+        for (j = 0; j < HANDLES; ++j) {
+            Stream *s = tasks[i].files[j];
+            if (s && s->ino == ino)
+                return 0;
+        }
     return 1;
 }
 
@@ -143,7 +181,39 @@ static word save_file(word name, word offset, word size, int replace)
     return ERROR;
 }
 
-word native_call(word op, word handle, word count, word offset)
+/* No successful call returns more than 512. A waiting task keeps the
+   request registers and retries when another task makes progress. */
+#define WAIT 65534U
+
+static word pipe_write(Pipe *p, word offset, word n)
+{
+    if (!n)
+        return 0;
+    if (!p->read_end.refs)
+        return ERROR;
+    if (p->size)
+        return WAIT;
+    if (!heap_get(current->image, offset, p->data, n))
+        return ERROR;
+    p->pos = 0;
+    p->size = n;
+    return n;
+}
+
+static word pipe_read(Pipe *p, word offset, word n)
+{
+    if (!p->size && n && p->write_end.refs)
+        return WAIT;
+    if (n > p->size)
+        n = p->size;
+    if (n && !heap_put(current->image, offset, p->data + p->pos, n))
+        return ERROR;
+    p->pos += n;
+    p->size -= n;
+    return n;
+}
+
+static word native_call(word op, word handle, word count, word offset)
 {
     word i;
     Stream *s;
@@ -152,14 +222,18 @@ word native_call(word op, word handle, word count, word offset)
         return open_file(offset);
     if (op == CREATE || op == REPLACE)
         return save_file(handle, offset, count, op == REPLACE);
-    if (handle >= HANDLES || !(s = files[handle]))
+    if (handle >= HANDLES || !(s = current->files[handle]))
         return ERROR;
     switch (op) {
     case WRITE:
+        if (current->output && s == &current->output->write_end)
+            return count <= SECTOR && valid(offset, count)
+                       ? pipe_write(current->output, offset, count)
+                       : ERROR;
         if (s != &terminal && s != &sink)
             return ERROR;
         if (count > SECTOR || !valid(offset, count) ||
-            !heap_get(image, offset, buffer.bytes, count)) {
+            !heap_get(current->image, offset, buffer.bytes, count)) {
             if (s == &sink)
                 output_error = 1;
             return ERROR;
@@ -175,15 +249,23 @@ word native_call(word op, word handle, word count, word offset)
     case READ:
         if (!valid(offset, count))
             return ERROR;
+        if (current->input && s == &current->input->read_end)
+            return pipe_read(current->input, offset, count);
         if (s == &keyboard) {
             if (!count)
                 return 0;
+            if (!key_ready())
+                return WAIT;
             buffer.bytes[0] = (byte)key();
+            if (buffer.bytes[0] == 3) {
+                interrupted = 1;
+                return ERROR;
+            }
             if (buffer.bytes[0] == 4)
                 return 0;
             if (buffer.bytes[0] == 13)
                 buffer.bytes[0] = '\n';
-            return heap_put(image, offset, buffer.bytes, 1) ? 1 : ERROR;
+            return heap_put(current->image, offset, buffer.bytes, 1) ? 1 : ERROR;
         }
         return s->ino ? read_file(s, offset, count) : ERROR;
     case SEEK:
@@ -195,7 +277,7 @@ word native_call(word op, word handle, word count, word offset)
     case DUP:
         return attach(s);
     case CLOSE:
-        files[handle] = 0;
+        current->files[handle] = 0;
         --s->refs;
         return 0;
     }
@@ -215,7 +297,7 @@ static int load(const Node *node, word segment, word skip)
         if (i && !read_block(node, i, block))
             return 0;
         sum = checksum(sum, src, n);
-        if (!heap_put(image, dest, src + skip, n - skip))
+        if (!heap_put(current->image, dest, src + skip, n - skip))
             return 0;
         dest += n - skip;
         skip = 0;
@@ -227,7 +309,7 @@ static int load(const Node *node, word segment, word skip)
         return 0;
     for (i = 0; i < buffer.header.p.relocations; ++i) {
         word at = buffer.header.fix[i];
-        if (at < prev || at > dest - 2 || !heap_put(image, at, &segment, 2))
+        if (at < prev || at > dest - 2 || !heap_put(current->image, at, &segment, 2))
             return 0;
         prev = at + 2;
     }
@@ -244,42 +326,11 @@ int program_name(const char *name)
 
 word program_status;
 
-static const char *run(word segment, word entry, word zero, Redirect *io)
-{
-    const char *error;
-    program_status = 1;
-    clear(files, sizeof files);
-    clear(streams, sizeof streams);
-    files[0] = io && *io->input ? reader(io->input) : &keyboard;
-    if (!files[0])
-        return "Cannot read input";
-    files[0]->refs = 1;
-    terminal.refs = 2;
-    files[1] = files[2] = &terminal;
-    if (io && *io->output) {
-        error = start_output(io->output, io->append, executable_block);
-        if (error)
-            return error;
-        files[1] = &sink;
-        sink.refs = terminal.refs = 1;
-        output_error = 0;
-    }
-    program_status = enter_program(segment, limit, entry, zero);
-    if (!io || !*io->output)
-        return 0;
-    error = finish_output(!program_status && !output_error);
-    if (program_status && !error && !output_error)
-        return "Command failed. Output discarded.";
-    return output_error ? "Invalid output buffer. Original unchanged." : error;
-}
-
-void launch(const Node *node, const char *args, Redirect *io)
+static int prepare(const Node *node, const char *args)
 {
     Program *p = &buffer.header.p;
-    const char *error;
     dword payload, total;
-    word segment, skip;
-    program_status = 126;
+    word skip;
     if (node->type != FILE_NODE || node->size < sizeof *p || !read_block(node, 0, buffer.bytes))
         goto invalid;
     if (!same_bytes(p->magic, "C16X", 4) || p->version != 1 ||
@@ -291,39 +342,199 @@ void launch(const Node *node, const char *args, Redirect *io)
     total = ORIGIN + payload + p->zero + p->stack;
     if (total > 65520UL || payload + skip != node->size)
         goto invalid;
-    limit = ((word)total + 15) & ~15U;
-    image = heap_alloc(OWNER, limit);
-    if (!image) {
+    current->limit = ((word)total + 15) & ~15U;
+    current->image = heap_alloc(OWNER + (word)(current - tasks), current->limit);
+    if (!current->image) {
         print("Need ");
-        number(limit);
+        number(current->limit);
         print(" free bytes for this program\n");
-        return;
+        return 0;
     }
-    segment = heap_lock(image);
-    if (segment && load(node, segment, skip)) {
-        word entry = p->entry;
+    current->cpu.segment = heap_lock(current->image);
+    if (current->cpu.segment && load(node, current->cpu.segment, skip)) {
         word resource = ORIGIN + p->code + p->data;
         word length = p->resources;
+        current->cpu.ax = p->entry;
+        current->cpu.bx = current->limit;
+        current->cpu.cx = ORIGIN + (word)payload;
         clear(buffer.bytes, ORIGIN);
         memcpy(buffer.bytes + 4, &resource, 2);
         memcpy(buffer.bytes + 6, &length, 2);
         copy((char *)buffer.bytes + ARGUMENT, args);
-        heap_put(image, 0, buffer.bytes, ORIGIN);
-        executable_block = node->direct[0];
-        error = run(segment, entry, ORIGIN + (word)payload, io);
-        if (error) {
-            if (!program_status)
-                program_status = 1;
-            print(error);
-            print("\n");
-        }
-        heap_unlock(image);
-        heap_free(OWNER, image);
-        return;
+        heap_put(current->image, 0, buffer.bytes, ORIGIN);
+        current->executable_block = node->direct[0];
+        return 1;
     }
-    if (segment)
-        heap_unlock(image);
-    heap_free(OWNER, image);
 invalid:
     print("Invalid or damaged Cupid16 program\n");
+    return 0;
+}
+
+static void connect(word handle, Stream *s)
+{
+    current->files[handle] = s;
+    ++s->refs;
+}
+
+static void close_all(void)
+{
+    word i;
+    for (i = 0; i < HANDLES; ++i)
+        if (current->files[i]) {
+            --current->files[i]->refs;
+            current->files[i] = 0;
+        }
+}
+
+/* Enter user code once per turn. A tick saves the task at the interrupted
+   instruction. A service always runs to completion on the kernel stack. */
+static int step(void)
+{
+    Context *cpu = &current->cpu;
+    word result;
+    if (!current->waiting) {
+        switch (enter_program(cpu)) {
+        case 0:
+            current->status = cpu->ax;
+            current->done = 1;
+            close_all();
+            return 1;
+        case 2:
+            return 1;
+        }
+    }
+    result = native_call(cpu->ax, cpu->bx, cpu->cx, cpu->dx);
+    current->waiting = result == WAIT;
+    if (current->waiting)
+        return 0;
+    cpu->ax = result;
+    return 1;
+}
+
+static void schedule(void)
+{
+    int progress;
+    word left = total_tasks, i;
+    interrupted = 0;
+    timer_start();
+    while (left && !interrupted) {
+        progress = 0;
+        for (i = 0; i < total_tasks; ++i) {
+            current = tasks + i;
+            if (current->done)
+                continue;
+            if (break_pending()) {
+                interrupted = 1;
+                break;
+            }
+            progress |= step();
+            if (interrupted)
+                break;
+            if (current->done)
+                --left;
+        }
+        if (!progress && !interrupted)
+            sleep_tick();
+    }
+    timer_stop();
+    program_status = 0;
+    for (i = 0; i < total_tasks; ++i) {
+        current = tasks + i;
+        if (!current->done)
+            close_all();
+        if (current->status)
+            program_status = current->status;
+    }
+    if (interrupted) {
+        program_status = 130;
+        print("^C\n");
+    }
+}
+
+static const char *run(Redirect *io, const char *line)
+{
+    const char *error;
+    word i, n = 0;
+    Stream *source = &keyboard;
+    Pipe *next = pipes;
+    int redirected = io && *io->output;
+    program_status = 1;
+    if (line) {
+        /* The built-in line fits in the first pipe, including LF. */
+        while (*line)
+            next->data[n++] = *line++;
+        next->data[n++] = '\n';
+        next->size = n;
+    } else if (io && *io->input) {
+        current = tasks;
+        source = reader(io->input);
+        if (!source)
+            return "Cannot read input";
+    }
+    if (redirected) {
+        error = start_output(io->output, io->append, running);
+        if (error)
+            return error;
+    }
+    output_error = 0;
+    for (i = 0; i < total_tasks; ++i) {
+        current = tasks + i;
+        if (i || line) {
+            current->input = next++;
+            source = &current->input->read_end;
+        }
+        connect(0, source);
+        if (i + 1 < total_tasks) {
+            current->output = next;
+            connect(1, &next->write_end);
+        } else
+            connect(1, redirected ? &sink : &terminal);
+        connect(2, &terminal);
+    }
+    schedule();
+    if (!redirected)
+        return 0;
+    error = finish_output(!program_status && !output_error);
+    if (program_status && !interrupted && !error && !output_error)
+        return "Command failed. Output discarded.";
+    return output_error ? "Invalid output buffer. Original unchanged." : error;
+}
+
+void pipeline(Stage *stages, word count, Redirect *io, const char *line)
+{
+    const char *error;
+    word i;
+    program_status = 126;
+    if (!count || count + (line != 0) > STAGES)
+        return;
+    total_tasks = count;
+    clear(tasks, count * sizeof(Task));
+    clear(pipes, (count - 1 + (line != 0)) * sizeof(Pipe));
+    for (i = 0; i < count; ++i) {
+        current = tasks + i;
+        if (!prepare(&stages[i].node, stages[i].args))
+            goto release;
+    }
+    error = run(io, line);
+    if (error) {
+        if (!program_status)
+            program_status = 1;
+        print(error);
+        print("\n");
+    }
+release:
+    for (i = 0; i < count; ++i) {
+        if (tasks[i].cpu.segment)
+            heap_unlock(tasks[i].image);
+        if (tasks[i].image)
+            heap_free(OWNER + i, tasks[i].image);
+    }
+}
+
+void launch(const Node *node, const char *args, Redirect *io)
+{
+    Stage first;
+    first.node = *node;
+    first.args = args;
+    pipeline(&first, 1, io, 0);
 }

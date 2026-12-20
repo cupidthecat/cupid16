@@ -75,7 +75,8 @@ def make_image(extra=None, kernel_name="kernel"):
     assert 0 < len(loader) <= 15 * SECTOR and 0 < len(kernel) <= 0xe000
     home = {"Welcome.txt": b"Welcome to Cupid16. Type help for commands.\n"}
     home.update(extra or {})
-    programs = {name: (BUILD / name).read_bytes() for name in ("wc.c16", "as.c16", "cat.c16")}
+    programs = {name: (BUILD / name).read_bytes()
+                for name in ("wc.c16", "as.c16", "cat.c16", "grep.c16")}
     sources = {"hello.asm": Path("apps/hello.asm").read_text().encode("ascii")}
     guides = {name + ".txt": Path("docs", name + ".txt").read_text().encode("ascii")
               for name in GUIDES}

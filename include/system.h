@@ -100,7 +100,7 @@ int recover_text(char *cwd);
 const char *store(char *path, const Save *input);
 int verify_file(const Node *node);
 void *memcpy(void *dest, const void *src, word n);
-const char *start_output(char *path, int append, word protected_block);
+const char *start_output(char *path, int append, int (*running)(const Node *));
 int write_output(const byte *data, word size);
 const char *finish_output(int success);
 void copy(char *dst, const char *src);
@@ -111,6 +111,12 @@ typedef struct {
     char input[LINE], output[LINE];
     int append;
 } Redirect;
+#define STAGES 4
+typedef struct {
+    Node node;
+    const char *args;
+} Stage;
+void pipeline(Stage *stages, word count, Redirect *io, const char *line);
 void launch(const Node *node, const char *args, Redirect *io);
 extern word program_status;
 int desktop(char *cwd);

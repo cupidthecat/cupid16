@@ -6,10 +6,10 @@ import sys
 
 BUILD = Path("build")
 ALLOWED = set("""
-adc add and call cbw cld cli cmc cmp cmpsb cmpsw cwd dec div enter hlt imul inc int
+adc add and call cbw clc cld cli cmc cmp cmpsb cmpsw cwd dec div enter hlt imul inc int iret
 ja jc jcxz jmp jna jnc jnz jz jg jge jl jle jo jno js jns jpe jpo jng jnl jnge jnle
-lahf lea leave lds les lodsb loop mov mul neg nop not or out pop push ret rol ror
-sar sbb shl shr sti sub test xchg xor rep repe stosb stosw movsb movsw retf
+lahf lea leave lds les lodsb loop mov mul neg nop not or out pop popa push pusha pushf ret rol ror
+sar sbb scasb shl shr stc sti sub test xchg xor rep repe repne stosb stosw movsb movsw retf
 """.split())
 
 

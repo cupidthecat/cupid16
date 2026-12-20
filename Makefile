@@ -7,7 +7,7 @@ COMMON = $(B)/bytes.o $(B)/bios.o $(B)/fs.o
 KERNEL = $(B)/start.o $(B)/main.o $(B)/native.o $(B)/enter.o $(B)/console.o $(B)/document.o $(B)/editor.o $(B)/heap.o \
          $(B)/memory.o $(B)/save.o $(B)/output.o $(B)/desk.o $(B)/vga.o $(COMMON)
 IMAGE = $(B)/cupid16.img
-PROGRAMS = $(B)/wc.c16 $(B)/cat.c16 $(B)/as.c16
+PROGRAMS = $(B)/wc.c16 $(B)/cat.c16 $(B)/grep.c16 $(B)/as.c16
 .PHONY: all run test check
 all: $(IMAGE) $(B)/rescue.img check
 
@@ -55,6 +55,9 @@ $(B)/%.bin: $(B)/%.elf
 $(B)/wc.o $(B)/cat.o: $(B)/%.o: apps/%.asm apps/input.inc | $(B)
 	nasm -f elf32 $< -o $@
 
+$(B)/grep.o: apps/grep.asm | $(B)
+	nasm -f elf32 $< -o $@
+
 $(B)/app-start.o: apps/start.asm | $(B)
 	nasm -f elf32 $< -o $@
 
@@ -64,7 +67,7 @@ $(B)/as.o: apps/as.c include/native.h | $(B)
 $(B)/as.elf: $(B)/app-start.o $(B)/as.o apps/native.ld
 	$(LD) -m elf_i386 -T apps/native.ld -o $@ $(filter %.o,$^)
 
-$(B)/wc.elf $(B)/cat.elf: $(B)/%.elf: $(B)/%.o apps/native.ld
+$(B)/wc.elf $(B)/cat.elf $(B)/grep.elf: $(B)/%.elf: $(B)/%.o apps/native.ld
 	$(LD) -m elf_i386 -T apps/native.ld --defsym=stack_size=1024 -o $@ $(filter %.o,$^)
 
 $(B)/%.c16: $(B)/%.elf
@@ -93,6 +96,8 @@ test: all $(B)/heap-test.bin
 	python3 tests/update.py
 	python3 tests/native.py
 	python3 tests/redirect.py
+	python3 tests/pipe.py
+	python3 tests/grep.py
 
 run: all
 	test -e $(B)/work.img || cp $(IMAGE) $(B)/work.img

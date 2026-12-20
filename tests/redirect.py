@@ -93,7 +93,7 @@ def guard(disk):
     with boot(disk) as vm:
         vm.terminal()
         for bad in ("wc <", "wc <>note", "wc <<note", "wc missing >note >x",
-                    'cat <"note', "wc <note <note", "cat note 2>note", "cat | wc >note",
+                    'cat <"note', "wc <note <note", "cat note 2>note", "cat || wc >note",
                     "echo x >&note", "echo >note; echo >note", "wc <missing >note",
                     "wc note >/boot/kernel", "wc note >/var/draft.info", "wc note >/bin/wc.c16",
                     "cat missing >note", "wc note >../me", "echo lost >>max"):

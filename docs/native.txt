@@ -39,7 +39,7 @@ Put the service number in AX. Set the other registers as
 listed below and use call far [0] with DS pointing at your
 program. Read the result in AX. An error returns 65535.
 Other general and segment registers keep their values.
-Flags may change. Leave room for the 20-byte service frame
+Flags may change. Leave room for the 22-byte service frame
 and for interrupts on your stack. Offsets refer to your
 program segment. Every buffer must fit in the allocation.
 
@@ -52,8 +52,8 @@ program segment. Every buffer must fit in the allocation.
 
   2  Read
      BX is the handle. DX points to a buffer of CX bytes.
-     Handle 0 reads from the keyboard or the file named
-     after <. Keyboard reads wait for one key without
+     Handle 0 reads from a pipe, the keyboard or the file
+     named after <. Keyboard reads wait for a key without
      echo. Enter gives LF and Ctrl-D ends input. A special
      key can give a zero byte. For files, a read stops
      at the next 512-byte boundary or the end of the file.
@@ -111,6 +111,29 @@ to check it. A failed save changes a zero result to 1.
 Closing handle 1 does not publish the file early.
 Services 7 and 8 save other files independently and
 cannot use the current output path.
+
+Using pipes
+
+Try cat < Welcome.txt | wc. Both programs run at once.
+Handle 1 of cat feeds handle 0 of wc. Handle 2 still goes
+to the screen. Each pipe holds one write of up to 512
+bytes. Your next write waits until the reader takes the
+remaining bytes. A short read can leave data in the pipe.
+
+Close unused duplicates. A read on an empty pipe waits
+until data arrives or the last writer closes. After that
+last close, drain the remaining bytes and expect zero.
+Writing data after the last reader closes returns 65535.
+You can't seek on a pipe. Exit with a nonzero status if
+a write fails so the shell discards the output file.
+
+Keep SS at your program segment and interrupts enabled.
+The timer can pause your program between instructions.
+A suspended timer frame takes 28 bytes on your stack.
+Allow extra room for firmware interrupts. Ctrl-C stops
+all stages after the current service finishes. A program
+that disables interrupts can keep the timer and keyboard
+from working. Reset the VM if that happens.
 
 Program file format
 

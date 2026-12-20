@@ -17,6 +17,7 @@ Files.
     echo text >> path        Add a line at the end.
     edit path                Edit a new or saved document.
     wc path                  Count lines, words and bytes.
+    grep -F text < path      Find lines that contain text.
     as source.asm new.c16    Assemble a new program.
     as -f src.asm old.c16    Rebuild an existing program.
     ./new.c16                Run a program in this folder.
@@ -86,9 +87,63 @@ as still ends at the first space, even inside quotes.
 Use cat < "My copy.txt" > backup to copy a spaced name.
 
 Use one input and one output at most, after the command
-and its arguments. Numbered redirects, pipelines and
-shell scripts are future features. See cupid-fs.txt for
-paths and file names.
+and its arguments. See cupid-fs.txt for paths and file
+names. Numbered redirects and scripts aren't available yet.
+
+Sending output to another program
+
+Type a vertical bar (|) between two commands to send the
+first program's output straight to the second one.
+
+    echo one two | wc
+    cat < Welcome.txt | cat | wc > counts
+    cat counts
+
+The first command prints 1 2 8. The last prints 1 7 44.
+To include a bar in the text, use quotes.
+
+    echo "a | b" | cat
+
+You can connect up to four commands. Use native programs
+such as cat, wc and grep. You can start with echo, pwd or
+status. Put < on the first command and > or >> on the
+last. Errors go to the screen. Each program needs its own
+block of memory. The file can be larger than those blocks.
+
+Try cat | wc and type a few words. Press Enter, then
+Ctrl-D to see the counts. Run it again and press Ctrl-C
+instead. That stops the whole pipeline. Type status to
+see 130. Use status > result to keep the number in a file.
+
+If any program fails, the shell keeps the old output file
+and reports the last nonzero result in command order.
+This works like Bash with pipefail on for exit codes.
+Bash can still truncate the output file on failure.
+Ctrl-C also discards redirected output. It can't undo
+a separate save that a program has already finished.
+
+Finding text with grep
+
+Type grep -F and the text to find. Use < to read a file,
+or send data through a pipe. Try these on a fresh disk.
+
+    grep -F Cupid16 < Welcome.txt
+    cat Welcome.txt | grep -F "Type help" > matches
+    cat matches
+
+The search is case-sensitive. It takes the whole text
+after -F as one literal phrase. Quote <, > and | when
+they are part of the phrase. To search for a dot, type a
+dot. Use < before a file name. For keyboard input, run
+grep without <, then type lines and press Ctrl-D to end.
+
+Each line can hold up to 4096 bytes before its newline.
+The file can contain as many lines as the disk will hold.
+Use status after a search. Zero means it found a match,
+1 means no match, and 2 means an error such as a line
+over the limit. A no-match result leaves a > target as
+it was. Use -F with a nonempty phrase. Other grep
+options and regular expressions are unavailable.
 
 If you pressed F2 from inside the editor, the prompt can
 see saved files. Type desk to return and finish your
