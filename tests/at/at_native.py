@@ -35,7 +35,8 @@ def pointer(process):
 
     def arrow():
         delta = ImageChops.difference(clean, screen().crop(viewport)).getbbox()
-        return delta and 0 < delta[2] - delta[0] <= 12 and 0 < delta[3] - delta[1] <= 17
+        # 86Box scales the 13x20 guest arrow when correcting the VGA aspect.
+        return delta and 0 < delta[2] - delta[0] <= 15 and 0 < delta[3] - delta[1] <= 22
 
     wait_for(process, arrow, "serial mouse arrow")
     screen().save("build/at-mouse.png")
