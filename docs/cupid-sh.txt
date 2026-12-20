@@ -49,9 +49,12 @@ result should be 1 7 44.
 
 Use ls /bin and ls /usr/bin to find programs. For programs
 there you can leave off .c16. Use ./ followed by the full
-name for a program in your folder. Type help programming to
-try the assembler. Use Page Up and Page Down to read a
-guide. Close an open document first.
+name for a program in your folder. Type help programming
+to read the assembler guide in the text console. Press
+Page Down or Space for the next page, Page Up for the
+previous page and Esc to return to the prompt. Help also
+works while the editor is paused or from a read-only
+hard disk with the guides installed.
 
 Using files for input and output
 
@@ -203,7 +206,7 @@ script and returns 130. Earlier saves stay on disk.
 An unsupported line stops the script and shows the path
 and line number. Variables, wildcard expansion, loops,
 if blocks, script arguments and nested scripts need more
-shell support. Run desk, edit and reboot from the
+shell support. Run desk, edit, help and reboot from the
 prompt after the script finishes.
 
 If you pressed F2 from inside the editor, the prompt can
@@ -211,6 +214,6 @@ see saved files. Type desk to return and finish your
 changes. That terminal blocks reboot and a second edit
 while the document is open.
 
-Read-only recovery disables native programs and the viewer.
-File reads, mem and fsck are useful there. See boot.txt for
+Read-only recovery disables native programs and Files.
+Use help, file reads, mem and fsck there. See boot.txt for
 the separate rescue$ prompt and its disk repair commands.

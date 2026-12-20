@@ -123,7 +123,9 @@ extern word program_status;
 int break_pending(void);
 int job_interrupted(void);
 int desktop(char *cwd);
-int edit_path(char *cwd, char *path, int viewing);
+int edit_path(char *cwd, char *path);
+int key_ready(void);
+void sleep_tick(void);
 void document_shell(const char *path);
 void main16(word drive, word start, word count, word kb);
 

@@ -52,6 +52,9 @@ def exercise(folder, disk):
         vm.press("shift", False)
         assert b"disabled in recovery" in vm.command("wc /home/me/story")
         assert b"disabled in recovery" in vm.command("/home/me/test.c16 story")
+        vm.command("help boot", marker=b"Esc  Return to shell")
+        vm.tap("esc")
+        vm.wait()
     assert disk.read_bytes() == raw
     print("Program entry, relocation, resources, shared offsets, 32-bit counts and return passed")
 
@@ -184,13 +187,20 @@ def guides(disk):
     disk.write_bytes(make_image({"key.asm": blocks[2].encode(), "sum.asm": blocks[1].encode()}))
     with boot(disk, ram=1) as vm:
         vm.terminal()
+        _, text_mode, _, _ = vm.screenshot()
         assert b"help programming" in vm.command("help")
         assert b"Guide not found" in vm.command("help missing")
         for topic in GUIDES:
-            marker = f"Viewing {topic}.txt\n".encode()
-            vm.command("help " + topic, marker=marker)
-            vm.tap("pgdn")
-            vm.wait(marker)
+            marker = b"Esc  Return to shell"
+            title = f"Help: {topic}\n".encode()
+            first = vm.command("help " + topic, marker=marker)
+            assert title in first and b"Page Down / Space" in first
+            assert vm.screenshot()[1] == text_mode
+            vm.tap("spc")
+            second = vm.wait(marker)
+            assert title in second and b"Page Up" in second
+            vm.tap("pgup")
+            assert vm.wait(marker) == first[first.index(title):]
             vm.tap("esc")
             vm.wait()
         assert b"/home/me\n" in vm.command("pwd")
@@ -275,7 +285,9 @@ def suspended(disk):
         vm.wait(TITLE)
         vm.tap("f2")
         vm.wait()
-        assert b"Close the document" in vm.command("help native")
+        vm.command("help native", marker=b"Esc  Return to shell")
+        vm.tap("esc")
+        vm.wait()
         assert b"1 7 44" in vm.command("wc Welcome.txt")
         assert b"Created" in vm.command("as /usr/src/hello.asm test.c16")
         assert HELLO in vm.command("./test.c16")

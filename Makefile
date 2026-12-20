@@ -5,9 +5,9 @@ PYTHON ?= python3
 CFLAGS = -march=i286 -mcmodel=tiny -Os -std=c89 -pedantic-errors -ffreestanding -Wall -Wextra -Werror -Iinclude
 B = build
 COMMON = $(B)/bytes.o $(B)/bios.o $(B)/fs.o
-KERNEL = $(B)/start.o $(B)/main.o $(B)/shell/parse.o $(B)/shell/script.o $(B)/native.o $(B)/enter.o \
+KERNEL = $(B)/start.o $(B)/main.o $(B)/shell/parse.o $(B)/shell/script.o $(B)/shell/help.o $(B)/native.o $(B)/enter.o \
          $(B)/console.o $(B)/document.o $(B)/editor.o $(B)/heap.o $(B)/memory.o $(B)/save.o \
-         $(B)/output.o $(B)/desk.o $(B)/vga.o $(COMMON)
+         $(B)/output.o $(B)/desk.o $(B)/input/mouse.o $(B)/serial_mouse.o $(B)/vga.o $(COMMON)
 IMAGE = $(B)/cupid16.img
 PROGRAMS = $(B)/wc.c16 $(B)/cat.c16 $(B)/grep.c16 $(B)/as.c16
 .PHONY: all run test check
@@ -22,7 +22,7 @@ $(B)/mbr.bin: boot/mbr.asm | $(B)
 $(B)/enter.o: boot/native.asm | $(B)
 	nasm -f elf32 $< -o $@
 
-$(B)/bios.o $(B)/vga.o $(B)/memory.o $(B)/bytes.o $(B)/output.o: $(B)/%.o: boot/%.asm | $(B)
+$(B)/bios.o $(B)/vga.o $(B)/memory.o $(B)/bytes.o $(B)/output.o $(B)/serial_mouse.o: $(B)/%.o: boot/%.asm | $(B)
 	nasm -f elf32 $< -o $@
 
 $(B)/start.o $(B)/stage.o: boot/start.asm | $(B)
@@ -33,6 +33,13 @@ $(B)/%.o: %.c $(wildcard include/*.h) | $(B)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(B)/main.o: kernel/shell/shell.h
+$(B)/desk.o: kernel/input/mouse.h
+
+$(B)/input:
+	mkdir -p $@
+
+$(B)/input/mouse.o: kernel/input/mouse.c kernel/input/mouse.h $(wildcard include/*.h) | $(B)/input
+	$(CC) $(CFLAGS) -c $< -o $@
 
 $(B)/shell:
 	mkdir -p $@
@@ -102,6 +109,7 @@ $(B)/heap-test.elf: $(B)/start.o $(B)/heap-test.o $(B)/document.o $(B)/save.o \
 test: all $(B)/heap-test.bin
 	$(PYTHON) tools/check.py heap-test
 	$(PYTHON) tests/boot.py
+	$(PYTHON) tests/mouse.py
 	$(PYTHON) tests/rescue.py
 	$(PYTHON) tests/update.py
 	$(PYTHON) tests/native.py

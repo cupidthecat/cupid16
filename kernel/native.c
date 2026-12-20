@@ -49,8 +49,6 @@ static union {
 word enter_program(Context *cpu);
 void timer_start(void);
 void timer_stop(void);
-int key_ready(void);
-void sleep_tick(void);
 
 static int valid(word offset, word n)
 {

@@ -2,7 +2,64 @@
 cpu 286
 bits 16
 section .text align=1
-global video, span, glyph, trace
+global video, span, glyph, trace, clear_text, cursor_backing
+
+; Clear the 80x25 console and home its cursor without changing video mode.
+clear_text:
+    push bp
+    mov ax,0x0600
+    mov bh,7
+    xor cx,cx
+    mov dx,0x184f
+    int 0x10
+    mov ah,2
+    xor bx,bx
+    xor dx,dx
+    int 0x10
+    pop bp
+    ret
+
+; Copy the arrow's bounding bytes to or from offscreen VRAM. VGA write mode
+; 1 copies all four planes from the latches loaded by the preceding read.
+cursor_backing:
+    push bp
+    mov bp,sp
+    push si
+    push di
+    push ds
+    push es
+    mov dx,0x3ce
+    mov ax,0x0105
+    out dx,ax
+    mov ax,0xa000
+    mov ds,ax
+    mov es,ax
+    mov si,[bp+4]
+    mov di,38400
+    mov ax,[bp+8]
+    mov bx,80
+    sub bx,[bp+6]
+    xor dx,dx
+    cmp word [bp+10],0
+    je .line
+    xchg si,di
+    xchg bx,dx
+.line:
+    mov cx,[bp+6]
+    rep movsb
+    add si,bx
+    add di,dx
+    dec ax
+    jnz .line
+    mov dx,0x3ce
+    mov ax,0x0305
+    out dx,ax
+    pop es
+    pop ds
+    pop di
+    pop si
+    pop bp
+    ret
 
 ; Mode 12h exposes 80 bytes per scanline in each VGA plane.
 video:

@@ -40,7 +40,7 @@ int recover_text(char *cwd)
             return discard_draft() == 0;
         if (ch == 'r' || ch == 'R') {
             resuming = 1;
-            edit_path(cwd, path, 0);
+            edit_path(cwd, path);
             return !resuming;
         }
     }

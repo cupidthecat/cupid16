@@ -5,6 +5,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+
+from PIL import ImageChops
 
 from at import installed, keys, machine, screen, wait_for
 from at_rescue import text_on_screen
@@ -16,6 +19,27 @@ def command(line):
            "<": "shift+comma", ">": "shift+period", "|": "shift+backslash",
            "&": "shift+7", ";": "semicolon"}
     keys(*(key.get(c, c) for c in line), "Return")
+
+
+def pointer(process):
+    # Keep the 86Box toolbar out of the comparison. The guest arrow is
+    # the only shape that should change when the captured mouse moves.
+    viewport = (0, 85, 640, 500)
+    time.sleep(.6)
+    clean = screen().crop(viewport)
+    subprocess.run(["xdotool", "mousemove", "320", "290", "click", "1"], check=True)
+    time.sleep(.3)
+    for x, y in ((6, -110), (15, 0), (0, 10)):
+        subprocess.run(["xdotool", "mousemove_relative", "--", str(x), str(y)], check=True)
+        time.sleep(.3)
+
+    def arrow():
+        delta = ImageChops.difference(clean, screen().crop(viewport)).getbbox()
+        return delta and 0 < delta[2] - delta[0] <= 12 and 0 < delta[3] - delta[1] <= 17
+
+    wait_for(process, arrow, "serial mouse arrow")
+    screen().save("build/at-mouse.png")
+    subprocess.run(["xdotool", "click", "2"], check=True)
 
 
 def limits(program, roms, folder, recovery):
@@ -99,15 +123,16 @@ def exercise(program, roms, folder):
             wait_for(process, lambda: text_on_screen(folder, message), message, timeout=60)
 
         wait_for(process, lambda: screen().getpixel((12, 200)) == (0, 170, 170), "Files")
+        pointer(process)
         keys("F2")
         expect("return to Files")
         command("help programming")
-        expect("Press a key to go back")
+        expect("Write a program")
         keys("Page_Down")
         expect("write service")
         keys("Page_Up")
-        expect("Press a key to go back")
-        expect("Turn page")
+        expect("Write a program")
+        expect("Return to shell")
         screen().save("build/at-native-help.png")
         keys("Escape")
         wait_for(process, lambda: screen().getpixel((12, 200)) == (0, 0, 0), "terminal")

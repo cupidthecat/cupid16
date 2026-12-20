@@ -71,11 +71,14 @@ class Guest:
         self.tap(key)
         self.press("ctrl", False)
 
-    def screen(self):
+    def screenshot(self):
         time.sleep(.08)
         path = self.log.parent / "screen.ppm"
         self.qmp("screendump", filename=str(path))
-        magic, dims, depth, pixels = path.read_bytes().split(b"\n", 3)
+        return path.read_bytes().split(b"\n", 3)
+
+    def screen(self):
+        magic, dims, depth, pixels = self.screenshot()
         assert (magic, dims, depth) == (b"P6", b"640 480", b"255")
         assert len(pixels) == 640 * 480 * 3
         return pixels
@@ -100,7 +103,7 @@ class Guest:
 
 
 @contextmanager
-def boot(disk, fail_write=None, stop_on_error=False, floppy=None, ram=1):
+def boot(disk, fail_write=None, stop_on_error=False, floppy=None, ram=1, serial="none"):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         if sys.platform == "win32":
@@ -125,7 +128,7 @@ def boot(disk, fail_write=None, stop_on_error=False, floppy=None, ram=1):
             disk = f"blkdebug:{config.name}:{disk}"
         errors = "stop" if stop_on_error else "report"
         args = ["qemu-system-i386", "-machine", "pc", "-cpu", "486", "-m", str(ram),
-                "-nic", "none", "-display", "none", "-serial", "none", "-boot", "a" if floppy else "c",
+                "-nic", "none", "-display", "none", "-serial", serial, "-boot", "a" if floppy else "c",
                 "-debugcon", f"file:{path}/console", "-no-reboot", "-S",
                 "-qmp", f"{transport},server=on,wait=off"]
         if disk is not None:

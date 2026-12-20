@@ -1,8 +1,9 @@
 Cupid16
 
 Cupid16 is a 16-bit operating system for an emulated 286 PC. It opens
-in Files, where you can browse folders, read files and edit text. Press
-F2 for a command prompt. The VM runs with 1 MiB of installed RAM.
+in Files, where you can use the keyboard or a COM1 serial mouse to
+browse folders. Press F2 or click Terminal for a command prompt.
+The VM runs with 1 MiB of installed RAM.
 
 Try these commands on a new disk. The last one should show 1 7 44.
 
@@ -11,7 +12,8 @@ Try these commands on a new disk. The last one should show 1 7 44.
     cat counts
 
 At the prompt, type help programming to write and run your first program.
-Use Page Up and Page Down to read, then Esc to close the guide. Type help
+Read in the text console with Page Up and Page Down, then press Esc to
+return to the prompt. Type help
 for other topics. You can also browse /usr/share/doc in Files or read
 these guides in a text editor on your host computer.
 

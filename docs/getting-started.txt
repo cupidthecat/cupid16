@@ -30,7 +30,9 @@ Start in 86Box
    an AT keyboard, 1.44 MB drive A and both hard disks set
    to Not Installed in the AMI setup screen. XTIDE detects
    the hard disk itself. The supplied 86Box profile uses an
-   AMI 286 at 12.5 MHz, VGA and 1 MiB of RAM.
+   AMI 286 at 12.5 MHz, VGA and 1 MiB of RAM. It includes
+   a Microsoft Serial Mouse on COM1. Click inside the VM
+   to capture the mouse, then move it to show the arrow.
 
 If you use QEMU
 
@@ -51,7 +53,7 @@ From a Linux or WSL terminal, use these commands.
 
 Use the same working image on later boots to pick up your
 saved files. The QEMU preset uses a 486. Use 86Box for the
-286 experience.
+286 experience and mouse support.
 
 Try it out
 
@@ -73,8 +75,9 @@ use the floppy.
 
 Make your first program
 
-Press F2 and type help programming. The instructions use
+Press F2 and type help programming. Page Down or Space
+turns a page in the text console. The instructions use
 hello.asm from /usr/src and the as command on your disk.
-Press Esc to leave the guide and try the commands. If you
-already have a working disk, keep it and use a fresh copy
-of the new image for this exercise.
+Press Esc to return to the prompt and try the commands. If
+you have a working disk, keep it and use a fresh copy of
+the new image for this exercise.

@@ -5,6 +5,17 @@ folder or views a document. Backspace goes up one folder.
 Press F2 to open the terminal in the displayed folder, then
 type desk to go back.
 
+With a Microsoft-compatible serial mouse on COM1, move
+the mouse to show the arrow. Click an item to select it.
+Double-click to open a folder or file or run a program.
+Click Edit, New text or Terminal on the top bar to use
+those commands. The editor and viewer use the keyboard.
+
+The included 86Box profile has the serial mouse enabled.
+Click inside the VM to capture it. Press Ctrl-End or the
+middle mouse button to release capture in 86Box 6.0.
+The emulator shows its release shortcut in the toolbar.
+
 Files labels names ending in .c16 as Program. Enter runs
 the program and shows its exit status. Press a key to
 return to the same selection. Only run programs you trust.

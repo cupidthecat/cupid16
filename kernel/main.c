@@ -158,34 +158,6 @@ static int find_program(const char *name, char *path, Node *node)
     return lookup(path + 4, node) || lookup(path, node);
 }
 
-#define GUIDE_DIR "/usr/share/doc/"
-
-static int help(const char *topic)
-{
-    char path[LINE];
-    word i;
-    if (!*topic) {
-        print("help mem pwd cd ls cat cp echo edit fsck desk sh status reboot\n"
-              "Use ls /bin and ls /usr/bin to find programs.\n"
-              "Try help programming. Other guides include\n"
-              "getting-started cupid-desk cupid-sh cupid-fs memory boot native\n");
-        return 1;
-    }
-    if (recovery || open_document) {
-        print("Close the document or leave recovery to open a guide.\n");
-        return 0;
-    }
-    for (i = 0; topic[i]; ++i)
-        if (i >= NAME_SIZE - 5 || topic[i] == '/') {
-            print("Type help for topics.\n");
-            return 0;
-        }
-    copy(path, GUIDE_DIR);
-    copy(path + sizeof GUIDE_DIR - 1, topic);
-    copy(path + sizeof GUIDE_DIR - 1 + i, ".txt");
-    return edit_path(cwd, path, 1);
-}
-
 /* These built-ins produce one line, small enough to fill a pipe before
    the first native reader starts. Leave status intact when displaying it. */
 static const char *builtin_line(const char *name, const char *arg)
@@ -289,7 +261,7 @@ enum ShellResult shell_dispatch(Job *job, int scripted)
         else
             return run_script(path, cwd);
     } else if (equal(line, "help"))
-        program_status = !help(arg);
+        program_status = !shell_help(arg);
     else if (equal(line, "desk")) {
         if (open_document) {
             program_status = 0;
@@ -305,7 +277,7 @@ enum ShellResult shell_dispatch(Job *job, int scripted)
         else if (!*arg || !path_for(arg, path))
             report("Usage: edit path");
         else
-            program_status = !edit_path(cwd, path, 0);
+            program_status = !edit_path(cwd, path);
     } else if (equal(line, "mem")) {
         memory(conventional);
         program_status = 0;

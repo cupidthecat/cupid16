@@ -1,11 +1,13 @@
 /** @file Browse native directories on the VGA desktop. */
 #include "desk.h"
+#include "input/mouse.h"
 
 static Entry items[16];
 static word types[16];
 static dword sizes[16];
 static word count;
 static word selected;
+static word last_click, click_tick;
 
 void box(word x, word y, word w, word h, word color)
 {
@@ -160,7 +162,7 @@ static int select_name(const char *name)
 }
 
 /* Start in the document's directory. Save As and F2 use this same folder. */
-int edit_path(char *cwd, char *path, int viewing)
+int edit_path(char *cwd, char *path)
 {
     char saved[LINE], *name = filename(path);
     Node node;
@@ -180,23 +182,49 @@ int edit_path(char *cwd, char *path, int viewing)
         goto done;
     }
     exists = select_name(name);
-    if (!exists && viewing) {
-        print("Guide not found. Type help for topics.\n");
-        goto done;
-    }
     if (exists && (types[selected] != FILE_NODE || !inode(items[selected].ino, &node))) {
         print("Cannot open file\n");
         goto done;
     }
     if (video(0x12) == 0x12) {
         draw_folder();
-        edit(path, name, exists ? &node : 0, viewing);
+        edit(path, name, exists ? &node : 0, 0);
         opened = 1;
     }
     video(3);
 done:
     copy(cwd, saved);
     return opened;
+}
+
+static word click_key(void)
+{
+    word item, now;
+    if (mouse_y < 26) {
+        last_click = 16;
+        if (mouse_x >= 512 && mouse_x < 608)
+            return F2;
+        if (mouse_x >= 224 && mouse_x < 288)
+            return F3;
+        if (mouse_x >= 328 && mouse_x < 424)
+            return F4;
+    }
+    if (mouse_x >= 53 && mouse_x < 587 && mouse_y >= 110) {
+        item = (mouse_y - 110) / 18;
+        if (item < count) {
+            now = mouse_ticks();
+            selected = item;
+            if (last_click == item && (word)(now - click_tick) <= 8) {
+                last_click = 16;
+                return 0x1c;
+            }
+            last_click = item;
+            click_tick = now;
+            return 0;
+        }
+    }
+    last_click = 16;
+    return 0;
 }
 
 int desktop(char *cwd)
@@ -209,6 +237,7 @@ int desktop(char *cwd)
     selected = 0;
     if (video(0x12) != 0x12)
         goto failed;
+    mouse_open();
     name[0] = 0;
     for (;;) {
         if (!scan(cwd))
@@ -217,11 +246,22 @@ int desktop(char *cwd)
             select_name(name);
             name[0] = 0;
         }
+        last_click = 16;
         draw_folder();
         for (;;) {
-            k = key() >> 8;
             old = selected;
+            if (key_ready()) {
+                k = key() >> 8;
+                last_click = 16;
+            } else if (mouse_press())
+                k = click_key();
+            else {
+                mouse_show();
+                sleep_tick();
+                continue;
+            }
             if (k == F2) {
+                mouse_close();
                 video(3);
                 return 1;
             }
@@ -230,10 +270,12 @@ int desktop(char *cwd)
             if (k == DOWN && selected + 1 < count)
                 ++selected;
             if (old != selected) {
+                mouse_hide();
                 row(old);
                 row(selected);
             }
             if (k == 0x0e) {
+                mouse_hide();
                 if (!path_for("..", path))
                     goto failed;
                 copy(cwd, path);
@@ -241,14 +283,17 @@ int desktop(char *cwd)
                 break;
             }
             if (k == F4) {
+                mouse_close();
                 if (prompt_name(name) && path_for(name, path)) {
                     edit(path, name, 0, 0);
                     copy(name, filename(path));
                 } else
                     name[0] = 0;
+                mouse_open();
                 break;
             }
             if ((k == 0x1c || k == F3) && count) {
+                mouse_hide();
                 if (types[selected] == DIR_NODE) {
                     if (!path_for(items[selected].name, path))
                         goto failed;
@@ -258,6 +303,7 @@ int desktop(char *cwd)
                     if (!inode(items[selected].ino, &source) ||
                         !path_for(items[selected].name, path))
                         goto failed;
+                    mouse_close();
                     if (k != F3 && program_name(items[selected].name)) {
                         video(3);
                         launch(&source, "", 0);
@@ -269,6 +315,7 @@ int desktop(char *cwd)
                             goto failed;
                     } else
                         edit(path, items[selected].name, &source, k != F3);
+                    mouse_open();
                     copy(name, filename(path));
                 }
                 break;
@@ -276,6 +323,7 @@ int desktop(char *cwd)
         }
     }
 failed:
+    mouse_close();
     video(3);
     return 0;
 }
