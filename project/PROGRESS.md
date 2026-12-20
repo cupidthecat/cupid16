@@ -1,5 +1,53 @@
 # Cupid16 progress
 
+## 2026-12-20 | Serial mouse, shell help and source layout
+
+Files shows an arrow when it receives input from a Microsoft serial mouse
+on COM1. Click a row to select it, or double-click to open it. Edit, New
+text and Terminal also take clicks. The interrupt handler queues up to
+31 received bytes. The renderer keeps the saved pixels in offscreen VGA
+memory and restores the background as the pointer moves.
+
+At the prompt, `help programming` and the other topics now open in text
+mode. Use Page Up, Page Down or Space and return with Esc. The pager
+reads the installed guide with one sector of buffering and works while
+the editor is paused or the hard disk is mounted read-only. Ctrl-C
+returns 130 and cancels the rest of the command line.
+
+- `boot/` contains the boot sectors, hard disk loader and startup code.
+- `kernel/` groups the desktop, drivers, filesystem, graphics, memory,
+  program loader, rescue shell and command shell.
+- `lib/` contains shared string, byte and text routines. `include/`
+  holds the interfaces used across subsystems.
+- `apps/` keeps commands, examples and the native runtime separate.
+- `tests/at/` runs the 86Box checks, `tests/qemu/` runs the QEMU
+  checks and `tests/fixtures/` holds the test programs.
+- `tools/` groups the image builders, instruction audit, Windows build
+  launcher and 86Box profile. `docs/guest/` contains the eight shipped
+  user guides.
+
+The Windows build of `af27888` produced these SHA-256 hashes.
+
+- `build/cupid16.img` `d7b32e726fd5cb59f4572d5bb3a510024fec783eab6af08a75ba0b42762b873f`
+- `build/rescue.img` `be4e848b9fea251faa5d705e154bbe96f3203cdaef96035c676a4827870464a1`
+
+The kernel is 30,312 bytes on disk with 17,688 bytes of zeroed data.
+The 286 instruction audit passed on the boot sectors, loader, kernel,
+rescue program, four native commands and heap test. The longest
+tracked file is `tests/qemu/boot.py` at 1,007 lines.
+All nine QEMU suites passed from a clean Windows source archive.
+
+On an AMI 286 at 12.5 MHz with 1 MiB in 86Box 6.0, moving the host
+mouse drew the guest arrow and the programming guide paged in text
+mode. The BIOS reported 639 KiB conventional and the heap returned to
+523,264 bytes in one block after assembling and running the example.
+The Windows QEMU serial test injected packets through COM1 and
+verified single and double clicks, edge clipping, restored pixels and
+the switch to the terminal. The native tests paged through all eight
+topics, including after Shift recovery boot and with a paused editor.
+The 86Box suite also passed cold launch from Files, read-only recovery,
+the 2 KiB heap case and binary redirection.
+
 ## 2026-12-20 | Conditional commands and Windows testing
 
 This work follows `2f15fb4`. In the terminal or a saved script,
