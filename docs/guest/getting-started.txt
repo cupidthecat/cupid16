@@ -1,0 +1,83 @@
+Getting started with Cupid16
+
+You need the Cupid16 hard disk image, cupid16.img. Keep
+rescue.img from the same build so you can repair or restore
+the hard disk later. If you already have both images, go
+straight to the emulator instructions. From the source
+checkout, make all creates both under build/ with the IA-16
+cross-toolchain, NASM and Python 3 installed.
+
+Start in 86Box
+
+1. Make a folder for the VM. Copy tools/86box/86box.cfg
+   and a writable copy of cupid16.img into it. Try edits
+   and updates on the VM copy.
+2. Open the folder in 86Box 6.0 with its ROM set. On
+   Windows, you can start from PowerShell. Replace these
+   paths with the emulator, VM folder and ROM folder.
+
+       & 'C:\86Box\86Box.exe' -P 'C:\VMs\Cupid16' `
+           -R 'C:\86Box\roms'
+
+   From a Linux terminal, use this form.
+
+       /path/to/86Box -P /path/to/vm -R /path/to/roms
+
+3. Press Enter at EXIT FOR BOOT if the AMI setup screen
+   appears. The XTIDE screen should find the disk. After
+   that, Cupid16 opens Files in your home folder.
+4. To keep the VM settings between boots, use VGA or EGA,
+   an AT keyboard, 1.44 MB drive A and both hard disks set
+   to Not Installed in the AMI setup screen. XTIDE detects
+   the hard disk itself. The supplied 86Box profile uses an
+   AMI 286 at 12.5 MHz, VGA and 1 MiB of RAM. It includes
+   a Microsoft Serial Mouse on COM1. Click inside the VM
+   to capture the mouse, then move it to show the arrow.
+
+If you use QEMU
+
+Make a working copy and boot that copy. If your images
+are under build, use these commands from PowerShell.
+
+    Copy-Item build/cupid16.img cupid16-work.img
+    $disk = 'file=cupid16-work.img,format=raw,if=ide'
+    $disk += ',cache=writethrough'
+    qemu-system-i386 -cpu 486 -m 1 -nic none -drive $disk
+
+From a Linux or WSL terminal, use these commands.
+
+    cp build/cupid16.img build/my-cupid16.img
+    disk='file=build/my-cupid16.img,format=raw,if=ide'
+    qemu-system-i386 -cpu 486 -m 1 -nic none \
+        -drive "$disk,cache=writethrough"
+
+Use the same working image on later boots to pick up your
+saved files. The QEMU preset uses a 486. Use 86Box for the
+286 experience and mouse support.
+
+Try it out
+
+1. In Files, select Welcome.txt and press Enter. Page Down
+   and Page Up move around a longer document. Esc closes
+   it.
+2. Press F4, name a file My note.txt and type a few lines.
+   Press Ctrl-S to save and Esc to close. It should appear
+   in your home folder.
+3. Press F2 to open the terminal. Try ls, then cat My
+   note.txt. Type desk to go back. Read cupid-sh.txt for
+   more commands to try.
+4. To see that your file persists, save and close the
+   editor. Open the terminal again and run reboot. Reopen
+   My note.txt after startup.
+
+See boot.txt if you land in a read-only shell or need to
+use the floppy.
+
+Make your first program
+
+Press F2 and type help programming. Page Down or Space
+turns a page in the text console. The instructions use
+hello.asm from /usr/src and the as command on your disk.
+Press Esc to return to the prompt and try the commands. If
+you have a working disk, keep it and use a fresh copy of
+the new image for this exercise.

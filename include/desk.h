@@ -2,6 +2,7 @@
 #ifndef CUPID_DESK_H
 #define CUPID_DESK_H
 #include "system.h"
+#include "keyboard.h"
 
 #define BLACK 0
 #define NAVY 1
@@ -11,13 +12,6 @@
 #define RED 12
 #define GOLD 14
 #define WHITE 15
-#define UP 0x48
-#define DOWN 0x50
-#define F2 0x3c
-#define F3 0x3d
-#define F4 0x3e
-#define PAGE_UP 0x49
-#define PAGE_DOWN 0x51
 
 word video(word mode);
 void span(word offset, word bytes, word height, word masks, word color);

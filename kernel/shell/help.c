@@ -1,6 +1,6 @@
 /** @file Read installed help topics in the 80-column text console. */
 #include "shell.h"
-#include "desk.h"
+#include "keyboard.h"
 
 #define GUIDE_DIR "/usr/share/doc/"
 #define PAGE_ROWS 20
