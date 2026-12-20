@@ -7,7 +7,7 @@ param(
     [int]$Jobs = 4,
     [string]$MsysDirectory = 'C:\msys64',
     [string]$Toolchain = (Join-Path $env:LOCALAPPDATA 'Cupid16-toolchain\prefix'),
-    [string]$Python = (Get-Command python.exe -CommandType Application).Source
+    [string]$Python = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,7 +24,7 @@ foreach ($file in @($make, (Join-Path $toolchainBin 'ia16-elf-gcc.exe'),
     }
 }
 
-$pythonApp = (Get-Command $Python -CommandType Application).Source
+$pythonApp = (Get-Command $Python -CommandType Application | Select-Object -First 1).Source
 $platform = & $pythonApp -c 'import sys; print(sys.platform)'
 if ($LASTEXITCODE -ne 0 -or $platform -ne 'win32') {
     throw 'Use -Python with a Windows Python executable.'
