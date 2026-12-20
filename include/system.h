@@ -44,7 +44,6 @@ typedef char check_layout[sizeof(Node) == 32 && sizeof(Entry) == 32 && sizeof(vo
 word geometry(word drive);
 int transfer(word dx, word cx, void *buf, word op);
 word key(void);
-word idle_key(void);
 void clear(void *dest, word count);
 word shifts(void);
 void putch(word ch);

@@ -34,6 +34,8 @@ Try these commands on a new disk. The last one should show 1 7 44.
     grep -F Cupid16 < copy | wc > counts
     cat counts
 
+Type cal for the current month, or cal 2 2028 for February 2028.
+
 At the prompt, type help programming to write and run your first program.
 Read in the text console with Page Up and Page Down, then press Esc to
 return to the prompt. Type help for other topics. You can also browse

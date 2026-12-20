@@ -1,9 +1,10 @@
 The Cupid16 terminal
 
 Press F2 in Files to reach the cupid-sh$ prompt. Type a
-command and press Enter. Use Backspace while typing, or
-Ctrl-C or Esc to cancel the line. Type desk to go back to
-Files.
+command and press Enter. Use Left, Right, Home and End to
+move within the line, or click where you want to type.
+Backspace and Delete remove a character. Ctrl-C or Esc
+cancels the line. Type desk to go back to Files.
 
     help [topic]             List commands or open a guide.
     pwd                      Show the current folder.
@@ -19,6 +20,7 @@ Files.
     sh path                  Run commands from a saved file.
     wc path                  Count lines, words and bytes.
     grep -F text < path      Find lines that contain text.
+    cal [year | month year]  Show a calendar.
     as source.asm new.c16    Assemble a new program.
     as -f src.asm old.c16    Rebuild an existing program.
     ./new.c16                Run a program in this folder.
@@ -55,6 +57,18 @@ Page Down or Space for the next page, Page Up for the
 previous page and Esc to return to the prompt. Help also
 works while the editor is paused or from a read-only
 hard disk with the guides installed.
+
+Looking up dates
+
+    cal                      Show this month.
+    cal 2 2028               Show February 2028.
+    cal 2028 > year.txt      Save all twelve months.
+
+Use month numbers 1 through 12 and years 1 through 9999.
+Weeks start on Sunday. cal uses Gregorian leap-year rules
+for all years. It reads the VM's real-time clock when you
+leave out the date. If the clock is unavailable, enter
+the month and year yourself. cal does not set the clock.
 
 Using files for input and output
 

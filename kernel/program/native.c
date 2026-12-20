@@ -1,6 +1,7 @@
 /** @file Run a foreground job with a locked segment and file table per program. */
 #include "heap.h"
 #include "native.h"
+#include "pointer.h"
 
 #define OWNER 2
 #define HANDLES 8
@@ -492,7 +493,9 @@ static const char *run(Redirect *io, const char *line)
             connect(1, redirected ? &sink : &terminal);
         connect(2, &terminal);
     }
+    mouse_close();
     schedule();
+    mouse_open();
     if (!redirected)
         return 0;
     error = finish_output(!program_status && !output_error);

@@ -1,5 +1,6 @@
 /** @file Mount the startup disk and run the console or desktop. */
 #include "heap.h"
+#include "pointer.h"
 #include "shell/shell.h"
 
 static char cwd[LINE] = "/";
@@ -283,8 +284,11 @@ enum ShellResult shell_dispatch(Job *job, int scripted)
     else if (equal(line, "reboot")) {
         if (open_document)
             report("Close the document first. Type desk to return.");
-        else
+        else {
+            mouse_close();
             reboot();
+            mouse_open();
+        }
     } else if (equal(line, "ls") || equal(line, "cd") || equal(line, "cat")) {
         if (!*arg && equal(line, "cd"))
             arg = "/home/me";
@@ -360,6 +364,7 @@ void main16(word drive, word start, word count, word kb)
     } else
         copy(cwd, "/home/me");
     memory(conventional);
+    mouse_open();
     if (!recovery)
         startup();
     for (;;) {

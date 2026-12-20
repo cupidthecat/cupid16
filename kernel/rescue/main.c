@@ -1,5 +1,6 @@
 /** @file Offline disk checks from a standalone floppy. */
 #include "heap.h"
+#include "pointer.h"
 
 static int mounted;
 static word conventional;
@@ -100,9 +101,11 @@ static void command(char *line)
         memory(conventional);
     else if (equal(line, "mount"))
         mount_hard_disk();
-    else if (equal(line, "reboot"))
+    else if (equal(line, "reboot")) {
+        mouse_close();
         reboot();
-    else if (equal(line, "fsck") || equal(line, "repair") || equal(line, "restore") ||
+        mouse_open();
+    } else if (equal(line, "fsck") || equal(line, "repair") || equal(line, "restore") ||
              equal(line, "install") || equal(line, "rollback")) {
         if (!mounted)
             print("Hard disk not mounted\n");
@@ -141,6 +144,7 @@ void main16(word drive, word start, word count, word kb)
     print("Cupid16 rescue\n");
     memory(conventional);
     mount_hard_disk();
+    mouse_open();
     for (;;) {
         print("rescue$ ");
         if (readline(line))

@@ -35,6 +35,9 @@ readonly=on
   the IDE disk missing. Use mount to retry detection if the
   hard disk is unavailable. Use full paths, such as ls
   /home/me or cat /home/me/Welcome.txt.
+  Use Left, Right, Home and End to edit a command before
+  you run it. With a COM1 serial mouse, click the line to
+  place the caret.
 
 Check and repair a disk
 

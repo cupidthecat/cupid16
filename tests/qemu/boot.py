@@ -104,7 +104,7 @@ class Guest:
 
 
 @contextmanager
-def boot(disk, fail_write=None, stop_on_error=False, floppy=None, ram=1, serial="none"):
+def boot(disk, fail_write=None, stop_on_error=False, floppy=None, ram=1, serial="none", rtc=None):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         if sys.platform == "win32":
@@ -136,6 +136,8 @@ def boot(disk, fail_write=None, stop_on_error=False, floppy=None, ram=1, serial=
             args += ["-drive", f"file={disk},format=raw,if=ide,cache=writethrough,werror={errors}"]
         if floppy:
             args += ["-drive", f"file={floppy},format=raw,if=floppy,readonly=on"]
+        if rtc:
+            args += ["-rtc", "base=" + rtc]
         with subprocess.Popen(args, cwd=path) as process:
             try:
                 vm = Guest(process, path, address)

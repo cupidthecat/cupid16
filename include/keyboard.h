@@ -8,4 +8,9 @@
 #define F4 0x3e
 #define PAGE_UP 0x49
 #define PAGE_DOWN 0x51
+#define LEFT 0x4b
+#define RIGHT 0x4d
+#define HOME 0x47
+#define END 0x4f
+#define DEL 0x53
 #endif

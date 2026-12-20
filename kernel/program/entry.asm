@@ -8,7 +8,7 @@ user_cs resw 1
 old_timer resd 1
 
 section .text align=1
-global enter_program, timer_start, timer_stop, break_pending, key_ready, sleep_tick
+global enter_program, timer_start, timer_stop, break_pending
 
 %define timer_vector (8 * 4)
 
@@ -209,20 +209,4 @@ break_pending:
 .done:
     sti
     pop ds
-    ret
-
-; key_ready() returns a boolean in AX. Only the BIOS interrupt uses stack.
-key_ready:
-    mov ah,1
-    int 0x16
-    mov ax,0
-    jz .none
-    inc ax
-.none:
-    ret
-
-; sleep_tick() needs no locals. A keyboard interrupt can wake us early.
-sleep_tick:
-    sti
-    hlt
     ret

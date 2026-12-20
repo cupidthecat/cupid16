@@ -1,14 +1,14 @@
-/** @file Keyboard text viewer and editor for Files. */
+/** @file Text viewer and editor for Files. */
 #include "desk.h"
 #include "document.h"
+#include "pointer.h"
 
 #define ROWS 17
 #define WIDTH 60
-#define LEFT 0x4b
-#define RIGHT 0x4d
-#define HOME 0x47
-#define END 0x4f
-#define DEL 0x53
+#define TEXT_X 80
+#define TEXT_Y 110
+#define ROW_HEIGHT 16
+#define COLUMN_WIDTH 8
 #define CTRL_HOME 0x77
 #define CTRL_END 0x75
 
@@ -115,6 +115,20 @@ static dword at_column(dword start, word column)
     return start + column < end ? start + column : end;
 }
 
+static void place_caret(void)
+{
+    dword pos = top;
+    word row;
+    if (mouse_x < TEXT_X - 1 || mouse_x >= 569 || mouse_y < TEXT_Y ||
+        mouse_y >= TEXT_Y + ROWS * ROW_HEIGHT)
+        return;
+    row = (mouse_y - TEXT_Y) / ROW_HEIGHT;
+    while (row-- && pos <= length)
+        pos = following(row_end(pos));
+    cursor = pos <= length ? at_column(pos, (mouse_x - (TEXT_X - 1)) / COLUMN_WIDTH)
+                           : length;
+}
+
 static void vertical(int down, word rows)
 {
     dword start = back_rows(cursor, 0), next;
@@ -146,7 +160,7 @@ static void window(void)
 /* Only repaint rows whose text or caret changed. */
 static void paint(word row, dword start, dword end, word mark)
 {
-    word x, y = 110 + 16 * row;
+    word x, y = TEXT_Y + ROW_HEIGHT * row;
     int changed = mark != caret[row];
     for (x = 0; x < WIDTH; ++x) {
         int ch = start + x < end ? get(start + x) : ' ';
@@ -160,12 +174,12 @@ static void paint(word row, dword start, dword end, word mark)
     if (!changed)
         return;
     caret[row] = mark;
-    box(79, y, 490, 16, WHITE);
+    box(TEXT_X - 1, y, 490, ROW_HEIGHT, WHITE);
     for (x = 0; x < WIDTH; ++x)
         if (screen[row][x] != ' ')
-            glyph(y * 80 + 10 + x, screen[row][x], BLACK);
+            glyph(y * 80 + TEXT_X / COLUMN_WIDTH + x, screen[row][x], BLACK);
     if (mark <= WIDTH)
-        box(79 + mark * 8, y, 2, 16, NAVY);
+        box(TEXT_X - 1 + mark * COLUMN_WIDTH, y, 2, ROW_HEIGHT, NAVY);
 }
 
 static void display(int viewing)
@@ -283,7 +297,7 @@ void edit(char *path, const char *name, const Node *source, int viewing)
         trace(filename);
         trace("\n");
         previous = cursor;
-        raw = pending ? idle_key() : key();
+        raw = mouse_wait_vga(pending ? 36 : 0);
         if (!raw && pending) {
             pending = 0;
             status = checkpoint(path, fresh);
@@ -315,7 +329,10 @@ void edit(char *path, const char *name, const Node *source, int viewing)
         }
         if (read_error && !closing)
             continue;
-        if (scan == F2) {
+        if (raw == POINTER_CLICK) {
+            if (!viewing)
+                place_caret();
+        } else if (scan == F2) {
             if (pending) {
                 status = checkpoint(path, fresh);
                 pending = 0;

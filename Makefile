@@ -6,15 +6,17 @@ CFLAGS = -march=i286 -mcmodel=tiny -Os -std=c89 -pedantic-errors -ffreestanding 
 B = build
 HEADERS = $(wildcard include/*.h)
 COMMON = $(addprefix $(B)/,lib/bytes.o kernel/drivers/bios.o lib/text.o kernel/filesystem/fs.o)
+POINTER = $(addprefix $(B)/,kernel/drivers/keyboard.o kernel/drivers/mouse.o kernel/drivers/pointer.o \
+          kernel/drivers/serial_mouse.o kernel/shell/text_cells.o kernel/shell/text_pointer.o)
 KERNEL = $(addprefix $(B)/,boot/start.o kernel/main.o kernel/shell/parse.o kernel/shell/variables.o kernel/shell/script.o \
          kernel/shell/help.o kernel/program/native.o kernel/program/entry.o kernel/shell/console.o \
          kernel/desktop/document.o kernel/desktop/editor.o kernel/memory/heap.o \
-         lib/strings.o kernel/drivers/keyboard.o kernel/memory/memory.o kernel/desktop/text.o \
+         lib/strings.o kernel/memory/memory.o kernel/desktop/text.o \
          kernel/shell/text_console.o kernel/filesystem/save.o kernel/filesystem/output.o \
-         kernel/desktop/desk.o kernel/graphics/pointer.o kernel/drivers/mouse.o \
-         kernel/drivers/serial_mouse.o kernel/graphics/vga.o) $(COMMON)
+         kernel/desktop/desk.o kernel/graphics/pointer.o kernel/graphics/cursor.o \
+         kernel/graphics/vga.o) $(POINTER) $(COMMON)
 IMAGE = $(B)/cupid16.img
-PROGRAMS = $(B)/wc.c16 $(B)/cat.c16 $(B)/grep.c16 $(B)/as.c16
+PROGRAMS = $(B)/wc.c16 $(B)/cat.c16 $(B)/grep.c16 $(B)/as.c16 $(B)/cal.c16
 .PHONY: all run test check
 all: $(IMAGE) $(B)/rescue.img check
 
@@ -37,8 +39,7 @@ $(B)/%.o: %.c $(HEADERS)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(B)/kernel/main.o $(B)/kernel/shell/parse.o $(B)/kernel/shell/variables.o $(B)/kernel/shell/script.o $(B)/kernel/shell/help.o: kernel/shell/shell.h
-$(B)/kernel/desktop/desk.o $(B)/kernel/graphics/pointer.o: kernel/graphics/pointer.h
-$(B)/kernel/graphics/pointer.o $(B)/kernel/drivers/mouse.o: kernel/drivers/mouse.h
+$(B)/kernel/drivers/pointer.o $(B)/kernel/drivers/mouse.o: kernel/drivers/mouse.h
 
 $(B)/loader.elf: $(B)/boot/stage.o $(B)/boot/loader.o $(COMMON) boot/real.ld
 	$(LD) -m elf_i386 -T boot/real.ld --defsym=limit=0x5000 -o $@ $(filter %.o,$^)
@@ -52,7 +53,7 @@ $(B)/kernel/filesystem/offline.o: kernel/filesystem/save.c $(HEADERS)
 
 $(B)/rescue.elf: $(addprefix $(B)/,boot/start.o kernel/rescue/main.o kernel/shell/console.o \
                  kernel/filesystem/offline.o kernel/memory/heap.o lib/strings.o \
-                 kernel/memory/memory.o kernel/shell/text_console.o) $(COMMON) boot/real.ld
+                 kernel/memory/memory.o kernel/shell/text_console.o) $(POINTER) $(COMMON) boot/real.ld
 	$(LD) --gc-sections -m elf_i386 -T boot/real.ld --defsym=limit=0xe000 -o $@ $(filter %.o,$^)
 
 $(B)/rescue-boot.bin: boot/rescue.asm | $(B)
@@ -78,6 +79,9 @@ $(B)/as.o: apps/commands/as.c include/native.h | $(B)
 
 $(B)/as.elf: $(B)/app-start.o $(B)/as.o apps/runtime/native.ld
 	$(LD) -m elf_i386 -T apps/runtime/native.ld -o $@ $(filter %.o,$^)
+
+$(B)/cal.elf: $(B)/apps/commands/cal.o $(B)/apps/runtime/rtc.o apps/runtime/native.ld
+	$(LD) -m elf_i386 -T apps/runtime/native.ld --defsym=stack_size=1024 -o $@ $(filter %.o,$^)
 
 $(B)/wc.elf $(B)/cat.elf $(B)/grep.elf: $(B)/%.elf: $(B)/%.o apps/runtime/native.ld
 	$(LD) -m elf_i386 -T apps/runtime/native.ld --defsym=stack_size=1024 -o $@ $(filter %.o,$^)
@@ -113,6 +117,7 @@ test: all $(B)/heap-test.bin
 	$(PYTHON) tests/qemu/pipe.py
 	$(PYTHON) tests/qemu/grep.py
 	$(PYTHON) tests/qemu/script.py
+	$(PYTHON) tests/qemu/cal.py
 
 run: all
 	test -e $(B)/work.img || cp $(IMAGE) $(B)/work.img
