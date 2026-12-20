@@ -1,9 +1,32 @@
 Cupid16
 
-Cupid16 is a 16-bit operating system for an emulated 286 PC. It opens
-in Files, where you can use the keyboard or a COM1 serial mouse to
-browse folders. Press F2 or click Terminal for a command prompt.
-The VM runs with 1 MiB of installed RAM.
+Cupid16 is a personal operating system for an emulated 80286 PC with
+1 MiB of installed RAM. It starts on a desktop with your home folder
+open. The idea is to have one place to write, work with files and make
+programs, with the terminal close at hand.
+
+PC/GEOS is the model for the desktop. Its shared controls and use of
+disk-backed documents show how much a small machine can do. MS-DOS
+guides the work on the PC and the planned DOS program support. Unix
+informs the directory tree, and Bash informs the shell and its scripts.
+Cupid16 is written in C89 and 16-bit x86 assembly and boots on its own.
+
+The 286 and the memory budget shape how it works. The editor keeps
+unchanged text on disk so you can work on a file larger than a 64 KiB
+segment. You can pause an edit, use the terminal and return to the
+same draft. If the VM resets, you can reopen the draft at its last
+completed checkpoint.
+
+Today you can browse and edit files, pipe commands together and write,
+assemble and run small programs inside Cupid16. The longer-term plan
+includes desktop office apps and a full-screen DOS session that returns
+you to your work when you exit. The aim for the development tools is to
+build Cupid16 itself and write a bootable disk from inside the guest.
+
+Try Cupid16
+
+In Files, browse with the keyboard or a COM1 serial mouse. Press F2
+or click Terminal for a command prompt.
 
 Try these commands on a new disk. The last one should show 1 7 44.
 
