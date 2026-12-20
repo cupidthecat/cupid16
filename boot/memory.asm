@@ -1,6 +1,26 @@
 ; @file Kernel memory, document and keyboard helpers for the 286.
 cpu 286
 bits 16
+section .text.copy align=1
+global copy
+
+; copy(dest, src). Both strings fit in DS. Include the terminating zero.
+; Caller pops the arguments. Save SI (two bytes). Clobber AX, BX and flags.
+copy:
+    mov bx,sp
+    push si
+    mov si,[bx+4]
+    mov bx,[bx+2]
+    cld
+.next:
+    lodsb
+    mov [bx],al
+    inc bx
+    test al,al
+    jnz .next
+    pop si
+    ret
+
 section .text align=1
 global segment_copy, data_segment, clear, idle_key
 

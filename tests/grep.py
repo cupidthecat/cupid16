@@ -14,7 +14,8 @@ def input_text():
 
 
 def match(pattern, text):
-    return subprocess.run(["grep", "-aF", "--", pattern], input=text,
+    # Keep CR bytes on Windows, where GNU grep defaults to text mode.
+    return subprocess.run(["grep", "-aFU", "--", pattern], input=text,
                           capture_output=True, check=True).stdout
 
 

@@ -1,5 +1,56 @@
 # Cupid16 progress
 
+## 2026-12-20 | Conditional commands and Windows testing
+
+This work follows `2f15fb4`. In the terminal or a saved script,
+try `as /usr/src/hello.asm hello.c16 && ./hello.c16`. The shell
+checks the complete line before it runs anything. It runs a
+following command with `&&` after success, `||` after failure,
+or a semicolon after either result. Ctrl-C stops the whole list.
+The parser and script reader now live under `kernel/shell`.
+
+- `build/cupid16.img` `6699356c027dcd35da52688cb4d1a2fe1a8e39be0e4635f8b9159e1d792d9126`
+- `build/rescue.img` `2b81a78bf92749dc0090965b217667c52130a92a14136294ea60af5ac72251a6`
+
+Windows NASM, IA-16 binutils 2.39, GNU Make and native Python
+produced these images from the Linux-built C objects. The bytes
+matched a reference build. Windows QEMU 9.2 uses a loopback QMP
+connection for the tests. For GNU grep comparisons on Windows,
+binary mode preserves the CR bytes in the test file.
+
+The Windows-hosted GCC bootstrap is in progress. The PowerShell
+launcher uses the compiler under `%LOCALAPPDATA%\Cupid16-toolchain\prefix`
+and GNU Make from MSYS2. The QEMU tests use native Windows Python.
+
+```powershell
+.\tools\windows\build.ps1 -Target test
+```
+
+```sh
+python3 tests/at_script.py /path/to/86Box /path/to/roms
+```
+
+- All QEMU suites passed on Windows, including the unchanged Bash
+  command list, Ctrl-C, scripted build and disk fault injection.
+- The 1 MiB AMI 286 in 86Box 6.0 at 12.5 MHz ran the valid build
+  branch, skipped it after a rejected rebuild, and ran the previous
+  program again. The BIOS reported 639 KiB conventional with
+  523,264 free heap bytes and a 523,264-byte largest block when
+  done. With the BIOS cap at 130 KiB, a 68,133-byte script wrote
+  its pipeline counts and the conditional result with a 2 KiB heap.
+- The 286 instruction checks passed. The kernel occupies 28,304
+  bytes on disk and uses another 17,628 bytes of zeroed data. The
+  list evaluator uses a 156-byte local stack frame and has no
+  additional heap allocations.
+- A benchmark copied a 127-byte string and its NUL 16,384 times
+  per trial. On the same AMI 286 configuration, the C loop took
+  152 BIOS ticks in both trials. The assembly loop took 94 in
+  both. The new routine is 20 bytes against 25 for compiler output
+  and saves a stack word. The linked kernel shrank by four bytes.
+
+The shell's 127-byte physical line limit still applies. Next, add
+bounded variable expansion and use it in a guest build script.
+
 ## 2026-12-20 | Saved shell commands
 
 This work follows `f2ecce2`. The images have these SHA-256 hashes.

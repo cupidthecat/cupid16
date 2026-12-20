@@ -122,11 +122,8 @@ void launch(const Node *node, const char *args, Redirect *io);
 extern word program_status;
 int break_pending(void);
 int job_interrupted(void);
-enum ShellResult { SHELL_CONTINUE, SHELL_SYNTAX, SHELL_EXIT };
-enum ShellResult shell_command(char *line, int scripted);
-word run_script(const char *path, char *cwd);
 int desktop(char *cwd);
-void edit_path(char *cwd, char *path, int viewing);
+int edit_path(char *cwd, char *path, int viewing);
 void document_shell(const char *path);
 void main16(word drive, word start, word count, word kb);
 

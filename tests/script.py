@@ -14,7 +14,7 @@ def long_script():
     lines, tail = divmod((510 - len(prefix)) % 512, 64)
     prefix += (b"#" * 62 + b"\r\n") * lines + b"#" * (tail - 2) + b"\r\n"
     assert len(prefix) > 65536 and len(prefix) % 512 == 510
-    return prefix + b"echo a | wc >counts"
+    return prefix + b"echo a | wc >counts && echo done >ready"
 
 
 def bash_match(folder, disk):
@@ -55,7 +55,7 @@ def errors(disk):
     bad = {
         "expand": b"echo '$name' >keep\necho \"$name\" >keep\necho skipped >keep\n",
         "control": b"# comment\ncd /tmp\nif echo yes\necho skipped >keep\n",
-        "operator": b"echo no && echo skipped >keep\n",
+        "operator": b"echo no &&& echo skipped >keep\n",
         "nested": b"sh expand\n",
         "overlong": b"#" * 128 + b"\n",
         "binary": b"echo partial >keep\0hidden\n",
@@ -109,6 +109,7 @@ def limits(folder, disk):
         status(vm, 0)
         assert b"2048 bytes free, 2048 largest block" in vm.command("mem")
         assert contents(disk.read_bytes(), "home/me/counts") == b"1 1 2\n"
+        assert contents(disk.read_bytes(), "home/me/ready") == b"done\n"
         vm.command("reboot", hold_shift=True)
         vm.press("shift", False)
         assert b"Welcome to Cupid16" in vm.command("sh /home/me/inspect")
@@ -151,6 +152,71 @@ def paused_editor(disk):
     print("A build script preserved the paused editor's file, draft and cursor.")
 
 
+def command_lists(folder, disk):
+    script = (b"echo a | wc >counts && echo first >log\n"
+              b"grep -F absent <story && echo wrong >skipped || echo recovered >>log\n"
+              b"echo present || echo wrong >skipped && echo left-to-right >>log\n"
+              b"echo 'a && b || c; d | e' >literal;# comment\n"
+              b"cd ../../tmp && echo relative >saved;\n"
+              b"exit 23; echo wrong >skipped\n")
+    story = b"one line\n"
+    home, tmp = folder / "list-host/home/me", folder / "list-host/tmp"
+    home.mkdir(parents=True)
+    tmp.mkdir()
+    (home / "list.sh").write_bytes(script)
+    (home / "story").write_bytes(story)
+    bash = subprocess.run(["bash", "--noprofile", "--norc", "-o", "pipefail", "list.sh"],
+                          cwd=home, capture_output=True, check=False)
+    assert bash.returncode == 23 and not bash.stderr
+    disk.write_bytes(make_image({"list.sh": script, "story": story, "keep": b"original\n",
+                                 "exit130.c16": executable(b"\xb8\x82\x00\xcb"),
+                                 "bad.sh": b"echo no >keep || echo oops && | wc\n"}))
+    with boot(disk) as vm:
+        vm.terminal()
+        assert b"\npresent\n" in vm.command("sh list.sh")
+        status(vm, bash.returncode)
+        assert b"\n/home/me\n" in vm.command("pwd")
+        for line in ("echo no >keep &&", "echo no >keep ||| wc", "echo no >keep;; echo no",
+                     "echo no >keep & echo no", "echo no >keep; echo no >"):
+            assert b"Invalid redirection or unsupported syntax" in vm.command(line)
+            status(vm, 1)
+        assert b"/home/me/bad.sh:1:" in vm.command("sh bad.sh")
+        status(vm, 2)
+        assert b"\nordinary exit\n" in vm.command("./exit130.c16 || echo ordinary exit")
+        status(vm, 0)
+        vm.command("grep -F absent <story | wc >keep || echo fallback >failure")
+        status(vm, 0)
+        assert b"Path not found" in vm.command("cat skipped")
+        assert b"Path not found" in vm.command("cat /tmp/skipped")
+        assert b"clean" in vm.command("fsck")
+    raw = disk.read_bytes()
+    assert contents(raw, "home/me/counts") == b"1 1 2\n"
+    assert (home / "counts").read_bytes().split() == [b"1", b"1", b"2"]
+    for name in ("log", "literal"):
+        assert contents(raw, "home/me/" + name) == (home / name).read_bytes()
+    assert contents(raw, "tmp/saved") == (tmp / "saved").read_bytes()
+    assert contents(raw, "home/me/keep") == b"original\n"
+    assert contents(raw, "home/me/failure") == b"fallback\n"
+    print("Command lists agreed with Bash. Syntax errors and skipped branches caused no writes.")
+
+
+def cancelled_lists(folder, disk):
+    raw = make_image({"probe": probe(folder), "keep": b"original\n",
+                      "spin.sh": b"./probe spin | ./probe ready || echo no >keep\necho no >keep\n"})
+    disk.write_bytes(raw)
+    with boot(disk) as vm:
+        vm.terminal()
+        for line in ("./probe spin | ./probe ready || echo no >keep; echo no >keep",
+                     "sh spin.sh || echo no >keep"):
+            vm.command(line, marker=b"Second task awake\r\n")
+            vm.ctrl("c")
+            assert b"^C\n" in vm.wait()
+            status(vm, 130)
+            assert FREE in vm.command("mem")
+    assert disk.read_bytes() == raw
+    print("Ctrl-C stopped the entire list, including a fallback after a script invocation.")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as dirname:
         folder = Path(dirname)
@@ -159,3 +225,5 @@ if __name__ == "__main__":
         errors(disk)
         limits(folder, disk)
         paused_editor(disk)
+        command_lists(folder, disk)
+        cancelled_lists(folder, disk)

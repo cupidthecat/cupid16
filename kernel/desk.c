@@ -160,14 +160,14 @@ static int select_name(const char *name)
 }
 
 /* Start in the document's directory. Save As and F2 use this same folder. */
-void edit_path(char *cwd, char *path, int viewing)
+int edit_path(char *cwd, char *path, int viewing)
 {
     char saved[LINE], *name = filename(path);
     Node node;
-    int exists;
+    int exists, opened = 0;
     if (name == path + 1) {
         print("Choose a file inside a folder\n");
-        return;
+        return 0;
     }
     copy(saved, cwd);
     name[-1] = 0;
@@ -191,10 +191,12 @@ void edit_path(char *cwd, char *path, int viewing)
     if (video(0x12) == 0x12) {
         draw_folder();
         edit(path, name, exists ? &node : 0, viewing);
+        opened = 1;
     }
     video(3);
 done:
     copy(cwd, saved);
+    return opened;
 }
 
 int desktop(char *cwd)

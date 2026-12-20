@@ -1,17 +1,12 @@
 /** @file Mount the startup disk and run the console or desktop. */
 #include "heap.h"
+#include "shell/shell.h"
 
 static char cwd[LINE] = "/";
 static word conventional;
 static int recovery;
 static const char *open_document;
 static int resume;
-
-void copy(char *dst, const char *src)
-{
-    while ((*dst++ = *src++) != 0)
-        ;
-}
 
 int path_for(const char *arg, char *out)
 {
@@ -87,71 +82,6 @@ static const char *copy_file(char *arg)
     return store(path, &input);
 }
 
-/* Each program gets one argument string. A redirect takes the text up to
-   the next unquoted operator, so existing paths with spaces still work. */
-static word parse(char *line, Redirect *io, char **commands)
-{
-    char *path = 0, *p = line;
-    char op;
-    word count = 0;
-    *io->input = *io->output = 0;
-    io->append = 0;
-    do {
-        char quote = 0, *start, *end, *dest;
-        while (*p == ' ')
-            ++p;
-        if (!path)
-            commands[count++] = p;
-        start = end = dest = p;
-        while (*p) {
-            char c = *p;
-            if (quote) {
-                if (c == quote)
-                    quote = 0;
-                else
-                    *dest++ = c;
-            } else if (c == '<' || c == '>') {
-                if (p > start && p[-1] >= '0' && p[-1] <= '9' &&
-                    (p == start + 1 || p[-2] == ' '))
-                    return 0;
-                break;
-            } else if (c == '|')
-                break;
-            else if (c == '&' || c == ';')
-                return 0;
-            else if (c == '"' || c == '\'')
-                quote = c;
-            else
-                *dest++ = c;
-            if (quote || c != ' ')
-                end = dest;
-            ++p;
-        }
-        op = *p;
-        if (op)
-            ++p;
-        *end = 0;
-        if (quote || !*start || (path && !path_for(start, path)))
-            return 0;
-        if (op == '|') {
-            if (*io->output || count == STAGES)
-                return 0;
-            path = 0;
-        } else if (op) {
-            if (op == '<' && count > 1)
-                return 0;
-            path = op == '<' ? io->input : io->output;
-            if (*path)
-                return 0;
-            if (op == '>' && *p == '>') {
-                ++p;
-                io->append = 1;
-            }
-        }
-    } while (op);
-    return count;
-}
-
 static const char *write_line(const char *text, Redirect *io)
 {
     word n = 0;
@@ -171,16 +101,19 @@ static const char *write_line(const char *text, Redirect *io)
     return finish_output(1);
 }
 
-static void open_desk(void)
+static int open_desk(void)
 {
     if (recovery)
         print("Desktop disabled in recovery\n");
-    else if (!desktop(cwd)) {
+    else if (desktop(cwd)) {
+        print("Type desk to return to Files.\n");
+        return 1;
+    } else {
         writable_mount(1);
         recovery = 1;
         print("Cannot start desktop. Recovery (read-only)\n");
-    } else
-        print("Type desk to return to Files.\n");
+    }
+    return 0;
 }
 
 static void startup(void)
@@ -227,7 +160,7 @@ static int find_program(const char *name, char *path, Node *node)
 
 #define GUIDE_DIR "/usr/share/doc/"
 
-static void help(const char *topic)
+static int help(const char *topic)
 {
     char path[LINE];
     word i;
@@ -236,32 +169,21 @@ static void help(const char *topic)
               "Use ls /bin and ls /usr/bin to find programs.\n"
               "Try help programming. Other guides include\n"
               "getting-started cupid-desk cupid-sh cupid-fs memory boot native\n");
-        return;
+        return 1;
     }
     if (recovery || open_document) {
         print("Close the document or leave recovery to open a guide.\n");
-        return;
+        return 0;
     }
     for (i = 0; topic[i]; ++i)
         if (i >= NAME_SIZE - 5 || topic[i] == '/') {
             print("Type help for topics.\n");
-            return;
+            return 0;
         }
     copy(path, GUIDE_DIR);
     copy(path + sizeof GUIDE_DIR - 1, topic);
     copy(path + sizeof GUIDE_DIR - 1 + i, ".txt");
-    edit_path(cwd, path, 1);
-}
-
-static char *arguments(char *name)
-{
-    while (*name && *name != ' ')
-        ++name;
-    if (*name)
-        *name++ = 0;
-    while (*name == ' ')
-        ++name;
-    return name;
+    return edit_path(cwd, path, 1);
 }
 
 /* These built-ins produce one line, small enough to fill a pipe before
@@ -284,7 +206,12 @@ static const char *builtin_line(const char *name, const char *arg)
     return p;
 }
 
-static void pipe_commands(char **commands, char **args, word count, Redirect *io)
+static enum ShellResult native_result(void)
+{
+    return job_interrupted() ? SHELL_CANCELLED : SHELL_CONTINUE;
+}
+
+static enum ShellResult pipe_commands(char **commands, char **args, word count, Redirect *io)
 {
     Stage stages[STAGES];
     char path[LINE];
@@ -292,38 +219,19 @@ static void pipe_commands(char **commands, char **args, word count, Redirect *io
     word i, n = 0;
     if (recovery) {
         report("Programs disabled in recovery");
-        return;
+        return SHELL_CONTINUE;
     }
     for (i = 0; i < count; ++i) {
         if (!i && !*io->input && (text = builtin_line(commands[i], args[i])) != 0)
             continue;
         if (!find_program(commands[i], path, &stages[n].node)) {
             report("Unknown program in pipeline");
-            return;
+            return SHELL_CONTINUE;
         }
         stages[n++].args = args[i];
     }
     pipeline(stages, n, io, text);
-}
-
-/* These commands require shell state or act on the interactive session. */
-static int script_command_allowed(const char *name)
-{
-    static const char *const unsupported[] = {
-        "if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "until",
-        "case", "esac", "function", "select", "time", "coproc", "!", "set", "export", "unset",
-        "readonly", "trap", "eval", "exec", "source", ".", "local", "declare", "typeset", "shift",
-        "return", "break", "continue", "sh", "bash", "/bin/sh", "/bin/bash", "desk", "help", "edit",
-        "reboot"
-    };
-    word i;
-    for (i = 0; i < sizeof unsupported / sizeof unsupported[0]; ++i)
-        if (equal(name, unsupported[i]))
-            return 0;
-    for (; *name && *name != '/'; ++name)
-        if (*name == '=')
-            return 0;
-    return 1;
+    return native_result();
 }
 
 static enum ShellResult script_exit(const char *arg)
@@ -342,71 +250,62 @@ static enum ShellResult script_exit(const char *arg)
     return SHELL_EXIT;
 }
 
-enum ShellResult shell_command(char *line, int scripted)
+enum ShellResult shell_dispatch(Job *job, int scripted)
 {
-    char path[LINE], *arg;
+    char path[LINE], *line = job->commands[0], *arg = job->args[0];
     Node node;
     Redirect io;
-    char *commands[STAGES], *args[STAGES];
     const char *text;
-    word count, i;
-    int redirected;
-    while (*line == ' ')
-        ++line;
-    if (!*line)
+    *io.input = *io.output = 0;
+    io.append = job->append;
+    if ((job->input && !path_for(job->input, io.input)) ||
+        (job->output && !path_for(job->output, io.output))) {
+        report("Invalid redirection path");
         return SHELL_CONTINUE;
-    count = parse(line, &io, commands);
-    if (!count)
-        return SHELL_SYNTAX;
-    redirected = *io.input || *io.output;
-    for (i = 0; i < count; ++i) {
-        args[i] = arguments(commands[i]);
-        if (scripted && !script_command_allowed(commands[i]))
-            return SHELL_SYNTAX;
-        if (scripted && equal(commands[i], "exit"))
-            return count == 1 && !redirected ? script_exit(args[i]) : SHELL_SYNTAX;
     }
+    if (scripted && equal(line, "exit"))
+        return script_exit(arg);
     if (*io.output && editing(io.output)) {
         report(busy);
         return SHELL_CONTINUE;
     }
-    if (count > 1) {
-        pipe_commands(commands, args, count, &io);
-        return SHELL_CONTINUE;
-    }
-    arg = args[0];
+    if (job->count > 1)
+        return pipe_commands(job->commands, job->args, job->count, &io);
     if (!*io.input && (text = builtin_line(line, arg)) != 0) {
         const char *error = write_line(text, &io);
         if (error || !equal(line, "status"))
             report(error);
-    } else if (redirected || (equal(line, "cat") && (!*arg || equal(arg, "-")))) {
+    } else if (*io.input || *io.output || (equal(line, "cat") && (!*arg || equal(arg, "-")))) {
         if (recovery)
             report("Programs disabled in recovery");
-        else if (find_program(line, path, &node))
+        else if (find_program(line, path, &node)) {
             launch(&node, arg, &io);
-        else
+            return native_result();
+        } else
             report("Unknown program or unsupported redirection");
     } else if (equal(line, "sh") || equal(line, "/bin/sh")) {
         if (!*arg || !path_for(arg, path))
             report("Usage: sh script");
         else
-            program_status = run_script(path, cwd);
+            return run_script(path, cwd);
     } else if (equal(line, "help"))
-        help(arg);
+        program_status = !help(arg);
     else if (equal(line, "desk")) {
-        if (open_document)
+        if (open_document) {
+            program_status = 0;
             resume = 1;
-        else
-            open_desk();
+            return SHELL_EXIT;
+        }
+        program_status = !open_desk();
     } else if (equal(line, "edit")) {
         if (recovery)
-            print("Editor disabled in recovery\n");
+            report("Editor disabled in recovery");
         else if (open_document)
-            print("Close the document first. Type desk to return.\n");
+            report("Close the document first. Type desk to return.");
         else if (!*arg || !path_for(arg, path))
-            print("Usage: edit path\n");
+            report("Usage: edit path");
         else
-            edit_path(cwd, path, 0);
+            program_status = !edit_path(cwd, path, 0);
     } else if (equal(line, "mem")) {
         memory(conventional);
         program_status = 0;
@@ -418,7 +317,7 @@ enum ShellResult shell_command(char *line, int scripted)
         report(copy_file(arg));
     else if (equal(line, "reboot")) {
         if (open_document)
-            print("Close the document first. Type desk to return.\n");
+            report("Close the document first. Type desk to return.");
         else
             reboot();
     } else if (equal(line, "ls") || equal(line, "cd") || equal(line, "cat")) {
@@ -441,8 +340,10 @@ enum ShellResult shell_command(char *line, int scripted)
     } else if (find_program(line, path, &node)) {
         if (recovery)
             report("Programs disabled in recovery");
-        else
+        else {
             launch(&node, arg, 0);
+            return native_result();
+        }
     } else {
         program_status = 127;
         print("Unknown command\n");

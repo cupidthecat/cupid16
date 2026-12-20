@@ -20,16 +20,16 @@ KEYS = {" ": "spc", "/": "slash", ".": "dot", "\n": "ret",
 
 
 class Guest:
-    def __init__(self, process, directory):
+    def __init__(self, process, directory, address):
         self.log = directory / "console"
         self.process = process
         self.offset = 0
-        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock = socket.socket(socket.AF_INET if isinstance(address, tuple) else socket.AF_UNIX)
         self.sock.settimeout(5)
         until = time.monotonic() + 5
         while True:
             try:
-                self.sock.connect(str(directory / "qmp"))
+                self.sock.connect(address)
                 break
             except (FileNotFoundError, ConnectionRefusedError):
                 assert time.monotonic() < until and process.poll() is None
@@ -103,23 +103,38 @@ class Guest:
 def boot(disk, fail_write=None, stop_on_error=False, floppy=None, ram=1):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
+        if sys.platform == "win32":
+            # Windows Python has no Unix socket family. Limit QMP to loopback.
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                address = listener.getsockname()
+            transport = f"tcp:{address[0]}:{address[1]}"
+        else:
+            address = str(path / "qmp")
+            transport = f"unix:{address}"
+        if disk is not None:
+            disk = Path(disk).resolve()
+        if floppy:
+            floppy = Path(floppy).resolve()
         if fail_write is not None:
             config = path / "fault.conf"
             config.write_text('[inject-error]\nevent = "write_aio"\niotype = "write"\nerrno = "5"\n'
                               f'sector = "{START + fail_write}"\n')
-            disk = f"blkdebug:{config}:{disk}"
+            # Keep the config name relative so a Windows drive colon cannot
+            # be mistaken for the end of the blkdebug config argument.
+            disk = f"blkdebug:{config.name}:{disk}"
         errors = "stop" if stop_on_error else "report"
         args = ["qemu-system-i386", "-machine", "pc", "-cpu", "486", "-m", str(ram),
                 "-nic", "none", "-display", "none", "-serial", "none", "-boot", "a" if floppy else "c",
                 "-debugcon", f"file:{path}/console", "-no-reboot", "-S",
-                "-qmp", f"unix:{path}/qmp,server=on,wait=off"]
+                "-qmp", f"{transport},server=on,wait=off"]
         if disk is not None:
             args += ["-drive", f"file={disk},format=raw,if=ide,cache=writethrough,werror={errors}"]
         if floppy:
             args += ["-drive", f"file={floppy},format=raw,if=floppy,readonly=on"]
-        with subprocess.Popen(args) as process:
+        with subprocess.Popen(args, cwd=path) as process:
             try:
-                vm = Guest(process, path)
+                vm = Guest(process, path, address)
                 try:
                     yield vm
                 finally:

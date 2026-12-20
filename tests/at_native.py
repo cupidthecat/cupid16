@@ -13,7 +13,8 @@ from boot import cap_ram, contents, make_image
 
 def command(line):
     key = {" ": "space", "/": "slash", ".": "period", "-": "minus",
-           "<": "shift+comma", ">": "shift+period", "|": "shift+backslash"}
+           "<": "shift+comma", ">": "shift+period", "|": "shift+backslash",
+           "&": "shift+7", ";": "semicolon"}
     keys(*(key.get(c, c) for c in line), "Return")
 
 

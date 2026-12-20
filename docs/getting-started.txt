@@ -12,9 +12,14 @@ Start in 86Box
 1. Make a folder for the VM. Copy tools/86box.cfg and a
    writable copy of cupid16.img into it. Try edits and
    updates on the VM copy.
-2. Open the folder in 86Box 6.0 with its ROM set. To start
-   it from a terminal, replace the two paths in this
-   command.
+2. Open the folder in 86Box 6.0 with its ROM set. On
+   Windows, you can start from PowerShell. Replace these
+   paths with the emulator, VM folder and ROM folder.
+
+       & 'C:\86Box\86Box.exe' -P 'C:\VMs\Cupid16' `
+           -R 'C:\86Box\roms'
+
+   From a Linux terminal, use this form.
 
        /path/to/86Box -P /path/to/vm -R /path/to/roms
 
@@ -29,14 +34,20 @@ Start in 86Box
 
 If you use QEMU
 
-Make a working copy and boot that copy. These commands
-assume you have the images under build/ and are using a
-Linux or WSL terminal.
+Make a working copy and boot that copy. If your images
+are under build, use these commands from PowerShell.
+
+    Copy-Item build/cupid16.img cupid16-work.img
+    $disk = 'file=cupid16-work.img,format=raw,if=ide'
+    $disk += ',cache=writethrough'
+    qemu-system-i386 -cpu 486 -m 1 -nic none -drive $disk
+
+From a Linux or WSL terminal, use these commands.
 
     cp build/cupid16.img build/my-cupid16.img
-    qemu-system-i386 -cpu 486 -m 1 -nic none -boot c \
-        -drive file=build/my-cupid16.img,format=raw,\
-if=ide,cache=writethrough
+    disk='file=build/my-cupid16.img,format=raw,if=ide'
+    qemu-system-i386 -cpu 486 -m 1 -nic none \
+        -drive "$disk,cache=writethrough"
 
 Use the same working image on later boots to pick up your
 saved files. The QEMU preset uses a 486. Use 86Box for the

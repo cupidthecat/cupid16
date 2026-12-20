@@ -1,5 +1,5 @@
 /** @file Read and execute saved shell commands one sector at a time. */
-#include "system.h"
+#include "shell.h"
 
 /* Strip comments at word boundaries and reject expansions the shell
    cannot apply. A tab inside quotes belongs to the literal argument. */
@@ -27,12 +27,12 @@ static int script_text(char *line)
             return 0;
         if (!quote && c == '\t')
             *line = c = ' ';
-        boundary = !quote && (c == ' ' || c == '<' || c == '>' || c == '|');
+        boundary = !quote && (c == ' ' || c == '<' || c == '>' || c == '|' || c == '&' || c == ';');
     }
     return !quote;
 }
 
-static word script_error(const char *path, dword line, const char *message, word status)
+static enum ShellResult script_error(const char *path, dword line, const char *message, word status)
 {
     print(path);
     if (line) {
@@ -42,10 +42,11 @@ static word script_error(const char *path, dword line, const char *message, word
     print(": ");
     print(message);
     print("\n");
-    return status;
+    program_status = status;
+    return SHELL_CONTINUE;
 }
 
-static word run_lines(const char *path, const Node *node)
+static enum ShellResult run_lines(const char *path, const Node *node)
 {
     byte data[SECTOR];
     char line[LINE + 1];
@@ -54,10 +55,8 @@ static word run_lines(const char *path, const Node *node)
     program_status = 0;
     while (left) {
         word i, n = left > SECTOR ? SECTOR : (word)left;
-        if (break_pending()) {
-            print("^C\n");
-            return 130;
-        }
+        if (shell_break())
+            return SHELL_CANCELLED;
         if (!read_block(node, block++, data))
             return script_error(path, lineno, "Cannot read script", 1);
         left -= n;
@@ -77,35 +76,33 @@ static word run_lines(const char *path, const Node *node)
                 --used;
             if (used == LINE)
                 return script_error(path, lineno, "Script line too long", 2);
-            if (break_pending()) {
-                print("^C\n");
-                return 130;
-            }
             line[used] = 0;
             if (!script_text(line) || (result = shell_command(line, 1)) == SHELL_SYNTAX)
                 return script_error(path, lineno, "Invalid or unsupported script syntax", 2);
-            if (result == SHELL_EXIT || (program_status == 130 && job_interrupted()))
-                return program_status;
+            if (result == SHELL_EXIT)
+                return SHELL_CONTINUE;
+            if (result == SHELL_CANCELLED)
+                return result;
             used = 0;
             ++lineno;
         }
     }
-    return program_status;
+    return SHELL_CONTINUE;
 }
 
-word run_script(const char *path, char *cwd)
+enum ShellResult run_script(const char *path, char *cwd)
 {
     Node node;
     char saved[LINE];
-    word status;
+    enum ShellResult result;
     if (!lookup(path, &node) || node.type != FILE_NODE)
         return script_error(path, 0, "Cannot open script", 1);
     if (!verify_file(&node))
         return script_error(path, 0, "Cannot verify script", 1);
     copy(saved, cwd);
     protect_script(path);
-    status = run_lines(path, &node);
+    result = run_lines(path, &node);
     protect_script(0);
     copy(cwd, saved);
-    return status;
+    return result;
 }

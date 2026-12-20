@@ -94,7 +94,7 @@ def failures(disk):
     disk.write_bytes(raw)
     with boot(disk) as vm:
         vm.terminal()
-        for cmd in ("cat |", "| wc", "cat || wc", "cat | | wc", "cat | wc <big",
+        for cmd in ("cat |", "| wc", "cat ||| wc", "cat | | wc", "cat | wc <big",
                     "cat >saved | wc", "cat|cat|cat|cat|wc", "echo x | absent >saved",
                     "cat big | wc >/bin/cat.c16", "cat big | wc >/bin/wc.c16",
                     "cat big | ./quit >saved"):
