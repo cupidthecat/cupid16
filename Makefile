@@ -4,7 +4,7 @@ LD = ia16-elf-ld
 CFLAGS = -march=i286 -mcmodel=tiny -Os -std=c89 -pedantic-errors -ffreestanding -Wall -Wextra -Werror -Iinclude
 B = build
 COMMON = $(B)/bytes.o $(B)/bios.o $(B)/fs.o
-KERNEL = $(B)/start.o $(B)/main.o $(B)/native.o $(B)/enter.o $(B)/console.o $(B)/document.o $(B)/editor.o $(B)/heap.o \
+KERNEL = $(B)/start.o $(B)/main.o $(B)/script.o $(B)/native.o $(B)/enter.o $(B)/console.o $(B)/document.o $(B)/editor.o $(B)/heap.o \
          $(B)/memory.o $(B)/save.o $(B)/output.o $(B)/desk.o $(B)/vga.o $(COMMON)
 IMAGE = $(B)/cupid16.img
 PROGRAMS = $(B)/wc.c16 $(B)/cat.c16 $(B)/grep.c16 $(B)/as.c16
@@ -98,6 +98,7 @@ test: all $(B)/heap-test.bin
 	python3 tests/redirect.py
 	python3 tests/pipe.py
 	python3 tests/grep.py
+	python3 tests/script.py
 
 run: all
 	test -e $(B)/work.img || cp $(IMAGE) $(B)/work.img

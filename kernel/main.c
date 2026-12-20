@@ -232,7 +232,7 @@ static void help(const char *topic)
     char path[LINE];
     word i;
     if (!*topic) {
-        print("help mem pwd cd ls cat cp echo edit fsck desk status reboot\n"
+        print("help mem pwd cd ls cat cp echo edit fsck desk sh status reboot\n"
               "Use ls /bin and ls /usr/bin to find programs.\n"
               "Try help programming. Other guides include\n"
               "getting-started cupid-desk cupid-sh cupid-fs memory boot native\n");
@@ -284,7 +284,7 @@ static const char *builtin_line(const char *name, const char *arg)
     return p;
 }
 
-static void pipe_commands(char **commands, word count, Redirect *io)
+static void pipe_commands(char **commands, char **args, word count, Redirect *io)
 {
     Stage stages[STAGES];
     char path[LINE];
@@ -295,46 +295,86 @@ static void pipe_commands(char **commands, word count, Redirect *io)
         return;
     }
     for (i = 0; i < count; ++i) {
-        char *name = commands[i], *arg = arguments(name);
-        if (!i && !*io->input && (text = builtin_line(name, arg)) != 0)
+        if (!i && !*io->input && (text = builtin_line(commands[i], args[i])) != 0)
             continue;
-        if (!find_program(name, path, &stages[n].node)) {
+        if (!find_program(commands[i], path, &stages[n].node)) {
             report("Unknown program in pipeline");
             return;
         }
-        stages[n++].args = arg;
+        stages[n++].args = args[i];
     }
     pipeline(stages, n, io, text);
 }
 
-static void command(char *line)
+/* These commands require shell state or act on the interactive session. */
+static int script_command_allowed(const char *name)
+{
+    static const char *const unsupported[] = {
+        "if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "until",
+        "case", "esac", "function", "select", "time", "coproc", "!", "set", "export", "unset",
+        "readonly", "trap", "eval", "exec", "source", ".", "local", "declare", "typeset", "shift",
+        "return", "break", "continue", "sh", "bash", "/bin/sh", "/bin/bash", "desk", "help", "edit",
+        "reboot"
+    };
+    word i;
+    for (i = 0; i < sizeof unsupported / sizeof unsupported[0]; ++i)
+        if (equal(name, unsupported[i]))
+            return 0;
+    for (; *name && *name != '/'; ++name)
+        if (*name == '=')
+            return 0;
+    return 1;
+}
+
+static enum ShellResult script_exit(const char *arg)
+{
+    word status = 0;
+    if (!*arg)
+        return SHELL_EXIT;
+    while (*arg) {
+        if (*arg < '0' || *arg > '9' || status > 25)
+            return SHELL_SYNTAX;
+        status = status * 10 + *arg++ - '0';
+    }
+    if (status > 255)
+        return SHELL_SYNTAX;
+    program_status = status;
+    return SHELL_EXIT;
+}
+
+enum ShellResult shell_command(char *line, int scripted)
 {
     char path[LINE], *arg;
     Node node;
     Redirect io;
-    char *commands[STAGES];
+    char *commands[STAGES], *args[STAGES];
     const char *text;
-    word count;
+    word count, i;
     int redirected;
     while (*line == ' ')
         ++line;
     if (!*line)
-        return;
+        return SHELL_CONTINUE;
     count = parse(line, &io, commands);
-    if (!count) {
-        report("Invalid redirection or unsupported syntax");
-        return;
-    }
+    if (!count)
+        return SHELL_SYNTAX;
     redirected = *io.input || *io.output;
+    for (i = 0; i < count; ++i) {
+        args[i] = arguments(commands[i]);
+        if (scripted && !script_command_allowed(commands[i]))
+            return SHELL_SYNTAX;
+        if (scripted && equal(commands[i], "exit"))
+            return count == 1 && !redirected ? script_exit(args[i]) : SHELL_SYNTAX;
+    }
     if (*io.output && editing(io.output)) {
         report(busy);
-        return;
+        return SHELL_CONTINUE;
     }
     if (count > 1) {
-        pipe_commands(commands, count, &io);
-        return;
+        pipe_commands(commands, args, count, &io);
+        return SHELL_CONTINUE;
     }
-    arg = arguments(line);
+    arg = args[0];
     if (!*io.input && (text = builtin_line(line, arg)) != 0) {
         const char *error = write_line(text, &io);
         if (error || !equal(line, "status"))
@@ -346,6 +386,11 @@ static void command(char *line)
             launch(&node, arg, &io);
         else
             report("Unknown program or unsupported redirection");
+    } else if (equal(line, "sh") || equal(line, "/bin/sh")) {
+        if (!*arg || !path_for(arg, path))
+            report("Usage: sh script");
+        else
+            program_status = run_script(path, cwd);
     } else if (equal(line, "help"))
         help(arg);
     else if (equal(line, "desk")) {
@@ -362,11 +407,14 @@ static void command(char *line)
             print("Usage: edit path\n");
         else
             edit_path(cwd, path, 0);
-    } else if (equal(line, "mem"))
+    } else if (equal(line, "mem")) {
         memory(conventional);
-    else if (equal(line, "fsck"))
-        print(fsck() ? "cupid-fs clean\n" : "Check failed or journal pending\n");
-    else if (equal(line, "cp"))
+        program_status = 0;
+    } else if (equal(line, "fsck")) {
+        int clean = fsck();
+        print(clean ? "cupid-fs clean\n" : "Check failed or journal pending\n");
+        program_status = !clean;
+    } else if (equal(line, "cp"))
         report(copy_file(arg));
     else if (equal(line, "reboot")) {
         if (open_document)
@@ -377,27 +425,35 @@ static void command(char *line)
         if (!*arg && equal(line, "cd"))
             arg = "/home/me";
         if (!path_for(arg, path) || !lookup(path, &node))
-            print("Path not found\n");
+            report("Path not found");
         else if (equal(line, "ls"))
-            list(&node);
+            program_status = !list(&node);
         else if (equal(line, "cd")) {
-            if (node.type == DIR_NODE)
+            if (node.type == DIR_NODE) {
                 copy(cwd, path);
-            else
-                print("Not a directory\n");
+                program_status = 0;
+            } else
+                report("Not a directory");
         } else if (node.type == FILE_NODE)
-            cat(&node);
+            program_status = !cat(&node);
         else
-            print("Is a directory\n");
+            report("Is a directory");
     } else if (find_program(line, path, &node)) {
         if (recovery)
-            print("Programs disabled in recovery\n");
+            report("Programs disabled in recovery");
         else
             launch(&node, arg, 0);
     } else {
         program_status = 127;
         print("Unknown command\n");
     }
+    return SHELL_CONTINUE;
+}
+
+static void command(char *line)
+{
+    if (shell_command(line, 0) == SHELL_SYNTAX)
+        report("Invalid redirection or unsupported syntax");
 }
 
 /* The editor owns its stack until desk returns. Do not enter a second

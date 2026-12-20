@@ -46,13 +46,13 @@ int readline(char *line)
     }
 }
 
-void list(Node *node)
+int list(const Node *node)
 {
     Entry entries[16];
     word i;
     if (node->type != DIR_NODE || !read_block(node, 0, entries)) {
         print("Cannot read directory\n");
-        return;
+        return 0;
     }
     for (i = 0; i < 16; ++i) {
         if (entries[i].ino && !entries[i].name[NAME_SIZE - 1]) {
@@ -60,9 +60,10 @@ void list(Node *node)
             print("\n");
         }
     }
+    return 1;
 }
 
-void cat(Node *node)
+int cat(const Node *node)
 {
     byte buf[SECTOR];
     dword left = node->size;
@@ -71,7 +72,7 @@ void cat(Node *node)
         word n = left > SECTOR ? SECTOR : (word)left;
         if (!read_block(node, i++, buf)) {
             print("File read error\n");
-            return;
+            return 0;
         }
         sum = checksum(sum, buf, n);
         for (j = 0; j < n; ++j) {
@@ -81,6 +82,9 @@ void cat(Node *node)
         }
         left -= n;
     }
-    if (sum != node->sum)
+    if (sum != node->sum) {
         print("File checksum error\n");
+        return 0;
+    }
+    return 1;
 }

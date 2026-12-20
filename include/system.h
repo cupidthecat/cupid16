@@ -65,8 +65,8 @@ int fsck(void);
 void number(dword n);
 void memory(word conventional);
 int readline(char *line);
-void list(Node *node);
-void cat(Node *node);
+int list(const Node *node);
+int cat(const Node *node);
 /* A fill callback may return UNCHANGED for a range of its own saved file. */
 #define UNCHANGED 2
 typedef int (*FillBlock)(word index, byte *buf, word size);
@@ -103,6 +103,7 @@ void *memcpy(void *dest, const void *src, word n);
 const char *start_output(char *path, int append, int (*running)(const Node *));
 int write_output(const byte *data, word size);
 const char *finish_output(int success);
+void protect_script(const char *path);
 void copy(char *dst, const char *src);
 int path_for(const char *arg, char *out);
 int editing(const char *path);
@@ -119,6 +120,11 @@ typedef struct {
 void pipeline(Stage *stages, word count, Redirect *io, const char *line);
 void launch(const Node *node, const char *args, Redirect *io);
 extern word program_status;
+int break_pending(void);
+int job_interrupted(void);
+enum ShellResult { SHELL_CONTINUE, SHELL_SYNTAX, SHELL_EXIT };
+enum ShellResult shell_command(char *line, int scripted);
+word run_script(const char *path, char *cwd);
 int desktop(char *cwd);
 void edit_path(char *cwd, char *path, int viewing);
 void document_shell(const char *path);

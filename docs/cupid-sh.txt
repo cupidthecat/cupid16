@@ -16,6 +16,7 @@ Files.
     echo text > path         Save a line, replacing path.
     echo text >> path        Add a line at the end.
     edit path                Edit a new or saved document.
+    sh path                  Run commands from a saved file.
     wc path                  Count lines, words and bytes.
     grep -F text < path      Find lines that contain text.
     as source.asm new.c16    Assemble a new program.
@@ -88,7 +89,7 @@ Use cat < "My copy.txt" > backup to copy a spaced name.
 
 Use one input and one output at most, after the command
 and its arguments. See cupid-fs.txt for paths and file
-names. Numbered redirects and scripts aren't available yet.
+names. Numbered redirects are unavailable.
 
 Sending output to another program
 
@@ -144,6 +145,39 @@ Use status after a search. Zero means it found a match,
 over the limit. A no-match result leaves a > target as
 it was. Use -F with a nonempty phrase. Other grep
 options and regular expressions are unavailable.
+
+Running a saved script
+
+At the prompt, type edit report.sh. Enter these lines,
+press Ctrl-S to save, then press Esc to close the editor.
+
+    # Find and count the welcome line
+    grep -F Cupid16 < Welcome.txt | wc > counts
+    cat counts
+
+Type sh report.sh to run it. If you edit a script, save
+it before running it. sh reads the saved file. In the
+read-only recovery shell, scripts can run commands such
+as cat and ls. Writes and native programs stay disabled.
+
+Put one command or pipeline on each line. Use up to 127
+bytes per line. Both LF and CRLF line endings work. Blank
+lines and comments that start with # at a word boundary
+are skipped. Use quotes to keep a # as part of the text.
+Use cd to change folders just for the rest of the script.
+
+Type status afterward to see the last command's result.
+A failed command can still be followed by another line.
+Put exit 0 or another number from 0 to 255 on its own
+line to finish early with that result. Ctrl-C stops the
+script and returns 130. Earlier saves stay on disk.
+
+An unsupported line stops the script and shows the path
+and line number. This version supports straightforward
+command lists. Variables, wildcard expansion, loops,
+conditions, script arguments and nested scripts need
+more shell support. Run desk, edit and reboot from the
+prompt after the script finishes.
 
 If you pressed F2 from inside the editor, the prompt can
 see saved files. Type desk to return and finish your

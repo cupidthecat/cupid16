@@ -1,5 +1,52 @@
 # Cupid16 progress
 
+## 2026-12-20 | Saved shell commands
+
+This work follows `f2ecce2`. The images have these SHA-256 hashes.
+
+- `build/cupid16.img` `21c2eab0c37d7be43b22d6903ebada6e7e639de5ddaea104d0c07b9847214f0a`
+- `build/rescue.img` `66f7887e4f894bafb318781a5a59dcc734bb3e2e172c267728562dcf3905c4ab`
+
+Use `edit report.sh` to save a few commands, then run `sh report.sh`.
+The shell runs one command or pipeline per line. `cd` lasts for the
+script and `status` shows its result. The shell protects the script
+file from replacement while it runs. See `docs/cupid-sh.txt` for
+examples and the first interpreter's syntax limits.
+
+```sh
+source ~/.config/cupid16/toolchain.sh
+make -j4 test
+python3 tests/at_script.py /path/to/86Box /path/to/roms
+python3 tests/at_pipe.py /path/to/86Box /path/to/roms
+python3 tests/at_rescue.py /path/to/86Box /path/to/roms /path/to/ami286.nvr
+sha256sum build/cupid16.img build/rescue.img
+```
+
+- The 286 instruction checks passed. The kernel is 27,816 bytes on
+  disk with another 17,628 bytes of zeroed data. The rescue program
+  is 9,759 bytes. The C89 reader uses an 820-byte stack frame for
+  its buffers and local state, plus saved registers and calls. It
+  uses no program heap blocks.
+- The full QEMU suite passed on `f2ecce2` and the script build. The
+  1 MiB 486 guest ran the same command file as Bash with `pipefail`.
+  The files and exit status agreed. The guest assembled and ran a
+  program through the new command path. A build from a paused editor
+  preserved its draft and cursor. Tests also exercised script
+  checksum refusal, self-replacement, line diagnostics, read-only
+  recovery and Ctrl-C before later lines could run.
+- On 86Box 6.0 build 9001, the 1 MiB AMI 286 at 12.5 MHz reported
+  639 KiB conventional and recovered 523,264 free heap bytes with
+  a 523,264-byte largest block after a pipeline. With the BIOS
+  report capped at 130 KiB, it streamed 68,113 script bytes, saved
+  the pipeline's count and returned all 2,048 bytes in one gap.
+  An unsupported line returned 2. The separate rescue boot restored
+  a damaged kernel and cold booted the repaired disk into Files. It
+  also rebuilt a damaged bitmap on a second disk.
+
+The parser limit is 127 bytes per command line. Next, add conditional
+command execution so a saved build script can run a program only after
+its assembly succeeds.
+
 ## 2026-12-20 | Foreground pipelines and grep
 
 This work follows `ce9933c`. The disk images have these SHA-256 hashes.

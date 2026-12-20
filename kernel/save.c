@@ -558,12 +558,21 @@ static void forget(void)
     empty(&nodes[record_ino]);
 }
 
+static const char *script_source;
+
+void protect_script(const char *path)
+{
+    script_source = path;
+}
+
 static const char *check_target(const char *path)
 {
     if (!writable)
         return "Read-only filesystem";
     if (equal(path, DRAFT_TEXT) || equal(path, DRAFT_INFO))
         return "Reserved for editor recovery";
+    if (script_source && equal(path, script_source))
+        return "Cannot replace the running script";
     return 0;
 }
 

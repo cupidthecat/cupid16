@@ -49,7 +49,6 @@ static union {
 word enter_program(Context *cpu);
 void timer_start(void);
 void timer_stop(void);
-int break_pending(void);
 int key_ready(void);
 void sleep_tick(void);
 
@@ -326,6 +325,11 @@ int program_name(const char *name)
 
 word program_status;
 
+int job_interrupted(void)
+{
+    return interrupted;
+}
+
 static int prepare(const Node *node, const char *args)
 {
     Program *p = &buffer.header.p;
@@ -415,7 +419,6 @@ static void schedule(void)
 {
     int progress;
     word left = total_tasks, i;
-    interrupted = 0;
     timer_start();
     while (left && !interrupted) {
         progress = 0;
@@ -504,6 +507,7 @@ void pipeline(Stage *stages, word count, Redirect *io, const char *line)
 {
     const char *error;
     word i;
+    interrupted = 0;
     program_status = 126;
     if (!count || count + (line != 0) > STAGES)
         return;
