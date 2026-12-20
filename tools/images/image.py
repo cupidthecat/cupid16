@@ -77,7 +77,8 @@ def make_image(extra=None, kernel_name="kernel"):
     home.update(extra or {})
     programs = {name: (BUILD / name).read_bytes()
                 for name in ("wc.c16", "as.c16", "cat.c16", "grep.c16")}
-    sources = {"hello.asm": Path("apps/examples/hello.asm").read_text().encode("ascii")}
+    sources = {name: (Path("apps/examples") / name).read_text().encode("ascii")
+               for name in ("hello.asm", "build-hello.sh")}
     guides = {name + ".txt": Path("docs", "guest", name + ".txt").read_text().encode("ascii")
               for name in GUIDES}
     fs = Volume()

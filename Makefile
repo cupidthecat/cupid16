@@ -6,7 +6,7 @@ CFLAGS = -march=i286 -mcmodel=tiny -Os -std=c89 -pedantic-errors -ffreestanding 
 B = build
 HEADERS = $(wildcard include/*.h)
 COMMON = $(addprefix $(B)/,lib/bytes.o kernel/drivers/bios.o lib/text.o kernel/filesystem/fs.o)
-KERNEL = $(addprefix $(B)/,boot/start.o kernel/main.o kernel/shell/parse.o kernel/shell/script.o \
+KERNEL = $(addprefix $(B)/,boot/start.o kernel/main.o kernel/shell/parse.o kernel/shell/variables.o kernel/shell/script.o \
          kernel/shell/help.o kernel/program/native.o kernel/program/entry.o kernel/shell/console.o \
          kernel/desktop/document.o kernel/desktop/editor.o kernel/memory/heap.o \
          lib/strings.o kernel/drivers/keyboard.o kernel/memory/memory.o kernel/desktop/text.o \
@@ -36,7 +36,7 @@ $(B)/%.o: %.c $(HEADERS)
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(B)/kernel/main.o $(B)/kernel/shell/parse.o $(B)/kernel/shell/script.o $(B)/kernel/shell/help.o: kernel/shell/shell.h
+$(B)/kernel/main.o $(B)/kernel/shell/parse.o $(B)/kernel/shell/variables.o $(B)/kernel/shell/script.o $(B)/kernel/shell/help.o: kernel/shell/shell.h
 $(B)/kernel/desktop/desk.o $(B)/kernel/graphics/pointer.o: kernel/graphics/pointer.h
 $(B)/kernel/graphics/pointer.o $(B)/kernel/drivers/mouse.o: kernel/drivers/mouse.h
 
@@ -85,7 +85,7 @@ $(B)/wc.elf $(B)/cat.elf $(B)/grep.elf: $(B)/%.elf: $(B)/%.o apps/runtime/native
 $(B)/%.c16: $(B)/%.elf
 	ia16-elf-objcopy -O binary $< $@
 
-$(IMAGE): $(B)/mbr.bin $(B)/loader.bin $(B)/kernel.bin $(PROGRAMS) apps/examples/hello.asm tools/images/image.py $(wildcard docs/guest/*.txt)
+$(IMAGE): $(B)/mbr.bin $(B)/loader.bin $(B)/kernel.bin $(PROGRAMS) apps/examples/hello.asm apps/examples/build-hello.sh tools/images/image.py $(wildcard docs/guest/*.txt)
 	$(PYTHON) tools/images/image.py $@
 
 check: $(B)/loader.elf $(B)/kernel.elf $(B)/rescue.elf $(B)/mbr.bin $(B)/rescue-boot.bin $(PROGRAMS)

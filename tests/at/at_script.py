@@ -14,7 +14,7 @@ from script import long_script
 
 
 def exercise(program, roms, folder):
-    raw = make_image({"long.sh": long_script(), "bad.sh": b"# bad syntax\necho $value\n"})
+    raw = make_image({"long.sh": long_script(), "bad.sh": b"# bad syntax\necho ${value:-fallback}\n"})
     cap_ram(raw, 130)
     disk = folder / "cupid16.img"
     disk.write_bytes(raw)
@@ -41,8 +41,9 @@ def exercise(program, roms, folder):
 
 def build_fixture():
     return {"good.asm": b"xor ax, ax\nretf\n", "bad.asm": b"invalid\n",
-            "build.sh": b"as good.asm demo.c16 && ./demo.c16 && echo ran >trace\n"
-                        b"as -f bad.asm demo.c16 && echo wrong >trace || echo rejected >>trace\n"}
+            "build.sh": b"source=good.asm; output=./demo.c16\n"
+                        b"as \"$source\" \"$output\" && \"$output\" && echo ran >trace\n"
+                        b"as -f bad.asm \"${output}\" && echo wrong >trace || echo rejected >>trace\n"}
 
 
 def build_cycle(program, roms, folder):

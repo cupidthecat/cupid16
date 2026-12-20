@@ -53,7 +53,7 @@ def bash_match(folder, disk):
 
 def errors(disk):
     bad = {
-        "expand": b"echo '$name' >keep\necho \"$name\" >keep\necho skipped >keep\n",
+        "expand": b"echo '$name' >keep\necho \"${name:-fallback}\" >keep\necho skipped >keep\n",
         "control": b"# comment\ncd /tmp\nif echo yes\necho skipped >keep\n",
         "operator": b"echo no &&& echo skipped >keep\n",
         "nested": b"sh expand\n",
@@ -217,6 +217,44 @@ def cancelled_lists(folder, disk):
     print("Ctrl-C stopped the entire list, including a fallback after a script invocation.")
 
 
+def variables(folder, disk):
+    source = (b'TARGET="two words"; PAYLOAD="a ; b | c > d"\n'
+              b'echo "$PAYLOAD" >"${TARGET}"\n'
+              b'cat "$TARGET"\n'
+              b'target_missing || echo "$?" >ordinary\n'
+              b'unset PAYLOAD; echo "${PAYLOAD}end" >cleared\n'
+              b'echo "$OUTSIDE" >scope\n'
+              b'echo \'$TARGET\' >literal\n')
+    host_folder = folder / "vars-host"
+    host_folder.mkdir()
+    (host_folder / "vars.sh").write_bytes(source)
+    host = subprocess.run(["bash", "--noprofile", "--norc", "vars.sh"], cwd=host_folder,
+                          capture_output=True, check=True)
+    disk.write_bytes(make_image({"vars.sh": source, "keep": b"before\n"}))
+    with boot(disk) as vm:
+        vm.terminal()
+        vm.command("OUTSIDE=parent; TARGET=interactive")
+        assert host.stdout in vm.command("sh vars.sh")
+        status(vm, 0)
+        assert b"\nparent interactive\n" in vm.command('echo "$OUTSIDE $TARGET"')
+        vm.command("DATA=" + "a" * 120)
+        assert b"Expanded command too long" in vm.command("echo $DATA$DATA >keep")
+        assert b"\nallowed\n" in vm.command("echo allowed || echo $DATA$DATA >keep")
+        assert b"Invalid redirection or unsupported syntax" in vm.command("echo no >keep; echo ${bad:-no}")
+        vm.command("MORE=" + "b" * 121)
+        assert b"Shell variable table full" in vm.command("TARGET=" + "c" * 119)
+        assert b"\ninteractive\n" in vm.command('echo "$TARGET"')
+        vm.command("unset DATA; unset MORE")
+        assert b"Hello, Cupid16" in vm.command("sh /usr/src/build-hello.sh")
+        status(vm, 7)
+        assert FREE in vm.command("mem")
+    raw = disk.read_bytes()
+    for name in ("two words", "ordinary", "cleared", "scope", "literal"):
+        assert contents(raw, "home/me/" + name) == (host_folder / name).read_bytes()
+    assert contents(raw, "home/me/keep") == b"before\n"
+    print("Quoted expansion, Bash comparison, bounded variables and the installed build script passed.")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as dirname:
         folder = Path(dirname)
@@ -227,3 +265,4 @@ if __name__ == "__main__":
         paused_editor(disk)
         command_lists(folder, disk)
         cancelled_lists(folder, disk)
+        variables(folder, disk)

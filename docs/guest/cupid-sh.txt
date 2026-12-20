@@ -175,6 +175,32 @@ ran. A skipped command leaves that result and its files
 alone. The shell checks the whole line for syntax errors
 first. Ctrl-C stops the rest of the line.
 
+Using variables
+
+Assign a name with NAME=value. Use letters, digits and
+underscores, with a letter or underscore first. Quote a
+value containing spaces. Read it with "$NAME" or
+"${NAME}". Single quotes keep the dollar sign literal.
+
+    DEST="my counts"
+    wc Welcome.txt >"$DEST"
+    cat "$DEST"
+    echo "$?"
+    unset DEST
+
+$? gives the previous command's status. Each command
+expands values when it runs, so an assignment before &&
+can supply the name on the right. An unset name expands
+to empty. Use quotes around values to keep scripts
+portable to Bash. Cupid16 passes an expanded value as
+text, with no Bash word splitting or wildcard expansion.
+
+Use one assignment per command and up to 255 bytes for
+stored names and values including separators. Each
+expanded pipeline must fit in 127 bytes plus its final
+zero byte. Use unset NAME to make room. Scripts start
+with their own empty table and leave prompt values alone.
+
 Running a saved script
 
 At the prompt, type edit report.sh. Enter these lines,
@@ -204,10 +230,10 @@ line to finish early with that result. Ctrl-C stops the
 script and returns 130. Earlier saves stay on disk.
 
 An unsupported line stops the script and shows the path
-and line number. Variables, wildcard expansion, loops,
-if blocks, script arguments and nested scripts need more
-shell support. Run desk, edit, help and reboot from the
-prompt after the script finishes.
+and line number. Wildcards, export, loops, if blocks,
+script arguments and nested scripts need more shell
+support. Run desk, edit, help and reboot from the prompt
+after the script finishes.
 
 If you pressed F2 from inside the editor, the prompt can
 see saved files. Type desk to return and finish your

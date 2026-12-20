@@ -15,7 +15,16 @@ static int script_text(char *line)
             *line = 0;
             break;
         }
-        if (quote != '\'' && (c == '$' || c == '`' || c == '\\'))
+        if (quote != '\'' && c == '$') {
+            const char *end = line;
+            word n;
+            if (!shell_parameter(&end, &n))
+                return 0;
+            line += (end - line) - 1;
+            boundary = 0;
+            continue;
+        }
+        if (quote != '\'' && (c == '`' || c == '\\'))
             return 0;
         if (quote) {
             if (c == quote)
@@ -48,11 +57,13 @@ static enum ShellResult script_error(const char *path, dword line, const char *m
 
 static enum ShellResult run_lines(const char *path, const Node *node)
 {
+    ShellVars variables;
     byte data[SECTOR];
     char line[LINE + 1];
     dword left = node->size, lineno = 1;
     word block = 0, used = 0;
     program_status = 0;
+    variables.entries[0] = 0;
     while (left) {
         word i, n = left > SECTOR ? SECTOR : (word)left;
         if (shell_break())
@@ -77,8 +88,10 @@ static enum ShellResult run_lines(const char *path, const Node *node)
             if (used == LINE)
                 return script_error(path, lineno, "Script line too long", 2);
             line[used] = 0;
-            if (!script_text(line) || (result = shell_command(line, 1)) == SHELL_SYNTAX)
+            if (!script_text(line) || (result = shell_command(line, &variables, 1)) == SHELL_SYNTAX)
                 return script_error(path, lineno, "Invalid or unsupported script syntax", 2);
+            if (result == SHELL_EXPANSION)
+                return script_error(path, lineno, expansion_error, 2);
             if (result == SHELL_EXIT)
                 return SHELL_CONTINUE;
             if (result == SHELL_CANCELLED)

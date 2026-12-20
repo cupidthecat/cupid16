@@ -5,6 +5,7 @@
 static char cwd[LINE] = "/";
 static word conventional;
 static int recovery;
+static ShellVars variables;
 static const char *open_document;
 static int resume;
 
@@ -162,20 +163,11 @@ static int find_program(const char *name, char *path, Node *node)
    the first native reader starts. Leave status intact when displaying it. */
 static const char *builtin_line(const char *name, const char *arg)
 {
-    static char digits[6];
-    char *p = digits + 5;
-    word n = program_status;
     if (equal(name, "echo"))
         return arg;
     if (equal(name, "pwd"))
         return cwd;
-    if (!equal(name, "status"))
-        return 0;
-    do {
-        *--p = '0' + n % 10;
-        n /= 10;
-    } while (n);
-    return p;
+    return equal(name, "status") ? shell_status_text() : 0;
 }
 
 static enum ShellResult native_result(void)
@@ -326,8 +318,11 @@ enum ShellResult shell_dispatch(Job *job, int scripted)
 
 static void command(char *line)
 {
-    if (shell_command(line, 0) == SHELL_SYNTAX)
+    enum ShellResult result = shell_command(line, &variables, 0);
+    if (result == SHELL_SYNTAX)
         report("Invalid redirection or unsupported syntax");
+    else if (result == SHELL_EXPANSION)
+        report(expansion_error);
 }
 
 /* The editor owns its stack until desk returns. Do not enter a second

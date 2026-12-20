@@ -16,6 +16,11 @@ The program prints Hello, Cupid16. The last command shows
 select hello.c16 and press Enter. Files shows the output
 and the exit status. Press a key to go back.
 
+On a fresh disk, sh /usr/src/build-hello.sh assembles
+and runs the same example. Run it from a folder with no
+hello.c16 yet. To make your own build script, copy it to
+your home folder and edit the SOURCE and TARGET lines.
+
 Make it yours
 
 Type edit hello.asm in the terminal. The example looks
