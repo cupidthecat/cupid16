@@ -260,9 +260,10 @@ enum ShellResult shell_dispatch(Job *job, int scripted)
             report("Usage: sh script");
         else
             return run_script(path, cwd);
-    } else if (equal(line, "help"))
-        program_status = !shell_help(arg);
-    else if (equal(line, "desk")) {
+    } else if (equal(line, "help")) {
+        program_status = shell_help(arg);
+        return program_status == 130 ? SHELL_CANCELLED : SHELL_CONTINUE;
+    } else if (equal(line, "desk")) {
         if (open_document) {
             program_status = 0;
             resume = 1;

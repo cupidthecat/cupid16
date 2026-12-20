@@ -203,6 +203,11 @@ def guides(disk):
             assert vm.wait(marker) == first[first.index(title):]
             vm.tap("esc")
             vm.wait()
+        vm.command("help boot && echo unexpected; echo also-unexpected",
+                   marker=b"Esc  Return to shell")
+        vm.ctrl("c")
+        assert vm.wait() == b"\n^C\n" + PROMPT
+        status(vm, 130)
         assert b"/home/me\n" in vm.command("pwd")
         for name in ("key", "sum"):
             assert b"Created" in vm.command(f"as {name}.asm {name}.c16")

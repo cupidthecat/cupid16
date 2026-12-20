@@ -66,7 +66,11 @@ static int read_guide(Guide *guide, const char *topic)
         print("Esc  Return to shell");
         for (;;) {
             k = key();
-            if ((byte)k == 27 || (byte)k == 'q' || (byte)k == 3) {
+            if ((byte)k == 3) {
+                print("\n^C\n");
+                return -1;
+            }
+            if ((byte)k == 27 || (byte)k == 'q') {
                 print("\n");
                 return 1;
             }
@@ -97,28 +101,30 @@ int shell_help(const char *topic)
     Guide guide;
     char path[sizeof GUIDE_DIR - 1 + NAME_SIZE];
     word n;
+    int result;
     if (!*topic) {
         print("help mem pwd cd ls cat cp echo edit fsck desk sh status reboot\n"
               "Use ls /bin and ls /usr/bin to find programs.\n"
               "Try help programming. Other guides include\n"
               "getting-started cupid-desk cupid-sh cupid-fs memory boot native\n");
-        return 1;
+        return 0;
     }
     for (n = 0; topic[n]; ++n)
         if (n >= NAME_SIZE - 5 || topic[n] == '/') {
             print("Type help for topics.\n");
-            return 0;
+            return 1;
         }
     copy(path, GUIDE_DIR);
     copy(path + sizeof GUIDE_DIR - 1, topic);
     copy(path + sizeof GUIDE_DIR - 1 + n, ".txt");
     if (!lookup(path, &guide.file) || guide.file.type != FILE_NODE) {
         print("Guide not found. Type help for topics.\n");
-        return 0;
+        return 1;
     }
     guide.block = (word)-1;
-    if (verify_file(&guide.file) && read_guide(&guide, topic))
-        return 1;
+    result = verify_file(&guide.file) ? read_guide(&guide, topic) : 0;
+    if (result)
+        return result < 0 ? 130 : 0;
     print("\nCannot read guide.\n");
-    return 0;
+    return 1;
 }

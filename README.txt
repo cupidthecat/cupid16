@@ -13,9 +13,8 @@ Try these commands on a new disk. The last one should show 1 7 44.
 
 At the prompt, type help programming to write and run your first program.
 Read in the text console with Page Up and Page Down, then press Esc to
-return to the prompt. Type help
-for other topics. You can also browse /usr/share/doc in Files or read
-these guides in a text editor on your host computer.
+return to the prompt. Type help for other topics. You can also browse
+/usr/share/doc in Files or read these guides on your host computer.
 
     docs/guest/getting-started.txt  Boot the disk in 86Box or QEMU and try it out.
     docs/guest/cupid-desk.txt       Browse, edit, save and recover documents.
