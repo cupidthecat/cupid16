@@ -12,15 +12,18 @@ The parser and script reader now live under `kernel/shell`.
 - `build/cupid16.img` `6699356c027dcd35da52688cb4d1a2fe1a8e39be0e4635f8b9159e1d792d9126`
 - `build/rescue.img` `2b81a78bf92749dc0090965b217667c52130a92a14136294ea60af5ac72251a6`
 
-Windows NASM, IA-16 binutils 2.39, GNU Make and native Python
-produced these images from the Linux-built C objects. The bytes
-matched a reference build. Windows QEMU 9.2 uses a loopback QMP
-connection for the tests. For GNU grep comparisons on Windows,
-binary mode preserves the CR bytes in the test file.
+Windows NASM, IA-16 GCC 6.3.0, IA-16 binutils 2.39, GNU Make and
+native Python built these images from a clean archive of `ae36a3b`.
+The bytes matched the reference build. The PowerShell launcher uses
+`%LOCALAPPDATA%\Cupid16-toolchain\prefix` and GNU Make from MSYS2.
+Windows QEMU 9.2 uses a loopback QMP connection. The GNU grep tests
+use binary mode to preserve CR bytes on Windows.
 
-The Windows-hosted GCC bootstrap is in progress. The PowerShell
-launcher uses the compiler under `%LOCALAPPDATA%\Cupid16-toolchain\prefix`
-and GNU Make from MSYS2. The QEMU tests use native Windows Python.
+The installed toolchain uses `cupidthecat/gcc-ia16` at `5e93651`
+and `cupidthecat/binutils-ia16` at `904e46a`. The local Windows GCC
+build uses `--without-isl` and protects its `abort` macro around
+the `windows.h` include in `gcc/prefix.c`. Setup notes are in
+`%LOCALAPPDATA%\Cupid16-toolchain\windows-toolchain.txt`.
 
 ```powershell
 .\tools\windows\build.ps1 -Target test
@@ -30,8 +33,10 @@ and GNU Make from MSYS2. The QEMU tests use native Windows Python.
 python3 tests/at_script.py /path/to/86Box /path/to/roms
 ```
 
-- All QEMU suites passed on Windows, including the unchanged Bash
-  command list, Ctrl-C, scripted build and disk fault injection.
+- `tools/windows/build.ps1 -Target test` passed on the clean native
+  Windows build, including the unchanged Bash command list, Ctrl-C,
+  scripted build and disk fault injection. The committed files are
+  under 2000 lines each. The longest is `tests/boot.py` at 1004.
 - The 1 MiB AMI 286 in 86Box 6.0 at 12.5 MHz ran the valid build
   branch, skipped it after a rejected rebuild, and ran the previous
   program again. The BIOS reported 639 KiB conventional with
